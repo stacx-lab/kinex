@@ -30,7 +30,7 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
  * trial is started, ended and judged with, what a distillation publishes, and the sandbox its sub-agents run in.
  * The dialog shows it as one block of text, so a section is a heading line with its lines indented under it.
  */
-export function planText(config: Pick<Config, "tasks" | "robot" | "rounds" | "parallel" | "batches" | "command" | "launch" | "seed" | "seeds" | "distillerSessions" | "trialTimeoutS" | "distillTimeoutS">, sandbox: string): string {
+export function planText(config: Pick<Config, "tasks" | "robot" | "rounds" | "parallel" | "batches" | "command" | "launch" | "seed" | "seeds" | "distillerSessions" | "trialsPerWave" | "trialTimeoutS" | "distillTimeoutS">, sandbox: string): string {
   const tasks = config.tasks ?? []
   const seed = config.seeds?.length ? " --seed <seed>" : config.seed === undefined ? "" : ` --seed ${config.seed}`
   const launch = launchOptions(config.launch)
@@ -40,7 +40,9 @@ export function planText(config: Pick<Config, "tasks" | "robot" | "rounds" | "pa
     ...tasks.map(task => `  ${task}`),
     "",
     `${plural(config.rounds, "round")}, ${plural(config.parallel, "trial")} at a time`,
-    "  A round is a wave of trials, one for each task still unsolved, then one distillation.",
+    (config.trialsPerWave ?? 1) > 1
+      ? `  A round is a wave of trials, up to ${config.trialsPerWave} in a row for each task still unsolved, then one distillation.\n  Each trial of a row after the first starts with what the one before it kept.`
+      : "  A round is a wave of trials, one for each task still unsolved, then one distillation.",
     ...(config.batches?.length ? [`  Tasks open in batches of ${config.batches.join(", ")}, then the rest, one batch a wave.`] : []),
     "",
     ...(config.command === KINEX_SIM ? ["kinex-sim, below, is the one on PATH"] : ["kinex-sim, below, is run as", `  ${config.command}`]),
@@ -73,6 +75,7 @@ const planTool = define(PLAN, {
     launch: z.array(z.string()).optional().describe(LAUNCH),
     seed: z.number().int().optional().describe("the seed every trial of a task starts from; absent, the simulator's default state for the task"),
     seeds: z.array(z.number().int()).min(1).optional().describe("seeds the trials of each task take in turn, one a trial, so that its trials start from different states; the distiller is not told them. Instead of seed"),
+    trialsPerWave: z.number().int().positive().optional().describe("trials in a row a task still unsolved gets in a wave, one after another until one succeeds, each after the first starting with what the one before it kept; default 1"),
     distillerSessions: z.enum(["continue", "fresh"]).optional().describe("continue (the default): each distiller continues the conversation of the distillation before it; fresh: each starts a new one and knows earlier ones from the library's memory"),
   }),
   execute: async (args, ctx) => {
@@ -87,7 +90,7 @@ const planTool = define(PLAN, {
     const robot = catalog.find(task => task.id === tasks[0])?.robot ?? ""
     const config = newConfig(planned.request, { tasks, robot, rounds: args.rounds, parallel: args.parallel, ...(args.batches?.length ? { batches: args.batches } : {}),
       command, ...(launch.length ? { launch } : {}), ...(args.seed === undefined ? {} : { seed: args.seed }), ...(args.seeds?.length ? { seeds: args.seeds } : {}),
-      ...(args.distillerSessions ? { distillerSessions: args.distillerSessions } : {}),
+      ...(args.distillerSessions ? { distillerSessions: args.distillerSessions } : {}), ...(args.trialsPerWave && args.trialsPerWave > 1 ? { trialsPerWave: args.trialsPerWave } : {}),
       ...(currentScope().builtinLibRoots?.length ? { libRoots: [...currentScope().builtinLibRoots ?? []] } : {}) })
     // The run belongs to this workspace. A host where no sandbox can run has its plan refused here, before anything exists.
     const kinex = await ConfigPaths.projectDir(ctx.directory)

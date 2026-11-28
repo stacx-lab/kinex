@@ -311,3 +311,73 @@ test('the plan says which seeds the trials take and whether distillers continue 
   assert.match(planText({ ...plan, seed: 7, distillerSessions: 'fresh' }, 'Docker'), /--detach --seed 7\n[^]*for at most 120 s\n  Each starts a new conversation and knows earlier ones from the library's memory\.\n/)
   assert.doesNotMatch(planText(plan, 'Docker'), /seeds|--seed/)
 })
+
+test('with trials in a row, a task that failed is tried again in its wave, after the trial before it, until one succeeds or the row is full', async t => {
+  const run = await scheduledRun(t, { tasks: ['a', 'b'], parallel: 2, rounds: 1, trialsPerWave: 3, seeds: [1, 2, 3, 4] })
+  const inputOf = async job => JSON.parse(await readFile(path.join(job.directory, 'input.json'), 'utf8'))
+  const first = await next(run)
+  const [x, y] = first.tasks
+  const one = await admit(run, { task: x })
+  const two = await admit(run, { task: y })
+  await assert.rejects(admit(run, { task: x }), new RegExp(`${x} is not to be tried now`), 'not while its trial runs')
+  await finish(one, judged(false))
+  // The next of x's row starts while y's first still runs, and continues the one before it.
+  assert.deepEqual((await next(run)).tasks, [x])
+  const again = await admit(run, { task: x })
+  assert.deepEqual(await inputOf(again), { wave: 1, task: x, robot: 'arm', library: 'L0', seed: 2, follows: one.id, row: 2, timeoutS: 60 })
+  await finish(two, judged(true))
+  // One that did not run is started again in its place, continuing the same trial; it took no seed.
+  await finish(again, { status: 'error', error: 'kinex-sim launch: no simulator could start' })
+  const rerun = await admit(run, { task: x })
+  assert.deepEqual([(await inputOf(rerun)).follows, (await inputOf(rerun)).row, (await inputOf(rerun)).seed], [one.id, 2, 2])
+  await finish(rerun, judged(false))
+  const third = await admit(run, { task: x })
+  assert.deepEqual([(await inputOf(third)).follows, (await inputOf(third)).row, (await inputOf(third)).seed], [rerun.id, 3, 3])
+  await finish(third, judged(false))
+  // Three ran: the row is full, and the wave is distilled; y succeeded first and got no second.
+  assert.deepEqual(await next(run), { kind: 'distill' })
+  assert.match(await describe(run, { kind: 'end', reason: 'x' }), new RegExp(`- ${third.id}, ${x}, L0, after ${rerun.id}, failure`))
+})
+
+test('a trial of a row starts with what the one before it kept beyond its library, over the library it installed', async t => {
+  const { continueRow } = await import('../dist/strategies/code-as-skill/trial.js')
+  const { keep } = await import('../dist/strategies/code-as-skill/learned.js')
+  const root = await directory(t)
+  await createLibrary(root)
+  const candidate = path.join(root, 'candidate')
+  await put(path.join(candidate, 'payload/brief.md'), 'Short.\n')
+  await put(path.join(candidate, 'payload/lib/arm.py'), '"""Arm helpers."""\ndef reach(): ...\n')
+  await publish(root, candidate, { parent: 'L0', source: 'd001' })
+  const { install } = await import('../dist/strategies/code-as-skill/library.js')
+  const before = path.join(root, 'trials/t001')
+  await put(path.join(before, 'input.json'), JSON.stringify({ wave: 1, task: 'sim/a', robot: 'arm', library: 'L1', timeoutS: 60 }))
+  await install(path.join(root, 'libraries/L1'), path.join(before, 'workspace'))
+  await put(path.join(before, 'workspace/.kinex/lib/arm.py'), '"""Arm helpers."""\ndef reach(): return 2\n')
+  await put(path.join(before, 'workspace/.kinex/memos/table.md'), '# The table\n')
+  await put(path.join(before, 'workspace/.kinex/devices/arm/profile.yaml'), 'not kept')
+  // Its record was never written: what it kept is read from its workspace now.
+  const next = path.join(root, 'trials/t002/workspace')
+  await install(path.join(root, 'libraries/L1'), next)
+  await continueRow(root, 't001', next)
+  assert.equal(await readFile(path.join(next, '.kinex/lib/arm.py'), 'utf8'), '"""Arm helpers."""\ndef reach(): return 2\n')
+  assert.equal(await readFile(path.join(next, '.kinex/memos/table.md'), 'utf8'), '# The table\n')
+  await assert.rejects(readFile(path.join(next, '.kinex/devices/arm/profile.yaml')), { code: 'ENOENT' })
+  // A trial that kept nothing beyond the library leaves the next one the library alone.
+  const plain = path.join(root, 'trials/t003')
+  await put(path.join(plain, 'input.json'), JSON.stringify({ wave: 1, task: 'sim/a', robot: 'arm', library: 'L1', timeoutS: 60 }))
+  await install(path.join(root, 'libraries/L1'), path.join(plain, 'workspace'))
+  await mkdir(path.join(plain, 'record'), { recursive: true })
+  await keep(path.join(plain, 'workspace'), path.join(root, 'libraries/L1'), path.join(plain, 'record'))
+  const last = path.join(root, 'trials/t004/workspace')
+  await install(path.join(root, 'libraries/L1'), last)
+  await continueRow(root, 't003', last)
+  assert.equal(await readFile(path.join(last, '.kinex/lib/arm.py'), 'utf8'), '"""Arm helpers."""\ndef reach(): ...\n')
+  await assert.rejects(continueRow(root, 't009', last), /No trial t009 to continue/)
+})
+
+test('the plan says how many trials in a row a task gets in a wave', async () => {
+  const { planText } = await import('../dist/strategies/code-as-skill/tools.js')
+  const plan = { tasks: ['sim/open-door'], robot: 'sim/arm', rounds: 2, parallel: 1, command: 'kinex-sim', trialTimeoutS: 60, distillTimeoutS: 120 }
+  assert.match(planText({ ...plan, trialsPerWave: 3 }, 'Docker'), /\n  A round is a wave of trials, up to 3 in a row for each task still unsolved, then one distillation\.\n  Each trial of a row after the first starts with what the one before it kept\.\n/)
+  assert.match(planText(plan, 'Docker'), /\n  A round is a wave of trials, one for each task still unsolved, then one distillation\.\n/)
+})

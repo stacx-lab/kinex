@@ -12,6 +12,10 @@ export interface TrialInput {
   /** The wave the trial belongs to; waves count from 1. */
   wave: number
   task: string; robot: string; library: string; seed?: number; timeoutS: number
+  /** The trial before this one in its task's row of the wave, whose kept files it starts with (Config.trialsPerWave). */
+  follows?: string
+  /** Its place in that row, from 2; absent for a row's first trial. */
+  row?: number
   /** Where the simulator ended an earlier trial of the task at its step limit, which the worker is then told. */
   limit?: { steps: number; worldS?: number }
 }
@@ -97,7 +101,7 @@ const outcome = (view: { status?: string }, running: boolean) => view.status ?? 
 
 export function describeTrial(trial: TrialView, running: boolean): string {
   const verdict = trial.status === undefined || trial.status === "error" ? outcome(trial, running) : `${trial.success ? "success" : "failure"}${trial.status === "timeout" ? " (timeout)" : ""}`
-  return [trial.id, trial.task, trial.library, verdict, trial.reason, trial.cause, trial.steps === undefined ? undefined : `${trial.steps} steps`,
+  return [trial.id, trial.task, trial.library, trial.follows ? `after ${trial.follows}` : undefined, verdict, trial.reason, trial.cause, trial.steps === undefined ? undefined : `${trial.steps} steps`,
     trial.wallS === undefined ? undefined : `${trial.wallS} s`, trial.usage ? dollars([trial]) : undefined, trial.error, trial.note].filter(Boolean).join(", ")
 }
 
@@ -178,7 +182,7 @@ export async function collect(root: string, config: Config, input: DistillInput,
     // Everything but the raw session, which holds every image inline: history.json has its text.
     await cp(record, path.join(directory, trial.id), { recursive: true, filter: source => source !== sessionFile(record) })
     if (config.seeds?.length) await hideSeed(path.join(directory, trial.id, "result.json"))
-    index.push(JSON.stringify({ trial: trial.id, task: trial.task, library: trial.library, status: trial.status, success: trial.success === true,
+    index.push(JSON.stringify({ trial: trial.id, task: trial.task, library: trial.library, wave: trial.wave, ...(trial.follows ? { follows: trial.follows } : {}), status: trial.status, success: trial.success === true,
       reason: trial.reason, cause: trial.cause, steps: trial.steps, wallS: trial.wallS, cost: trial.usage?.cost, note: trial.note, new: input.fresh.includes(trial.id) }))
   }
   await writeFile(path.join(directory, "INDEX.jsonl"), index.join("\n") + "\n")
@@ -216,7 +220,10 @@ export async function collect(root: string, config: Config, input: DistillInput,
   told that there may be one, and the number only when an earlier trial of its task had been ended at it (prompt.md).${config.batches?.length ? `
 - Tasks open in batches of ${config.batches.join(", ")}, then the rest, one batch a wave: a wave runs every open task still unsolved
   and opens the next batch. TASKS.md marks the tasks not opened yet.` : ""}
-- Every trial shipped one library version (INDEX.jsonl); L0 is the empty library.
+${(config.trialsPerWave ?? 1) > 1 ? `- A wave gives a task still unsolved up to ${config.trialsPerWave} trials in a row, one after another until one succeeds. Each
+  after the first starts with what the one before it kept beyond the library (that trial's learned/), in a fresh
+  conversation and a new episode, and was told so; INDEX.jsonl's \`follows\` names the trial it continued.
+` : ""}- Every trial shipped one library version (INDEX.jsonl); L0 is the empty library.
 - A task counts as solved once any of its trials succeeded.
 - The \`new\` flags in INDEX.jsonl mark the trials no published library has incorporated yet.
 - Sub-agents were told to keep reusable functions in \`.kinex/lib/\` (imported as \`kinex.lib.<module>\`), whole-task programs in

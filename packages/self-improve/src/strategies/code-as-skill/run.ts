@@ -16,6 +16,11 @@ export interface Config extends RunConfig {
   /** How many of a distiller's sub-agents run at once; absent in a run made before the value existed. */
   helpers?: number
   /**
+   * How many trials in a row a task still unsolved gets in a wave, one after another until one succeeds: each after
+   * the first starts with what the one before it kept beyond the library, in a fresh conversation. Absent: 1.
+   */
+  trialsPerWave?: number
+  /**
    * Seeds the trials of a task start from in turn, one a trial, so that its trials meet different starting states;
    * the distiller is not told them. Absent: every trial of a task starts from `seed`.
    */
@@ -42,7 +47,7 @@ export const REPAIRS = 2
 export const REPAIR_S = 1800
 
 /** A new run's settings: the plan and the limits a run starts with. The user approves these, and the run is made from them. */
-export function newConfig(selection: string, plan: Pick<Config, "tasks" | "robot" | "rounds" | "parallel" | "batches" | "libRoots" | "seed" | "seeds" | "distillerSessions" | "launch"> & { command?: string }): Config {
+export function newConfig(selection: string, plan: Pick<Config, "tasks" | "robot" | "rounds" | "parallel" | "batches" | "libRoots" | "seed" | "seeds" | "distillerSessions" | "trialsPerWave" | "launch"> & { command?: string }): Config {
   return { selection, helpers: HELPERS, trialTimeoutS: 3600, distillTimeoutS: 7200, startGapS: START_GAP_S, ...plan, command: plan.command ?? KINEX_SIM }
 }
 

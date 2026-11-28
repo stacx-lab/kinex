@@ -335,7 +335,7 @@ test('tasks open in batches in the distiller\'s order, a trial that did not run 
   })
 })
 
-test('trials take the plan\'s seeds in turn and the distiller is not told them, and a later distiller continues the earlier one\'s conversation', { timeout: 300000 }, async t => {
+test('trials take the plan\'s seeds in turn, in rows that carry what a trial kept, the distiller is not told the seeds, and a later distiller continues the earlier one\'s conversation', { timeout: 300000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
   const tasks = ['sim/open-door', 'sim/press-button']
   const DISTILL = 'You turn the records of earlier trials'
@@ -358,8 +358,11 @@ test('trials take the plan\'s seeds in turn and the distiller is not told them, 
       ][Math.min(step, 4)]
     }
     if (text.includes('HELPER_PROMPT')) return { text: 'notes written' }
-    if (text.includes('Work only in this directory')) return { text: 'I am done.' }
-    if (text.includes(PLANNING)) return scheduler({ tasks, rounds: 2, seeds: [11, 12], command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}` })(request)
+    if (text.includes('Work only in this directory')) return [
+      call('write', { path: '.kinex/memos/notes.md', content: 'MEMO_MARKER the blocks slide\n' }),
+      { text: 'I am done.' },
+    ][Math.min(request.messages.filter(message => message.role === 'tool').length, 1)]
+    if (text.includes(PLANNING)) return scheduler({ tasks, rounds: 2, seeds: [11, 12, 13, 14], trialsPerWave: 2, command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}` })(request)
     return { text: 'UNEXPECTED_SESSION' }
   }
   const { FAKE_KINEX_SIM_STATE: _state, ...env } = process.env
@@ -369,23 +372,41 @@ test('trials take the plan\'s seeds in turn and the distiller is not told them, 
     return pending
   }
   const cwd = await workspace(t)
-  assert.match((await invoke(cwd, '/code-as-skill the sim tasks, two rounds, seeds 11 and 12')).stdout, /RUN_OVER/)
+  assert.match((await invoke(cwd, '/code-as-skill the sim tasks, two rounds of two trials in a row, seeds 11 to 14')).stdout, /RUN_OVER/)
   const runs = runsOf(cwd)
   const root = path.join(runs, (await readdir(runs)).filter(entry => !entry.startsWith('.')).at(-1))
   const json = async file => JSON.parse(await readFile(path.join(root, file), 'utf8'))
   const read = file => readFile(path.join(root, file), 'utf8')
-  assert.deepEqual((await json('config.json')).seeds, [11, 12])
+  assert.deepEqual([(await json('config.json')).seeds, (await json('config.json')).trialsPerWave], [[11, 12, 13, 14], 2])
+  const inputs = await Promise.all((await readdir(path.join(root, 'trials'))).sort().map(async id => ({ id, ...await json(`trials/${id}/input.json`) })))
+  assert.equal(inputs.length, 8, 'two waves of two trials in a row for each of two tasks')
 
-  await t.test('each wave\'s trials start from the next seed, and only the run keeps which', async () => {
+  await t.test('a task\'s trials take the next seed each, and only the run keeps which', async () => {
+    for (const task of tasks) assert.deepEqual(inputs.filter(input => input.task === task).map(input => input.seed), [11, 12, 13, 14])
     const launches = (await readFile(path.join(state, 'calls.log'), 'utf8')).split('\n').filter(line => line.startsWith('launch '))
-    assert.deepEqual(launches.map(line => line.match(/--seed (\d+)/)?.[1]), ['11', '11', '12', '12'])
-    assert.deepEqual(await Promise.all(['t001', 't003'].map(async id => (await json(`trials/${id}/record/result.json`)).seed)), [11, 12])
-    for (const [distillation, trial] of [['d001', 't001'], ['d002', 't003']])
+    assert.deepEqual(launches.map(line => line.match(/--seed (\d+)/)?.[1]).sort(), ['11', '11', '12', '12', '13', '13', '14', '14'])
+    for (const input of inputs) assert.equal((await json(`trials/${input.id}/record/result.json`)).seed, input.seed)
+    for (const [distillation, trial] of [['d001', inputs[0].id], ['d002', inputs.at(-1).id]])
       assert.equal('seed' in await json(`distillations/${distillation}/workspace/records/${trial}/result.json`), false)
     assert.match(await read('distillations/d001/workspace/records/PROTOCOL.md'), /The trials of a task do not all start from the same state/)
     const prompt = await read('distillations/d001/record/prompt.md')
     assert.match(prompt, /\n\nStarting states\. The trials of a task start from different states of it[^]*held in at least two trials\.\n\nInputs: /)
     assert.doesNotMatch(prompt, /\[\[|\bseeds?\b/)
+  })
+
+  await t.test('the second trial of a row continues the first: it starts with what that one kept, and is told so', async () => {
+    const seconds = inputs.filter(input => input.follows)
+    assert.equal(seconds.length, 4)
+    for (const second of seconds) {
+      const first = inputs.find(input => input.id === second.follows)
+      assert.deepEqual([first.task, first.wave, first.follows, second.row], [second.task, second.wave, undefined, 2])
+      assert.match(await read(`trials/${second.id}/record/prompt.md`), /\n\nThis is trial 2 in a row of this task, and the trial before it did not succeed\. What that trial kept beyond the library in `\.kinex\/`/)
+      assert.equal(await read(`trials/${second.id}/workspace/.kinex/memos/notes.md`), 'MEMO_MARKER the blocks slide\n')
+    }
+    assert.doesNotMatch(await read(`trials/${inputs[0].id}/record/prompt.md`), /in a row/)
+    assert.match(await read('distillations/d001/workspace/records/PROTOCOL.md'), /\n- A wave gives a task still unsolved up to 2 trials in a row, one after another until one succeeds\./)
+    const index = (await read('distillations/d001/workspace/records/INDEX.jsonl')).trim().split('\n').map(line => JSON.parse(line))
+    assert.deepEqual(index.map(row => [row.trial, row.wave, row.follows]), inputs.slice(0, 4).map(input => [input.id, 1, input.follows]))
   })
 
   await t.test('a distiller\'s sub-agents are pi-subagents\' delegate alone', async () => {
@@ -419,7 +440,7 @@ test('trials take the plan\'s seeds in turn and the distiller is not told them, 
     assert.ok(input(lines.slice(earlier.length)) > 0)
     assert.equal(used.input, input(lines.slice(earlier.length)) + theirs)
     assert.equal((await json('distillations/d002/record/result.json')).version, 'L2')
-    assert.match((await invoke(cwd, '/code-as-skill status')).stdout, /- d002, base L1, continuing d001, 4 trials \(2 new\), published L2/)
+    assert.match((await invoke(cwd, '/code-as-skill status')).stdout, /- d002, base L1, continuing d001, 8 trials \(4 new\), published L2/)
   })
 })
 

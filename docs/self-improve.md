@@ -125,6 +125,14 @@ the folders hold.
 A trial is one episode of one task with the library installed in its workspace
 and one worker.
 
+A wave may give a task still unsolved several trials in a row, one after
+another until one succeeds, as the plan's `trialsPerWave` says (1 by default).
+Each trial of a row after the first is a new episode and a new worker in a new
+conversation, but its workspace starts with what the trial before it kept beyond
+the library (that trial's `learned/`), copied over the library it installed, and
+its worker is told so; its input names the trial it follows. A trial in its place
+that did not run is started again, continuing the same trial.
+
 A trial starts from the plan's seed, the same for every trial of a task, or
 from none. With the plan's `seeds` instead, the trials of a task take them in
 turn, one a trial that ran, and start over after the last, so that they meet

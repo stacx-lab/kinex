@@ -41,6 +41,9 @@ export function waveTasks(tasks: readonly string[], opened: ReadonlySet<string>,
   return [...tasks.filter(task => opened.has(task) && !solved.has(task)), ...order.slice(0, size)]
 }
 
+// A trial ran when it has a verdict: one that ended in error, or has no result, says nothing of its task.
+const ran = (trial: TrialView) => trial.status !== undefined && trial.status !== "error"
+
 /**
  * The seed a task's next trial starts from. With the plan's `seeds`, the trials of a task take them in turn, one a
  * trial that ran, and start over after the last; a trial that did not run leaves its seed to the one started again.
@@ -48,8 +51,7 @@ export function waveTasks(tasks: readonly string[], opened: ReadonlySet<string>,
  */
 export function trialSeed(config: Pick<Config, "seed" | "seeds">, trials: readonly TrialView[], task: string): number | undefined {
   if (!config.seeds?.length) return config.seed
-  const ran = trials.filter(trial => trial.task === task && trial.status !== undefined && trial.status !== "error").length
-  return config.seeds[ran % config.seeds.length]
+  return config.seeds[trials.filter(trial => trial.task === task && ran(trial)).length % config.seeds.length]
 }
 
 /** A wave as it was opened: its tasks and library stay what they were, whatever is published after it. */
@@ -65,18 +67,21 @@ async function waves(root: string): Promise<Wave[]> {
  * wave yet, or when its last one did not run: a trial that ended with status
  * error, or was abandoned, is a setup problem and not a task failure, so its task
  * is tried again, up to RERUNS times, and a task that still has not run sits
- * the wave out while the others go on (rsi's infraRetries).
+ * the wave out while the others go on (rsi's infraRetries). With more than one
+ * trial a wave, a task whose last trial ran and failed is tried again, in a row,
+ * until `perWave` of its trials have run.
  */
-export function waveState(wave: Wave, status: Status, live: ReadonlySet<string>) {
+export function waveState(wave: Wave, status: Status, live: ReadonlySet<string>, perWave = 1) {
   const own = status.trials.filter(trial => trial.wave === wave.wave)
-  const judged = (trial: Status["trials"][number]) => trial.status !== undefined && trial.status !== "error"
   const pending = wave.tasks.filter(task => {
     const tried = own.filter(trial => trial.task === task)
     const last = tried.at(-1)
     if (!last) return true
-    return !live.has(last.id) && !judged(last) && tried.length <= RERUNS
+    if (live.has(last.id)) return false
+    const judged = tried.filter(ran).length
+    return ran(last) ? !last.success && judged < perWave : tried.length - judged <= RERUNS
   })
-  return { pending, running: own.filter(trial => live.has(trial.id)).map(trial => trial.id), ran: own.some(judged), failed: own.filter(trial => trial.status === "error") }
+  return { pending, running: own.filter(trial => live.has(trial.id)).map(trial => trial.id), ran: own.some(ran), failed: own.filter(trial => trial.status === "error") }
 }
 
 export type Step =
@@ -105,11 +110,11 @@ async function decide(run: Run): Promise<{ step: Step; status: Status }> {
     if (distilling.length) return step({ kind: "wait", running: distilling })
     const wave = (await waves(run.root)).at(-1)
     if (wave) {
-      const { pending, running, ran, failed } = waveState(wave, status, jobs)
+      const { pending, running, ran: anyRan, failed } = waveState(wave, status, jobs, run.config.trialsPerWave)
       if (pending.length) return step({ kind: "trials", wave: wave.wave, library: wave.library, tasks: pending, running })
       if (running.length) return step({ kind: "wait", running })
       // A wave none of whose trials ran is the setup's failure, and ends the run.
-      if (!ran) return step({ kind: "end", failed: true, reason: `no trial of the wave ran: ${failed.map(trial => `${trial.id} (${trial.task}): ${trial.error}`).join("; ") || "its trials were abandoned"}` })
+      if (!anyRan) return step({ kind: "end", failed: true, reason: `no trial of the wave ran: ${failed.map(trial => `${trial.id} (${trial.task}): ${trial.error}`).join("; ") || "its trials were abandoned"}` })
     }
     const solved = solvedTasks(status)
     if (tasks.every(task => solved.has(task))) return step({ kind: "end", reason: "every task is solved" })
@@ -162,8 +167,11 @@ export async function admit(run: Run, request: TrialRequest | "distill", signal?
       if (step.running.length >= run.config.parallel) return undefined
       const limit = stepLimits(status).get(request.task)
       const seed = trialSeed(run.config, status.trials, request.task)
+      // A task tried again in its wave after a trial that ran continues that trial's row: every one before failed.
+      const row = status.trials.filter(trial => trial.wave === step.wave && trial.task === request.task && ran(trial))
+      const follows = row.at(-1)?.id
       const input: TrialInput = { wave: step.wave, task: request.task, robot: run.config.robot ?? "", library,
-        ...(seed === undefined ? {} : { seed }), timeoutS: run.config.trialTimeoutS, ...(limit ? { limit } : {}) }
+        ...(seed === undefined ? {} : { seed }), ...(follows ? { follows, row: row.length + 1 } : {}), timeoutS: run.config.trialTimeoutS, ...(limit ? { limit } : {}) }
       return openJob(trialsDir(run.root), "t", input)
     }, signal)
     if (job) return job

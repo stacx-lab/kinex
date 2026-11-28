@@ -71,7 +71,10 @@ A **trial** is one episode of one task: `kinex-sim launch` (stepped, ending wher
 simulator's evaluator ends an episode, `--early-stop`), `kinex-sim setup` of the same task and seed into the trial workspace
 on the launched ROS domain, the library installed, one worker, then `kinex-sim stop`
 and `kinex-sim judge`. The simulator's verdict decides; the worker's report never
-counts. With the plan's `seeds`, the trials of a task take them in turn, one a
+counts. With the plan's `trialsPerWave`, a wave gives a task still unsolved up to
+that many trials in a row, one after another until one succeeds; each after the
+first starts with what the one before it kept beyond the library, in a fresh
+conversation and a new episode. With the plan's `seeds`, the trials of a task take them in turn, one a
 trial that ran, so that they start from different states; the distiller is told
 that they differ, never which seed a trial had. A **distillation** gives the distiller every finished trial's record and the
 newest library, and publishes its candidate as the next version when its session
@@ -153,7 +156,7 @@ libraries/L0, L1, ...       published versions; never edited, the newest is curr
   payload/                  what ships: skills/  tools/  lib/  programs/  brief.md
   memory/                   the distiller's notes for later distillations; never ships
 trials/t001/
-  input.json                wave, task, robot, library version, limits
+  input.json                wave, task, robot, library version, seed, the trial it follows in a row, limits
   claim.json                the process that does the trial
   workspace/                the rig export with the library installed
   record/                   prompt.md  session.jsonl  output.log  result.json
@@ -218,7 +221,7 @@ distillations/d001/
   limit. They take turns through a lock in Kinex's data folder.
 - `config.json` can be edited while no job of the run is running: `seed` or `seeds`, `trialTimeoutS` (3600),
   `distillTimeoutS` (7200), `startGapS` (10), `rounds`, `parallel`, `batches`, `helpers` (10,
-  how many of a distiller's sub-agents run at once), `distillerSessions` (`continue`, or `fresh`), `image`.
+  how many of a distiller's sub-agents run at once), `trialsPerWave` (1), `distillerSessions` (`continue`, or `fresh`), `image`.
 - A distiller's sub-agents are pi-subagents' builtin `delegate` alone because its folder's
   pi-subagents settings disable the other builtins. pi-subagents' agent management is
   still offered to it, so a distiller could enable one again in its own folder.

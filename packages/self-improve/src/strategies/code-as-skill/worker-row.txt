@@ -1,0 +1,1 @@
+This is trial $ROW in a row of this task, and the trial before it did not succeed. What that trial kept beyond the library in `.kinex/` (functions, programs, skills, tools and memos) is in your workspace as it left it; the episode is a new one, which may not start as the last one did. What you keep there now reaches the next trial of the row, if there is one.
