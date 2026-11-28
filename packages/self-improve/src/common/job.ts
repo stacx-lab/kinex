@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { currentScope } from "@kinex/core/scope"
-import { claimFile, entries, inputFile, parseLine, readJson, recordDir, reserve, resultFile, workspaceDir, writeJson } from "./layout.ts"
+import { claimFile, continuedFile, entries, inputFile, parseLine, readJson, recordDir, reserve, resultFile, sessionFile, workspaceDir, writeJson } from "./layout.ts"
 import { running } from "./lock.ts"
 
 // A job of a run, such as a trial: one folder with an input, a workspace and a record.
@@ -56,7 +56,10 @@ export async function usage(record: string) {
   // transcript beside it; learned/ holds what a worker kept, which is not a session whatever its name.
   const sessions = (await readdir(record, { recursive: true }).catch(() => []))
     .filter(file => path.basename(file) === "session.jsonl" && file.split(path.sep)[0] !== "learned").map(file => path.join(record, file))
-  const lines = (await Promise.all(sessions.map(file => readFile(file, "utf8").catch(() => "")))).flatMap(text => text.split("\n"))
+  // A session that continues an earlier job's conversation starts with that job's lines, whose use was counted there.
+  const inherited = (await readJson<{ lines?: number }>(continuedFile(record)))?.lines ?? 0
+  const own = (file: string, text: string) => file === sessionFile(record) && inherited ? text.split("\n").filter(line => line.trim()).slice(inherited) : text.split("\n")
+  const lines = (await Promise.all(sessions.map(async file => own(file, await readFile(file, "utf8").catch(() => ""))))).flat()
   for (const line of lines) {
     if (!line.includes('"usage"')) continue
     const entry = parseLine(line) as { usage?: Usage; message?: { usage?: Usage } } | undefined

@@ -71,14 +71,22 @@ A **trial** is one episode of one task: `kinex-sim launch` (stepped, ending wher
 simulator's evaluator ends an episode, `--early-stop`), `kinex-sim setup` of the same task and seed into the trial workspace
 on the launched ROS domain, the library installed, one worker, then `kinex-sim stop`
 and `kinex-sim judge`. The simulator's verdict decides; the worker's report never
-counts. A **distillation** gives the distiller every finished trial's record and the
+counts. With the plan's `seeds`, the trials of a task take them in turn, one a
+trial that ran, so that they start from different states; the distiller is told
+that they differ, never which seed a trial had. A **distillation** gives the distiller every finished trial's record and the
 newest library, and publishes its candidate as the next version when its session
 ended normally and `skill_check` finds the candidate loadable, its Python
 compiling and its skills naming only what its code defines. The distiller starts
-sub-agents of its own with pi-subagents' `subagent` and `bg_wait`. The distill prompts are rsi's distill-lean
-prompts with the edits this design forces (one episode per trial, waves, folder
-names, the check and sub-agents as tools, task skills instead of task briefs,
-code as `kinex.lib` modules instead of a skill's body).
+sub-agents of its own with pi-subagents' `subagent` and `bg_wait`: the builtin
+`delegate` alone, at the children's thinking level. A distiller continues the
+conversation of the latest distillation whose session ended normally, so one
+conversation runs through the run; `distillerSessions: "fresh"` starts each anew.
+The distill prompts are rsi's distill-general prompts (a goal of general tools
+and skills that also serve tasks and states nobody practised, and, with seeds,
+nothing in them that holds for one state only) with the edits this design forces
+(one episode per trial, waves, folder names, the check and sub-agents as tools,
+task skills instead of task briefs, code as `kinex.lib` modules instead of a
+skill's body).
 
 ## Jobs
 
@@ -152,9 +160,11 @@ trials/t001/
                             summary.md  history.md  history.json  images/   the transcript, in brief and in full
                             learned.md  learned/    what the worker kept beyond the library
 distillations/d001/
-  input.json                base version, trial ids, which of them are new
+  input.json                base version, trial ids, which of them are new, the distillation it continues
   workspace/                records/  reference/  library/ (the candidate)  notes/  schedule.json (the order of new tasks)
+                            .pi/settings.json  pi-subagents' settings for its sub-agents: delegate alone
   record/                   prompt.md  session.jsonl (the distiller's own session)  output.log  result.json
+                            continued.json  the distillation whose conversation it continues, and how many lines are that one's
                             session/<id>/  the sessions of the sub-agents it started
 ```
 
@@ -206,18 +216,21 @@ distillations/d001/
   apart (10 s), whichever workspace their run belongs to: each loads a ROS process
   per device, and workers that load in the same moment run past the devices' ready
   limit. They take turns through a lock in Kinex's data folder.
-- `config.json` can be edited while no job of the run is running: `seed`, `trialTimeoutS` (3600),
+- `config.json` can be edited while no job of the run is running: `seed` or `seeds`, `trialTimeoutS` (3600),
   `distillTimeoutS` (7200), `startGapS` (10), `rounds`, `parallel`, `batches`, `helpers` (10,
-  how many of a distiller's sub-agents run at once), `image`.
+  how many of a distiller's sub-agents run at once), `distillerSessions` (`continue`, or `fresh`), `image`.
+- A distiller's sub-agents are pi-subagents' builtin `delegate` alone because its folder's
+  pi-subagents settings disable the other builtins. pi-subagents' agent management is
+  still offered to it, so a distiller could enable one again in its own folder.
 - How kinex-sim is run is part of the plan. The session works it out of the
   request and the user approves the lines with the plan: the command, with the
   environment it needs first as `NAME=value` words
   (`CUDA_VISIBLE_DEVICES=1 /sim/kinex-sim/.venv/bin/kinex-sim`, no quoting), more
-  options for every `kinex-sim launch` (`--split target`) and a seed. The options
+  options for every `kinex-sim launch` (`--split target`) and a seed, or seeds that the trials of a task take in turn. The options
   are the same for every trial; `{record}` in one is the trial's own record
   folder, for what trials must not share (`--record {record}/video`). A `--config` given to launch is given to `setup` too. The execution mode,
   the early stop and the ROS domain are the method's and are refused. A request
-  that says nothing runs `kinex-sim` on `PATH`. The run keeps them in `config.json` as `command`, `launch` and `seed`.
+  that says nothing runs `kinex-sim` on `PATH`. The run keeps them in `config.json` as `command`, `launch` and `seed` or `seeds`.
 - Workers and distillers always run in a sandbox: bubblewrap where it can run,
   else a Docker container (`"image"`, default `ubuntu:24.04`, with the host's
   system folders bound over it). There is no way to run them without one: a plan

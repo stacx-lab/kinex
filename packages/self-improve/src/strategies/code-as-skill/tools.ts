@@ -30,9 +30,9 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
  * trial is started, ended and judged with, what a distillation publishes, and the sandbox its sub-agents run in.
  * The dialog shows it as one block of text, so a section is a heading line with its lines indented under it.
  */
-export function planText(config: Pick<Config, "tasks" | "robot" | "rounds" | "parallel" | "batches" | "command" | "launch" | "seed" | "trialTimeoutS" | "distillTimeoutS">, sandbox: string): string {
+export function planText(config: Pick<Config, "tasks" | "robot" | "rounds" | "parallel" | "batches" | "command" | "launch" | "seed" | "seeds" | "distillerSessions" | "trialTimeoutS" | "distillTimeoutS">, sandbox: string): string {
   const tasks = config.tasks ?? []
-  const seed = config.seed === undefined ? "" : ` --seed ${config.seed}`
+  const seed = config.seeds?.length ? " --seed <seed>" : config.seed === undefined ? "" : ` --seed ${config.seed}`
   const launch = launchOptions(config.launch)
   const also = launch.length ? ` ${launch.join(" ")}` : ""
   return [
@@ -48,10 +48,12 @@ export function planText(config: Pick<Config, "tasks" | "robot" | "rounds" | "pa
     `A trial: one worker sub-agent with the newest library, in a fresh workspace, for at most ${config.trialTimeoutS} s`,
     `  start  kinex-sim launch <task> --execution-mode stepped --early-stop --detach${seed}${also}`,
     "         on a ROS domain of its own, then kinex-sim setup <task> into the workspace",
+    ...(config.seeds?.length ? [`  seeds  ${config.seeds.join(", ")}: a task's trials take them in turn, one a trial; the distiller is not told them`] : []),
     "  end    kinex-sim stop",
     "  judge  kinex-sim judge: the simulator's verdict, never the worker's report",
     "",
     `A distillation: one sub-agent in a folder of its own, for at most ${config.distillTimeoutS} s`,
+    config.distillerSessions === "fresh" ? "  Each starts a new conversation and knows earlier ones from the library's memory." : "  It continues the conversation of the distillation before it.",
     "  It turns every trial record into the next library version,",
     `  published only when ${CHECK} finds nothing${REPAIRS ? `, after up to ${REPAIRS} repair turns` : ""}.`,
     "",
@@ -70,18 +72,22 @@ const planTool = define(PLAN, {
     command: z.string().optional().describe(COMMAND),
     launch: z.array(z.string()).optional().describe(LAUNCH),
     seed: z.number().int().optional().describe("the seed every trial of a task starts from; absent, the simulator's default state for the task"),
+    seeds: z.array(z.number().int()).min(1).optional().describe("seeds the trials of each task take in turn, one a trial, so that its trials start from different states; the distiller is not told them. Instead of seed"),
+    distillerSessions: z.enum(["continue", "fresh"]).optional().describe("continue (the default): each distiller continues the conversation of the distillation before it; fresh: each starts a new one and knows earlier ones from the library's memory"),
   }),
   execute: async (args, ctx) => {
     const planned = current()
     if (planned?.strategy !== STRATEGY) throw new Error(`No ${STRATEGY} run is being planned; the user starts one with /${STRATEGY}`)
     if (planned.root) throw new Error(`The ${STRATEGY} run ${planned.root} is already scheduled in this Kinex; /${STRATEGY} stop ends it`)
+    if (args.seed !== undefined && args.seeds?.length) throw new Error("A plan gives seed or seeds, not both: every trial starts from seed, while seeds take turns")
     const command = args.command ?? KINEX_SIM
     const launch = launchOptions(args.launch)
     const catalog = await listTasks(command)
     const tasks = checked(args.tasks, catalog)
     const robot = catalog.find(task => task.id === tasks[0])?.robot ?? ""
     const config = newConfig(planned.request, { tasks, robot, rounds: args.rounds, parallel: args.parallel, ...(args.batches?.length ? { batches: args.batches } : {}),
-      command, ...(launch.length ? { launch } : {}), ...(args.seed === undefined ? {} : { seed: args.seed }),
+      command, ...(launch.length ? { launch } : {}), ...(args.seed === undefined ? {} : { seed: args.seed }), ...(args.seeds?.length ? { seeds: args.seeds } : {}),
+      ...(args.distillerSessions ? { distillerSessions: args.distillerSessions } : {}),
       ...(currentScope().builtinLibRoots?.length ? { libRoots: [...currentScope().builtinLibRoots ?? []] } : {}) })
     // The run belongs to this workspace. A host where no sandbox can run has its plan refused here, before anything exists.
     const kinex = await ConfigPaths.projectDir(ctx.directory)

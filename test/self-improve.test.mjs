@@ -335,6 +335,94 @@ test('tasks open in batches in the distiller\'s order, a trial that did not run 
   })
 })
 
+test('trials take the plan\'s seeds in turn and the distiller is not told them, and a later distiller continues the earlier one\'s conversation', { timeout: 300000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  const tasks = ['sim/open-door', 'sim/press-button']
+  const DISTILL = 'You turn the records of earlier trials'
+  const CONTINUED = 'A new distillation begins in this conversation'
+  const state = path.join(isolation.root, 'kinex-sim-seeds')
+  await mkdir(state)
+  fake.respond = request => {
+    const text = said(request)
+    if (text.includes(DISTILL)) {
+      // A distiller's steps count from the prompt it was given last: a continued conversation holds the earlier distillation's too.
+      const given = request.messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes(DISTILL))
+      const step = request.messages.slice(given + 1).filter(message => message.role === 'tool').length
+      return [
+        // No press skill: the tasks stay unsolved, so both rounds run.
+        call('write', { path: 'library/payload/brief.md', content: 'BRIEF_MARKER measure before you move.\n' }),
+        { ...call('subagent', { workflow: true, globalConcurrencyLimit: 10, async: true }), text: '```js workflow\nreturn runs.all([{ key: "door", agent: "delegate", task: "HELPER_PROMPT read records/ and write notes/door.md" }])\n```' },
+        call('bg_wait'),
+        call('skill_check'),
+        { text: 'The library is ready.' },
+      ][Math.min(step, 4)]
+    }
+    if (text.includes('HELPER_PROMPT')) return { text: 'notes written' }
+    if (text.includes('Work only in this directory')) return { text: 'I am done.' }
+    if (text.includes(PLANNING)) return scheduler({ tasks, rounds: 2, seeds: [11, 12], command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}` })(request)
+    return { text: 'UNEXPECTED_SESSION' }
+  }
+  const { FAKE_KINEX_SIM_STATE: _state, ...env } = process.env
+  const invoke = (cwd, ...args) => {
+    const pending = exec(process.execPath, [entry, 'run', '--auto', ...args], { cwd, env, timeout: 280000 })
+    pending.child.stdin.end()
+    return pending
+  }
+  const cwd = await workspace(t)
+  assert.match((await invoke(cwd, '/code-as-skill the sim tasks, two rounds, seeds 11 and 12')).stdout, /RUN_OVER/)
+  const runs = runsOf(cwd)
+  const root = path.join(runs, (await readdir(runs)).filter(entry => !entry.startsWith('.')).at(-1))
+  const json = async file => JSON.parse(await readFile(path.join(root, file), 'utf8'))
+  const read = file => readFile(path.join(root, file), 'utf8')
+  assert.deepEqual((await json('config.json')).seeds, [11, 12])
+
+  await t.test('each wave\'s trials start from the next seed, and only the run keeps which', async () => {
+    const launches = (await readFile(path.join(state, 'calls.log'), 'utf8')).split('\n').filter(line => line.startsWith('launch '))
+    assert.deepEqual(launches.map(line => line.match(/--seed (\d+)/)?.[1]), ['11', '11', '12', '12'])
+    assert.deepEqual(await Promise.all(['t001', 't003'].map(async id => (await json(`trials/${id}/record/result.json`)).seed)), [11, 12])
+    for (const [distillation, trial] of [['d001', 't001'], ['d002', 't003']])
+      assert.equal('seed' in await json(`distillations/${distillation}/workspace/records/${trial}/result.json`), false)
+    assert.match(await read('distillations/d001/workspace/records/PROTOCOL.md'), /The trials of a task do not all start from the same state/)
+    const prompt = await read('distillations/d001/record/prompt.md')
+    assert.match(prompt, /\n\nStarting states\. The trials of a task start from different states of it[^]*held in at least two trials\.\n\nInputs: /)
+    assert.doesNotMatch(prompt, /\[\[|\bseeds?\b/)
+  })
+
+  await t.test('a distiller\'s sub-agents are pi-subagents\' delegate alone', async () => {
+    assert.deepEqual(await json('distillations/d001/workspace/.pi/settings.json'), { subagents: { disableBuiltins: true, agentOverrides: { delegate: { disabled: false } } } })
+    const helpers = fake.requests.filter(request => said(request).includes('HELPER_PROMPT') && !said(request).includes(DISTILL))
+    assert.ok(helpers.length >= 2, 'a delegate ran in each distillation')
+  })
+
+  await t.test('the second distiller continues the first one\'s conversation in its own folder, and counts only its own use', async () => {
+    assert.equal((await json('distillations/d001/input.json')).continues, undefined)
+    assert.equal((await json('distillations/d002/input.json')).continues, 'd001')
+    const earlier = (await read('distillations/d001/record/session.jsonl')).trim().split('\n')
+    const lines = (await read('distillations/d002/record/session.jsonl')).trim().split('\n')
+    assert.deepEqual(await json('distillations/d002/record/continued.json'), { from: 'd001', lines: earlier.length })
+    assert.equal(JSON.parse(lines[0]).cwd, path.join(root, 'distillations/d002/workspace'))
+    assert.equal(JSON.parse(lines[0]).id, JSON.parse(earlier[0]).id)
+    assert.deepEqual(lines.slice(1, earlier.length), earlier.slice(1))
+    assert.ok(lines.length > earlier.length)
+    assert.match(await read('distillations/d002/record/prompt.md'), new RegExp(`^${CONTINUED}[^\\n]*\\n\\n${DISTILL}`))
+    // The model is given the earlier distillation's turns, then the new prompt.
+    const continued = fake.requests.filter(request => said(request).includes(CONTINUED))
+    assert.ok(continued.length)
+    assert.ok(continued.every(request => said(request).split(DISTILL).length > 2 && said(request).includes('The library is ready.')))
+    // Its use: its own lines of the conversation, and the sessions of the sub-agents it started.
+    const input = entries => entries.map(line => JSON.parse(line)).reduce((sum, entry) => sum + (entry.message?.usage?.input ?? 0), 0)
+    const record = path.join(root, 'distillations/d002/record')
+    const children = (await readdir(record, { recursive: true })).filter(file => path.basename(file) === 'session.jsonl' && file !== 'session.jsonl')
+    assert.ok(children.length, 'its sub-agent left a session')
+    const theirs = (await Promise.all(children.map(async file => input((await readFile(path.join(record, file), 'utf8')).trim().split('\n'))))).reduce((a, b) => a + b, 0)
+    const used = (await json('distillations/d002/record/result.json')).usage
+    assert.ok(input(lines.slice(earlier.length)) > 0)
+    assert.equal(used.input, input(lines.slice(earlier.length)) + theirs)
+    assert.equal((await json('distillations/d002/record/result.json')).version, 'L2')
+    assert.match((await invoke(cwd, '/code-as-skill status')).stdout, /- d002, base L1, continuing d001, 4 trials \(2 new\), published L2/)
+  })
+})
+
 test('a run outlives the Kinex that scheduled it, /code-as-skill stop ends its jobs, and resume continues from what is on disk', { timeout: 300000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
   const working = Promise.withResolvers()

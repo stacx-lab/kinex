@@ -3,7 +3,7 @@
 // launched episode, and an episode that succeeds only when the workspace has the `press` skill.
 // Two files in its state folder change that: `fail-launch` makes the next launch
 // fail, once, and `limit` makes an episode that does not succeed end at the
-// simulator's step limit instead of being stopped.
+// simulator's step limit instead of being stopped. The verdict names the launch's seed.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 const state = process.env.FAKE_KINEX_SIM_STATE
@@ -22,7 +22,7 @@ else if (args[0] === 'launch' && existsSync(path.join(state, 'fail-launch'))) {
   writeFileSync(path.join(state, 'domain'), String(domain))
   const id = 'run' + domain
   writeFileSync(path.join(state, id + '.log'), '')
-  writeFileSync(path.join(state, id + '.json'), JSON.stringify({ id, task: args[1], domain }))
+  writeFileSync(path.join(state, id + '.json'), JSON.stringify({ id, task: args[1], domain, seed: args.includes('--seed') ? Number(value('--seed')) : 0 }))
   print({ id, domain_id: domain, log: path.join(state, id + '.log') })
 } else if (args[0] === 'describe') {
   const name = read('run' + value('--domain-id') + '.json').task.split('/')[1]
@@ -36,7 +36,7 @@ else if (args[0] === 'launch' && existsSync(path.join(state, 'fail-launch'))) {
   const workspace = readFileSync(path.join(state, 'domain' + run.domain), 'utf8')
   const success = existsSync(path.join(workspace, '.kinex/skills/press/SKILL.md'))
   const reason = success ? 'success' : existsSync(path.join(state, 'limit')) ? 'timeout' : 'stopped'
-  writeFileSync(path.join(state, args[1] + '.result'), JSON.stringify({ task: run.task, seed: 0, step: 40, time_s: 2, success, reason }))
+  writeFileSync(path.join(state, args[1] + '.result'), JSON.stringify({ task: run.task, seed: run.seed, step: 40, time_s: 2, success, reason }))
   print({ id: args[1], state: 'stopped' })
 } else if (args[0] === 'judge') print({ id: args[1], state: 'judged', episodes: [read(args[1] + '.result')] })
 else { print({ error: 'unsupported ' + args[0] }); process.exit(1) }

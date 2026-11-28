@@ -5,11 +5,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { settled, stepLimits } from '../dist/strategies/code-as-skill/records.js'
-import { admit, describe, next, stop, waveTasks } from '../dist/strategies/code-as-skill/scheduler.js'
+import { admit, describe, next, stop, trialSeed, waveTasks } from '../dist/strategies/code-as-skill/scheduler.js'
 import { Refused } from '../dist/common/schedule.js'
-import { claimFile, configFile, resultFile } from '../dist/common/layout.js'
+import { claimFile, configFile, continuedFile, promptFile, resultFile, sessionFile } from '../dist/common/layout.js'
 import { commandLine, instruction, launchOptions } from '../dist/common/sim.js'
-import { distillTurns, scheduled } from '../dist/strategies/code-as-skill/distill.js'
+import { continueSession, continuedFrom, distillTurns, scheduled } from '../dist/strategies/code-as-skill/distill.js'
+import { usage } from '../dist/common/job.js'
 import { createLibrary, publish } from '../dist/strategies/code-as-skill/library.js'
 
 async function directory(t) {
@@ -230,4 +231,83 @@ test('the plan the user approves is in sections, with the command that runs kine
   const named = planText({ ...plan, command }, 'Docker')
   assert.equal(named.split(command).length, 2, 'the command is written out once')
   assert.match(named, /\n\nkinex-sim, below, is run as\n  CUDA_VISIBLE_DEVICES=4 \/sim\/kinex-sim\n\n/)
+})
+
+test('with seeds, the trials of a task take them in turn, and a trial that did not run leaves its seed to the next', () => {
+  const trial = (task, status) => ({ id: 't', task, robot: 'r', library: 'L0', timeoutS: 1, ...(status ? { status } : {}) })
+  const seeds = { seeds: [11, 12, 13] }
+  assert.equal(trialSeed(seeds, [], 'a'), 11)
+  assert.equal(trialSeed(seeds, [trial('a', 'done'), trial('b', 'done')], 'a'), 12, 'another task\'s trials do not count')
+  assert.equal(trialSeed(seeds, [trial('a', 'done'), trial('a', 'error'), trial('a')], 'a'), 12, 'one that failed to run or was abandoned took no seed')
+  assert.equal(trialSeed(seeds, [trial('a', 'done'), trial('a', 'timeout'), trial('a', 'done')], 'a'), 11, 'after the last they start over')
+  // Without seeds every trial takes the plan's one seed, or none.
+  assert.equal(trialSeed({ seed: 7 }, [trial('a', 'done')], 'a'), 7)
+  assert.equal(trialSeed({}, [trial('a', 'done')], 'a'), undefined)
+})
+
+test('a trial is admitted with its seed: the same again for a trial that did not run, the next in the next wave', async t => {
+  const run = await scheduledRun(t, { tasks: ['a'], parallel: 1, seeds: [5, 6] })
+  const seedOf = async job => JSON.parse(await readFile(path.join(job.directory, 'input.json'), 'utf8')).seed
+  const first = await admit(run, { task: 'a' })
+  assert.equal(await seedOf(first), 5)
+  await finish(first, { status: 'error', error: 'kinex-sim launch: no simulator could start' })
+  const again = await admit(run, { task: 'a' })
+  assert.equal(await seedOf(again), 5)
+  await finish(again, judged(false))
+  await finish(await admit(run, 'distill'), { status: 'done', version: 'L1' })
+  await publish(run.root, path.join(run.root, 'libraries/L0'), { parent: 'L0', source: 'd001' })
+  assert.equal(await seedOf(await admit(run, { task: 'a' })), 6)
+})
+
+test('a distiller continues the conversation of the latest distillation whose session ended normally, unless the run starts each anew', async t => {
+  const run = await scheduledRun(t, { tasks: ['a'] })
+  const distillation = async (id, status, session) => {
+    const directory = path.join(run.root, 'distillations', id)
+    await put(path.join(directory, 'input.json'), JSON.stringify({ base: 'L0', trials: [], fresh: [], timeoutS: 60 }))
+    if (status) await put(resultFile(directory), JSON.stringify({ status }))
+    if (session !== undefined) await put(sessionFile(path.join(directory, 'record')), session)
+    return { id, ...(status ? { status } : {}), base: 'L0', trials: [], fresh: [], timeoutS: 60 }
+  }
+  const header = '{"type":"session","version":3,"id":"s1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/elsewhere"}\n'
+  assert.equal(await continuedFrom(run, []), undefined, 'the first distiller starts anew')
+  const done = await distillation('d001', 'done', header)
+  const failed = await distillation('d002', 'timeout', header)
+  const running = await distillation('d003', undefined, header)
+  assert.equal(await continuedFrom(run, [done, failed, running]), 'd001', 'one that timed out or is running is passed over')
+  const empty = await distillation('d004', 'done', '')
+  assert.equal(await continuedFrom(run, [done, empty]), undefined, 'one that left no session gives none to continue')
+  assert.equal(await continuedFrom({ ...run, config: { ...run.config, distillerSessions: 'fresh' } }, [done]), undefined)
+})
+
+test('a continued session starts with the earlier conversation, moved to its own folder, and counts only what it used itself', async t => {
+  const root = await directory(t)
+  const earlier = path.join(root, 'distillations/d001/record')
+  const message = tokens => JSON.stringify({ type: 'message', message: { role: 'assistant', content: 'x', usage: { input: tokens, output: 1, cost: { total: tokens / 1000 } } } })
+  await put(sessionFile(earlier), ['{"type":"session","version":3,"id":"s1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/gone/d001/workspace"}', message(100), message(200), ''].join('\n'))
+  const job = { id: 'd002', directory: path.join(root, 'distillations/d002'), workspace: path.join(root, 'distillations/d002/workspace'), record: path.join(root, 'distillations/d002/record') }
+  await mkdir(job.record, { recursive: true })
+  await continueSession(root, 'd001', job, 'A new distillation begins')
+  const lines = (await readFile(sessionFile(job.record), 'utf8')).trim().split('\n')
+  assert.deepEqual(JSON.parse(lines[0]), { type: 'session', version: 3, id: 's1', timestamp: '2026-01-01T00:00:00.000Z', cwd: job.workspace })
+  assert.deepEqual(lines.slice(1), [message(100), message(200)])
+  assert.deepEqual(JSON.parse(await readFile(continuedFile(job.record), 'utf8')), { from: 'd001', lines: 3 })
+  assert.equal(await readFile(promptFile(job.record), 'utf8'), 'A new distillation begins')
+  // What the copied lines used was the earlier distillation's.
+  assert.equal((await usage(job.record)).input, 0)
+  await writeFile(sessionFile(job.record), lines.join('\n') + '\n' + message(50) + '\n')
+  assert.deepEqual([(await usage(job.record)).input, (await usage(earlier)).input], [50, 300])
+  await assert.rejects(continueSession(root, 'd003', job, ''), { code: 'ENOENT' })
+  await put(sessionFile(path.join(root, 'distillations/d004/record')), message(1) + '\n')
+  await assert.rejects(continueSession(root, 'd004', job, ''), /The session of d004 does not start with a session header/)
+})
+
+test('the plan says which seeds the trials take and whether distillers continue one conversation', async () => {
+  const { planText } = await import('../dist/strategies/code-as-skill/tools.js')
+  const plan = { tasks: ['sim/open-door'], robot: 'sim/arm', rounds: 2, parallel: 1, command: 'kinex-sim', trialTimeoutS: 60, distillTimeoutS: 120 }
+  const seeded = planText({ ...plan, seeds: [3, 4, 5] }, 'Docker')
+  assert.match(seeded, /\n  start  kinex-sim launch <task> --execution-mode stepped --early-stop --detach --seed <seed>\n/)
+  assert.match(seeded, /\n  seeds  3, 4, 5: a task's trials take them in turn, one a trial; the distiller is not told them\n/)
+  assert.match(seeded, /for at most 120 s\n  It continues the conversation of the distillation before it\.\n/)
+  assert.match(planText({ ...plan, seed: 7, distillerSessions: 'fresh' }, 'Docker'), /--detach --seed 7\n[^]*for at most 120 s\n  Each starts a new conversation and knows earlier ones from the library's memory\.\n/)
+  assert.doesNotMatch(planText(plan, 'Docker'), /seeds|--seed/)
 })

@@ -1,0 +1,1 @@
+A new distillation begins in this conversation. The earlier messages name the folders of earlier distillations, which this one cannot reach: it works in its own folder, where records/ holds every finished trial so far, library/ is the newest published version with its memory/, and notes/ starts empty. The prompt below is this distillation's, and it replaces the earlier ones.

@@ -241,3 +241,28 @@ test('the reference holds the Python package with the builtin library and the ro
   await reference(path.join(root, 'bare'), undefined)
   assert.ok(!(await readdir(path.join(root, 'bare'))).includes('workspace'))
 })
+
+test('with seeds, the distiller is told that a task\'s trials start from different states, and not which', async t => {
+  const root = await directory(t)
+  await createLibrary(root)
+  const input = { wave: 1, task: 'sim/press', robot: 'arm', library: 'L0', seed: 12, timeoutS: 60 }
+  const job = await openJob(trialsDir(root), 't', input)
+  await put(path.join(job.record, 'session.jsonl'), '')
+  const result = await finishJob(job, { status: 'done', success: false, steps: 3, seed: 12 })
+  await writeRecord(root, { id: job.id, ...input, ...result })
+  const config = { selection: 'x', rounds: 1, parallel: 1, trialTimeoutS: 60, distillTimeoutS: 60, command: 'kinex-sim' }
+  const distill = { base: 'L0', trials: [job.id], fresh: [job.id], timeoutS: 60 }
+  const seeded = path.join(root, 'seeded')
+  await collect(root, { ...config, seeds: [11, 12] }, distill, seeded)
+  const copy = JSON.parse(await readFile(path.join(seeded, job.id, 'result.json'), 'utf8'))
+  assert.deepEqual([copy.success, copy.steps, 'seed' in copy], [false, 3, false])
+  assert.equal(JSON.parse(await readFile(path.join(job.record, 'result.json'), 'utf8')).seed, 12, 'the run keeps it')
+  const protocol = await readFile(path.join(seeded, 'PROTOCOL.md'), 'utf8')
+  assert.match(protocol, /\n- The trials of a task do not all start from the same state: each takes the next of the run's starting states for\n  the task, which the records do not name\./)
+  assert.doesNotMatch(protocol, /\b1[12]\b/)
+  // With one seed for every trial there is nothing to hide: the protocol names it.
+  const fixed = path.join(root, 'fixed')
+  await collect(root, { ...config, seed: 12 }, distill, fixed)
+  assert.equal(JSON.parse(await readFile(path.join(fixed, job.id, 'result.json'), 'utf8')).seed, 12)
+  assert.match(await readFile(path.join(fixed, 'PROTOCOL.md'), 'utf8'), /Every trial of a task starts from the same state \(seed 12\)\./)
+})

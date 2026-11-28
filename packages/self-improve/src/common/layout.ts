@@ -46,6 +46,8 @@ export const recordDir = (job: string) => path.join(job, "record")
 export const resultFile = (job: string) => path.join(recordDir(job), "result.json")
 export const promptFile = (record: string) => path.join(record, "prompt.md")
 export const sessionFile = (record: string) => path.join(record, "session.jsonl")
+// A session that continues an earlier job's conversation says here which job's and how many of its first lines are that job's.
+export const continuedFile = (record: string) => path.join(record, "continued.json")
 export const outputFile = (record: string) => path.join(record, "output.log")
 
 const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT"

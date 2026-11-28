@@ -1,7 +1,7 @@
 import { cp, mkdir, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { jobViews } from "../../common/job.ts"
-import { recordDir, sessionFile, workspaceDir } from "../../common/layout.ts"
+import { readJson, recordDir, sessionFile, workspaceDir, writeJson } from "../../common/layout.ts"
 import { writeTranscript } from "../../common/transcript.ts"
 import { distillationsDir, trialsDir, versionDir } from "./layout.ts"
 import { keep } from "./learned.ts"
@@ -15,7 +15,11 @@ export interface TrialInput {
   /** Where the simulator ended an earlier trial of the task at its step limit, which the worker is then told. */
   limit?: { steps: number; worldS?: number }
 }
-export interface DistillInput { base: string; trials: string[]; fresh: string[]; timeoutS: number }
+export interface DistillInput {
+  base: string; trials: string[]; fresh: string[]; timeoutS: number
+  /** The distillation whose conversation this one continues (Config.distillerSessions); absent, a new conversation. */
+  continues?: string
+}
 interface Usage { input: number; output: number; cost: number }
 
 export interface TrialView extends TrialInput {
@@ -101,7 +105,8 @@ export function describeDistillation(distillation: DistillationView, running: bo
   const repaired = distillation.repairs ? ` after ${distillation.repairs} repair ${distillation.repairs === 1 ? "turn" : "turns"}` : ""
   const result = distillation.version ? `published ${distillation.version}${repaired}` : distillation.status === undefined ? outcome(distillation, running)
     : `published nothing (${distillation.error ?? (distillation.problems?.length ? `check failed${repaired}: ${distillation.problems.join("; ")}` : distillation.status)})`
-  return `${distillation.id}, base ${distillation.base}, ${distillation.trials.length} trials (${distillation.fresh.length} new), ${result}`
+  const continued = distillation.continues ? `, continuing ${distillation.continues}` : ""
+  return `${distillation.id}, base ${distillation.base}${continued}, ${distillation.trials.length} trials (${distillation.fresh.length} new), ${result}`
 }
 
 /** What the user reads of a run: solved tasks per version first, then every job in one line. */
@@ -145,6 +150,20 @@ export async function writeRecord(root: string, trial: TrialView): Promise<void>
     kept: "What the sub-agent kept beyond the library as shipped: learned.md (copies in learned/)." })
 }
 
+/** What PROTOCOL.md says of where a task's trials start. */
+function startingStates(config: Pick<Config, "seed" | "seeds">): string {
+  if (config.seeds?.length) return "The trials of a task do not all start from the same state: each takes the next of the run's starting states for\n  the task, which the records do not name. Where things are, how they are turned and arranged may differ from one\n  trial to the next."
+  return config.seed === undefined ? "Every trial of a task starts from the same state: the simulator's default state for that task." : `Every trial of a task starts from the same state (seed ${config.seed}).`
+}
+
+// With the plan's seeds, which one a trial started from is kept from the distiller: its copy of the verdict names none.
+async function hideSeed(file: string): Promise<void> {
+  const result = await readJson<Record<string, unknown>>(file)
+  if (!result || !("seed" in result)) return
+  const { seed: _seed, ...rest } = result
+  await writeJson(file, rest)
+}
+
 /** Trials to distillation: every record copied into the distiller's own folder, with the index files its prompt names. */
 export async function collect(root: string, config: Config, input: DistillInput, directory: string): Promise<TrialView[]> {
   const status = await scan(root)
@@ -158,6 +177,7 @@ export async function collect(root: string, config: Config, input: DistillInput,
     if (!(await stat(path.join(record, "summary.md")).then(() => true, () => false))) await writeRecord(root, trial)
     // Everything but the raw session, which holds every image inline: history.json has its text.
     await cp(record, path.join(directory, trial.id), { recursive: true, filter: source => source !== sessionFile(record) })
+    if (config.seeds?.length) await hideSeed(path.join(directory, trial.id, "result.json"))
     index.push(JSON.stringify({ trial: trial.id, task: trial.task, library: trial.library, status: trial.status, success: trial.success === true,
       reason: trial.reason, cause: trial.cause, steps: trial.steps, wallS: trial.wallS, cost: trial.usage?.cost, note: trial.note, new: input.fresh.includes(trial.id) }))
   }
@@ -184,7 +204,7 @@ export async function collect(root: string, config: Config, input: DistillInput,
 - A trial is one episode of one task: a fresh simulator episode and a fresh sub-agent in a fresh workspace, with at most
   ${config.trialTimeoutS} s of wall time. The simulation advances only while the sub-agent waits on it; the episode ends where the simulator's
   own evaluator ends one (for most tasks only at a success) or at the simulator's step limit for the task, if it has one.
-- ${config.seed === undefined ? "Every trial of a task starts from the same state: the simulator's default state for that task." : `Every trial of a task starts from the same state (seed ${config.seed}).`}
+- ${startingStates(config)}
 - The simulator's own success check decides the outcome (result.json: success, steps, reason, cause). The
   simulator's reason is success, failure (its evaluator's cause in cause), timeout (its step limit) or stopped (the
   episode was stopped before either, as when the sub-agent ended). status \`timeout\` means the wall time ran out; status \`error\` means the trial itself failed to run and says nothing about the task:

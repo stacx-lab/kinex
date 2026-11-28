@@ -116,12 +116,23 @@ the folders hold.
   the plan's number waits.
 - A worker has no tools of the package and starts no sub-agents. A distiller has
   the gate and starts sub-agents of its own with pi-subagents; its Kinex is
-  started with pi-subagents open.
+  started with pi-subagents open. Its folder holds pi-subagents project settings
+  (`.pi/settings.json`) that leave it the builtin `delegate` alone, at the thinking
+  level the run's children were started with, if they were given one.
 
 ### Trials and verdicts
 
 A trial is one episode of one task with the library installed in its workspace
 and one worker.
+
+A trial starts from the plan's seed, the same for every trial of a task, or
+from none. With the plan's `seeds` instead, the trials of a task take them in
+turn, one a trial that ran, and start over after the last, so that they meet
+different states of the task; a trial that did not run leaves its seed to the one
+started again. The distiller is told that the states differ, not which a trial
+had: its copies of the verdicts name no seed, and the distill prompt then says
+that what ships may hold no positions, only relations, procedures and how to
+measure.
 
 A wave gives every open task still unsolved one trial with the newest version,
 as many at a time as the plan allows. A wave is written down when it opens, so
@@ -139,6 +150,18 @@ the `kinex` Python package with its builtin `kinex.lib` modules and the trial
 robot's profiles) and a copy of the newest version as its candidate. Its session
 ends at the distillation's deadline at the latest, and only a session that ended
 normally can publish.
+
+A distiller continues the conversation of the latest distillation whose session
+ended normally, unless the plan's `distillerSessions` is `fresh`. Its record
+starts with that session file, whose header names the new distillation's folder,
+since Kinex opens no session whose folder is gone and the earlier one has no name
+in the sandbox. Its first message says that a new distillation begins in a folder
+of its own, then gives the whole distill prompt. `continued.json` in the record
+names the distillation continued and how many of the session's lines are that
+distillation's, and what those lines used is counted there, not again. A
+distiller with no such session before it, and every distiller of a `fresh` run,
+starts a new conversation and knows earlier work only from the library's
+`memory/`.
 
 What fails is tried again before the run goes on without it, with rsi's counts:
 

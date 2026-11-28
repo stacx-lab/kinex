@@ -15,6 +15,17 @@ export interface Config extends RunConfig {
   batches?: number[]
   /** How many of a distiller's sub-agents run at once; absent in a run made before the value existed. */
   helpers?: number
+  /**
+   * Seeds the trials of a task start from in turn, one a trial, so that its trials meet different starting states;
+   * the distiller is not told them. Absent: every trial of a task starts from `seed`.
+   */
+  seeds?: number[]
+  /**
+   * "fresh": every distiller starts a new conversation and knows earlier distillations only through the library's
+   * memory/. Absent or "continue": a distiller continues the conversation of the latest distillation whose session
+   * ended normally, so one conversation runs through the run.
+   */
+  distillerSessions?: "continue" | "fresh"
   trialTimeoutS: number
   distillTimeoutS: number
 }
@@ -31,7 +42,7 @@ export const REPAIRS = 2
 export const REPAIR_S = 1800
 
 /** A new run's settings: the plan and the limits a run starts with. The user approves these, and the run is made from them. */
-export function newConfig(selection: string, plan: Pick<Config, "tasks" | "robot" | "rounds" | "parallel" | "batches" | "libRoots" | "seed" | "launch"> & { command?: string }): Config {
+export function newConfig(selection: string, plan: Pick<Config, "tasks" | "robot" | "rounds" | "parallel" | "batches" | "libRoots" | "seed" | "seeds" | "distillerSessions" | "launch"> & { command?: string }): Config {
   return { selection, helpers: HELPERS, trialTimeoutS: 3600, distillTimeoutS: 7200, startGapS: START_GAP_S, ...plan, command: plan.command ?? KINEX_SIM }
 }
 

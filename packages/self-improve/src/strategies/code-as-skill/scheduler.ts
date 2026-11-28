@@ -6,8 +6,8 @@ import { Refused, alone, live as liveIn, stopJobs } from "../../common/schedule.
 import { openDistillation, scheduled as ordered } from "./distill.ts"
 import { distillationsDir, trialsDir, waveScript, wavesDir } from "./layout.ts"
 import { newestVersion } from "./library.ts"
-import { renderStatus, scan, settled, solvedTasks, stepLimits, type Status, type TrialInput } from "./records.ts"
-import { RERUNS, type Run } from "./run.ts"
+import { renderStatus, scan, settled, solvedTasks, stepLimits, type Status, type TrialInput, type TrialView } from "./records.ts"
+import { RERUNS, type Config, type Run } from "./run.ts"
 import { DISTILL_AGENT, NEXT, STRATEGY } from "./names.ts"
 
 // The scheduler of a code-as-skill run (common/schedule.ts): the session that
@@ -39,6 +39,17 @@ export function waveTasks(tasks: readonly string[], opened: ReadonlySet<string>,
   let open = 0
   const size = batches.find(size => (open += size) > opened.size) === undefined ? order.length : open - opened.size
   return [...tasks.filter(task => opened.has(task) && !solved.has(task)), ...order.slice(0, size)]
+}
+
+/**
+ * The seed a task's next trial starts from. With the plan's `seeds`, the trials of a task take them in turn, one a
+ * trial that ran, and start over after the last; a trial that did not run leaves its seed to the one started again.
+ * Otherwise every trial takes the plan's `seed`, or none.
+ */
+export function trialSeed(config: Pick<Config, "seed" | "seeds">, trials: readonly TrialView[], task: string): number | undefined {
+  if (!config.seeds?.length) return config.seed
+  const ran = trials.filter(trial => trial.task === task && trial.status !== undefined && trial.status !== "error").length
+  return config.seeds[ran % config.seeds.length]
 }
 
 /** A wave as it was opened: its tasks and library stay what they were, whatever is published after it. */
@@ -150,8 +161,9 @@ export async function admit(run: Run, request: TrialRequest | "distill", signal?
       if (!status.versions.includes(library)) throw new Refused(`No library version ${library}; the run has ${status.versions.join(", ")}`)
       if (step.running.length >= run.config.parallel) return undefined
       const limit = stepLimits(status).get(request.task)
+      const seed = trialSeed(run.config, status.trials, request.task)
       const input: TrialInput = { wave: step.wave, task: request.task, robot: run.config.robot ?? "", library,
-        ...(run.config.seed === undefined ? {} : { seed: run.config.seed }), timeoutS: run.config.trialTimeoutS, ...(limit ? { limit } : {}) }
+        ...(seed === undefined ? {} : { seed }), timeoutS: run.config.trialTimeoutS, ...(limit ? { limit } : {}) }
       return openJob(trialsDir(run.root), "t", input)
     }, signal)
     if (job) return job
