@@ -86,7 +86,7 @@ conversation of the latest distillation whose session ended normally, so one
 conversation runs through the run; `distillerSessions: "fresh"` starts each anew.
 The distill prompts are rsi's distill-general prompts (a goal of general tools
 and skills that also serve tasks and states nobody practised, and, with seeds,
-nothing in them that holds for one state only) with the edits this design forces
+nothing in them that holds for one state only; analysis by sub-agents the distiller assigns as it sees fit, not one per task) with the edits this design forces
 (one episode per trial, waves, folder names, the check and sub-agents as tools,
 task skills instead of task briefs, code as `kinex.lib` modules instead of a
 skill's body).
