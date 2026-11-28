@@ -50,8 +50,11 @@ export interface Strategy {
   jobFolders(root: string): string[]
   /** Its jobs by kind, as main.ts runs them. */
   jobs: Record<string, JobKind>
-  /** Its own subcommands beside status, resume and stop: each takes the words after its name and returns what the user reads. */
-  subcommands?: Record<string, (words: string[], workspace: { directory: string; kinex: string }) => Promise<string>>
+  /**
+   * Its own subcommands beside status, resume and stop: each takes the words after its name and returns what the user
+   * reads. `signal` aborts when the command is interrupted.
+   */
+  subcommands?: Record<string, (words: string[], workspace: { directory: string; kinex: string; signal?: AbortSignal }) => Promise<string>>
   /** More completions after its command, given the workspace's newest run of it. */
   choices?(root: string | undefined): Promise<string[]>
   /** Context sections of every session in the workspace `directory`, such as an installed brief; an empty one is a removed one. */

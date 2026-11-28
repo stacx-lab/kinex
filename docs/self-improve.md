@@ -39,6 +39,13 @@ are kept in, and its jobs by kind. What follows holds for every strategy.
   so what the run does holds whatever the session started. Standalone keeps
   pi-subagents [closed](agent-integration.md) until a plan is approved, so a session
   has its tools from then on and no other session has them.
+- A run may instead be scheduled by code, with no model: `/<strategy> drive`
+  asks the scheduler for each step and starts each job's process itself, as the
+  sub-agent the session would start runs it, detached so that it outlives the
+  Kinex that started it. The scheduler admits every job either way, so the two
+  ways differ only in who starts the jobs. A plan file the user wrote
+  (`drive --plan <file>`) is checked as a plan is, and the command is its
+  approval.
 - A session has a strategy's tools only while it plans or schedules a run of it,
   and one run is scheduled in a Kinex process at a time, whichever strategy made
   it. A strategy's command is refused inside a child.

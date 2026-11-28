@@ -37,7 +37,7 @@ export function selfImproveContribution(runtime: KinexRuntime): KinexContributio
       return output(await strategy.status((await openRun(await kinex(), name, rest[0])).root))
     }
     const own = first === undefined ? undefined : strategy.subcommands?.[first]
-    if (own) return output(await own(rest, { directory: runtime.directory, kinex: await kinex() }))
+    if (own) return output(await own(rest, { directory: runtime.directory, kinex: await kinex(), ...(context.signal ? { signal: context.signal } : {}) }))
     if (first === "stop") {
       if (rest.length) throw new Error(usage)
       const planned = current()?.strategy === name ? current() : undefined

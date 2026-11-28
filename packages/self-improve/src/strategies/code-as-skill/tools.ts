@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises"
+import path from "node:path"
 import { z } from "zod"
 import { define, type Def } from "@kinex/core"
 import { ConfigPaths } from "@kinex/core/config/paths"
@@ -60,9 +62,8 @@ export function planText(config: Pick<Config, "tasks" | "robot" | "rounds" | "pa
   ].join("\n")
 }
 
-const planTool = define(PLAN, {
-  description: "Propose the code-as-skill run: its tasks, how kinex-sim is run for them, rounds and trials at a time. The user is shown the plan with the commands a trial is started, ended and judged with, and approves it; then the run exists and the result gives the call that starts its first sub-agents. Call it once you have told the user the plan.",
-  parameters: z.strictObject({
+/** What a plan gives: skill_plan's arguments, and a plan file's (`/code-as-skill drive --plan`). */
+const PlanArgs = z.strictObject({
     tasks: z.array(z.string()).min(1).describe("task ids from `kinex-sim tasks list`, all on one robot"),
     rounds: z.number().int().positive().default(1).describe("how many waves of trials are distilled"),
     parallel: z.number().int().positive().default(1).describe("trials at a time"),
@@ -70,26 +71,62 @@ const planTool = define(PLAN, {
     command: z.string().optional().describe(COMMAND),
     launch: z.array(z.string()).optional().describe(LAUNCH),
     seed: z.number().int().optional().describe("the seed every trial of a task starts from; absent, the simulator's default state for the task"),
-  }),
+})
+type Plan = z.infer<typeof PlanArgs>
+
+// A plan file may also set the limits a plan otherwise starts with.
+const PlanFile = PlanArgs.extend({
+  trialTimeoutS: z.number().int().positive().optional(),
+  distillTimeoutS: z.number().int().positive().optional(),
+  helpers: z.number().int().positive().optional(),
+})
+
+/**
+ * The settings of a run planned in the workspace whose Kinex folder is `kinex`, checked as the plan is shown:
+ * its tasks from kinex-sim's own list and all on one robot, its launch options, and a sandbox this host can run its
+ * children in. Nothing exists yet.
+ */
+async function planned(selection: string, args: Plan, kinex: string): Promise<{ config: Config; sandbox: string }> {
+  const command = args.command ?? KINEX_SIM
+  const launch = launchOptions(args.launch)
+  const catalog = await listTasks(command)
+  const tasks = checked(args.tasks, catalog)
+  const robot = catalog.find(task => task.id === tasks[0])?.robot ?? ""
+  const config = newConfig(selection, { tasks, robot, rounds: args.rounds, parallel: args.parallel, ...(args.batches?.length ? { batches: args.batches } : {}),
+    command, ...(launch.length ? { launch } : {}), ...(args.seed === undefined ? {} : { seed: args.seed }),
+    ...(currentScope().builtinLibRoots?.length ? { libRoots: [...currentScope().builtinLibRoots ?? []] } : {}) })
+  // A host where no sandbox can run has its plan refused here, before anything exists.
+  return { config, sandbox: await sandboxName({ python: pythonDir(selfImproveDir(kinex)) }) }
+}
+
+/**
+ * A run made from a plan file that the user wrote and named in `/code-as-skill drive --plan <file>`: the command is
+ * the approval. The file holds what skill_plan takes, and may set trialTimeoutS, distillTimeoutS and helpers.
+ * Returns the run and the plan as the user would have been shown it.
+ */
+export async function runFromPlanFile(file: string, directory: string, kinex: string): Promise<{ run: Run; plan: string }> {
+  const source = path.resolve(directory, file)
+  const { trialTimeoutS, distillTimeoutS, helpers, ...args } = PlanFile.parse(JSON.parse(await readFile(source, "utf8")))
+  const { config, sandbox } = await planned(`plan file ${source}`, args, kinex)
+  const run = await createRun(kinex, { ...config, ...(trialTimeoutS ? { trialTimeoutS } : {}), ...(distillTimeoutS ? { distillTimeoutS } : {}), ...(helpers ? { helpers } : {}) })
+  await writeAgents(run.root)
+  return { run, plan: planText(run.config, sandbox) }
+}
+
+const planTool = define(PLAN, {
+  description: "Propose the code-as-skill run: its tasks, how kinex-sim is run for them, rounds and trials at a time. The user is shown the plan with the commands a trial is started, ended and judged with, and approves it; then the run exists and the result gives the call that starts its first sub-agents. Call it once you have told the user the plan.",
+  parameters: PlanArgs,
   execute: async (args, ctx) => {
-    const planned = current()
-    if (planned?.strategy !== STRATEGY) throw new Error(`No ${STRATEGY} run is being planned; the user starts one with /${STRATEGY}`)
-    if (planned.root) throw new Error(`The ${STRATEGY} run ${planned.root} is already scheduled in this Kinex; /${STRATEGY} stop ends it`)
-    const command = args.command ?? KINEX_SIM
-    const launch = launchOptions(args.launch)
-    const catalog = await listTasks(command)
-    const tasks = checked(args.tasks, catalog)
-    const robot = catalog.find(task => task.id === tasks[0])?.robot ?? ""
-    const config = newConfig(planned.request, { tasks, robot, rounds: args.rounds, parallel: args.parallel, ...(args.batches?.length ? { batches: args.batches } : {}),
-      command, ...(launch.length ? { launch } : {}), ...(args.seed === undefined ? {} : { seed: args.seed }),
-      ...(currentScope().builtinLibRoots?.length ? { libRoots: [...currentScope().builtinLibRoots ?? []] } : {}) })
-    // The run belongs to this workspace. A host where no sandbox can run has its plan refused here, before anything exists.
+    const scheduling = current()
+    if (scheduling?.strategy !== STRATEGY) throw new Error(`No ${STRATEGY} run is being planned; the user starts one with /${STRATEGY}`)
+    if (scheduling.root) throw new Error(`The ${STRATEGY} run ${scheduling.root} is already scheduled in this Kinex; /${STRATEGY} stop ends it`)
+    // The run belongs to this workspace.
     const kinex = await ConfigPaths.projectDir(ctx.directory)
-    const sandbox = await sandboxName({ python: pythonDir(selfImproveDir(kinex)) })
+    const { config, sandbox } = await planned(scheduling.request, args, kinex)
     await ctx.ask({ permission: UNATTENDED, description: planText(config, sandbox) })
     const run = await createRun(kinex, config)
     await writeAgents(run.root)
-    schedule({ strategy: STRATEGY, request: planned.request, root: run.root, approved: true })
+    schedule({ strategy: STRATEGY, request: scheduling.request, root: run.root, approved: true })
     return output("Plan approved", `The ${STRATEGY} run ${run.root} is scheduled.\n\n${await step(run)}`)
   },
 })

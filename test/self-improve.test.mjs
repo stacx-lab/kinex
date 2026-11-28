@@ -335,6 +335,94 @@ test('tasks open in batches in the distiller\'s order, a trial that did not run 
   })
 })
 
+test('/code-as-skill drive schedules a run by code from a plan file the user wrote, with no model in the loop but its children', { timeout: 300000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  const DISTILL = 'You turn the records of earlier trials'
+  const state = path.join(isolation.root, 'kinex-sim-drive')
+  await mkdir(state)
+  fake.respond = request => {
+    const text = said(request)
+    const step = request.messages.filter(message => message.role === 'tool').length
+    if (text.includes(DISTILL)) return [
+      call('write', { path: 'library/payload/skills/press/SKILL.md', content: SKILL }),
+      call('skill_check'),
+      { text: 'The library is ready.' },
+    ][Math.min(step, 2)]
+    if (text.includes('Work only in this directory')) return { text: 'I am done.' }
+    return { text: 'UNEXPECTED_SESSION' }
+  }
+  const { FAKE_KINEX_SIM_STATE: _state, ...env } = process.env
+  const invoke = (cwd, ...args) => {
+    const pending = exec(process.execPath, [entry, 'run', '--auto', ...args], { cwd, env, timeout: 280000 })
+    pending.child.stdin.end()
+    return pending
+  }
+  const cwd = await workspace(t)
+  const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, seed: 3, command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
+  await writeFile(path.join(cwd, 'plan.json'), JSON.stringify(plan))
+  const { stdout } = await invoke(cwd, '/code-as-skill drive --plan plan.json')
+  assert.match(stdout, /^code-as-skill plan: 2 tasks on robot sim\/arm\n/)
+  assert.match(stdout, /\n  start  kinex-sim launch <task> --execution-mode stepped --early-stop --detach --seed 3\n/)
+  assert.match(stdout, /has ended: every task is solved\.\n\nRun: [^]*Tasks: 2\/2 solved[^]*What each job's process printed: [^\n]*drive\.log\./)
+  // Nobody scheduled it but code: the model was asked only by the workers and the distiller.
+  assert.ok(fake.requests.length && fake.requests.every(request => said(request).includes('Work only in this directory') || said(request).includes(DISTILL)))
+  const runs = runsOf(cwd)
+  const root = path.join(runs, (await readdir(runs)).filter(entry => !entry.startsWith('.')).at(-1))
+  const json = async file => JSON.parse(await readFile(path.join(root, file), 'utf8'))
+  const config = await json('config.json')
+  assert.deepEqual([config.selection, config.seed, config.distillTimeoutS, config.trialTimeoutS], [`plan file ${path.join(cwd, 'plan.json')}`, 3, 600, 3600])
+  assert.deepEqual(Object.keys(await json('scheduler.json')), ['entry', 'flags'])
+  const trials = (await readdir(path.join(root, 'trials'))).sort()
+  assert.deepEqual(trials, ['t001', 't002', 't003', 't004'])
+  assert.deepEqual((await json('distillations/d001/record/result.json')).version, 'L1')
+  // Each job's process printed its one line of how it ended.
+  const log = await readFile(path.join(root, 'drive.log'), 'utf8')
+  for (const id of [...trials, 'd001']) assert.match(log, new RegExp(`^${id}, `, 'm'))
+  await assert.rejects(readFile(path.join(root, 'distillations/d002/input.json')), { code: 'ENOENT' })
+
+  await t.test('drive again continues the newest run, here one that has ended', async () => {
+    assert.match((await invoke(cwd, '/code-as-skill drive')).stdout, /has ended: every task is solved/)
+    assert.deepEqual((await readdir(path.join(root, 'trials'))).sort(), trials)
+  })
+
+  await t.test('a plan file is checked as a plan is', async () => {
+    await writeFile(path.join(cwd, 'bad.json'), JSON.stringify({ ...plan, launch: ['--seed', '9'] }))
+    const fixed = await invoke(cwd, '/code-as-skill drive --plan bad.json').catch(error => error)
+    assert.match(`${fixed.stdout}${fixed.stderr}`, /--seed is not a launch option of a plan/)
+    await writeFile(path.join(cwd, 'unknown.json'), JSON.stringify({ ...plan, tasks: ['sim/fly'] }))
+    const unknown = await invoke(cwd, '/code-as-skill drive --plan unknown.json').catch(error => error)
+    assert.match(`${unknown.stdout}${unknown.stderr}`, /sim\/fly/)
+    assert.equal((await readdir(runs)).filter(entry => !entry.startsWith('.')).length, 1, 'nothing was made')
+  })
+})
+
+test('a drive stops at SIGTERM or an interrupt, starting nothing more, and its jobs go on', { timeout: 120000 }, async t => {
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    // A run whose one trial is running in a process of its own: the drive waits for it.
+    const cwd = await workspace(t)
+    const root = path.join(runsOf(cwd), '20260101-000000')
+    const put = async (file, value) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), JSON.stringify(value)) }
+    await put('config.json', { selection: 'x', tasks: ['sim/a'], robot: 'arm', rounds: 1, parallel: 1, trialTimeoutS: 60, distillTimeoutS: 60, command: 'kinex-sim' })
+    await put('libraries/L0/manifest.json', { version: 'L0' })
+    await mkdir(path.join(root, 'libraries/L0/payload'), { recursive: true })
+    await put('waves/w001.json', { wave: 1, library: 'L0', tasks: ['sim/a'] })
+    const job = spawn('sleep', ['60'])
+    t.after(() => job.kill())
+    await put('trials/t001/input.json', { wave: 1, task: 'sim/a', robot: 'arm', library: 'L0', timeoutS: 60 })
+    await put('trials/t001/claim.json', { pid: job.pid })
+    const drive = spawn(process.execPath, [entry, 'run', '--auto', '/code-as-skill drive'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    let said = ''
+    for (const stream of [drive.stdout, drive.stderr]) stream.on('data', chunk => { said += chunk })
+    // The drive has started once it has written which Kinex schedules the run.
+    while (!(await readFile(path.join(root, 'scheduler.json'), 'utf8').then(() => true, () => false))) await new Promise(resolve => setTimeout(resolve, 200))
+    drive.kill(signal)
+    const [code] = await once(drive, 'exit')
+    assert.notEqual(code, 0, `${signal}: ${said}`)
+    assert.equal(job.exitCode, null, 'its job is still running')
+    assert.deepEqual(await readdir(path.join(root, 'trials')), ['t001'], 'and nothing more was started')
+  }
+})
+
 test('a run outlives the Kinex that scheduled it, /code-as-skill stop ends its jobs, and resume continues from what is on disk', { timeout: 300000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
   const working = Promise.withResolvers()

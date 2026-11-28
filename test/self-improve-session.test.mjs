@@ -95,8 +95,8 @@ test('a session has the tools only while it plans or schedules a run, and a run 
   assert.deepEqual(JSON.parse(await readFile(path.join(run.root, 'scheduler.json'), 'utf8')), { entry: process.argv[1], flags: [] })
   assert.match(await readFile(path.join(process.env.KINEX_CONFIG_DIR, 'agent/agents/code-as-skill-distill.md'), 'utf8'), /"distill"/)
   await assert.rejects(improve.execute('another run', command), /is already scheduled in this Kinex; \/code-as-skill stop ends it/)
-  // The command completes to its subcommands and to the versions the newest run has to install.
-  assert.deepEqual(await improve.choices(), ['status', 'stop', 'resume', 'install L0'])
+  // The command completes to its subcommands, drive among them, and to the versions the newest run has to install.
+  assert.deepEqual(await improve.choices(), ['status', 'stop', 'resume', 'drive', 'install L0'])
 
   // Stopping ends the scheduling here; resuming schedules the run again and asks the user once more.
   assert.match((await improve.execute('stop', command)).text, new RegExp(`^Stopped the code-as-skill run ${run.root}\\. /code-as-skill resume continues it`))

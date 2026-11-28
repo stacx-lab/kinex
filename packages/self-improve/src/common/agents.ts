@@ -23,15 +23,20 @@ export interface Scheduler { entry: string; flags: string[] }
 // A job ends itself at its run's limits (main.ts); pi-subagents' own deadline for an agent is kept out of its way.
 const BACKSTOP_MS = 7 * 24 * 3600 * 1000
 
+/** The command a job of `kind` runs, the call's words on its standard input: this package's main.ts. */
+export const jobCommand = (strategy: string, kind: string): [string, ...string[]] =>
+  [process.execPath, fileURLToPath(new URL("../main.ts", import.meta.url)), strategy, kind]
+
 function agentFile(name: string, description: string, strategy: string, kind: string): string {
+  const [command, ...args] = jobCommand(strategy, kind)
   // A JSON string is a YAML string.
   return `---
 name: ${name}
 description: ${JSON.stringify(description)}
 runner:
   type: external-cli
-  command: ${JSON.stringify(process.execPath)}
-  args: ${JSON.stringify([fileURLToPath(new URL("../main.ts", import.meta.url)), strategy, kind])}
+  command: ${JSON.stringify(command)}
+  args: ${JSON.stringify(args)}
   promptDelivery: stdin
 async: true
 timeoutMs: ${BACKSTOP_MS}
