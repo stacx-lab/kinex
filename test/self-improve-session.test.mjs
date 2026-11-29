@@ -85,7 +85,10 @@ test('a session has the tools only while it plans or schedules a run, and a run 
   assert.equal(path.dirname(run.root), path.join(directory, '.kinex/self-improve/code-as-skill/runs'))
   assert.ok(approved.output.startsWith(`The code-as-skill run ${run.root} is scheduled.\n\nWave 1: 1 task to try, 2 at a time, each a trial in a background sub-agent. Start them with this call, unless you did a moment ago:\nsubagent({ workflow: ${JSON.stringify(path.join(run.root, 'wave.js'))}, args: { run: ${JSON.stringify(run.root)}, library: "L0", tasks: [`))
   // The workflow that starts a wave is in the run's folder: one trial sub-agent for each task, told the run, the task and the library.
-  assert.match(await readFile(path.join(run.root, 'wave.js'), 'utf8'), /runs\.all\(args\.tasks\.map\([^]*agent: "code-as-skill-trial",\n  task: "run=" \+ word\(args\.run\) \+ " task=" \+ task \+ \(args\.library \? " library=" \+ args\.library : ""\)/)
+  // Each task's trials are asked of the scheduler one after another in the workflow, the tasks side by side.
+  const wave = await readFile(path.join(run.root, 'wave.js'), 'utf8')
+  assert.match(wave, /runs\.run\(key\(task, index, n\), \{\n  agent: "code-as-skill-trial",\n  task: "run=" \+ word\(args\.run\) \+ " task=" \+ task \+ \(args\.library \? " library=" \+ args\.library : ""\)/)
+  assert.match(wave, /await Promise\.all\(args\.tasks\.map\(\(task, index\) => row\(task, index, 1\)\)\);/)
   assert.deepEqual(await names(), ['skill_next'])
   // The commands that do the run's jobs are named where pi-subagents reads its agents.
   const agent = await readFile(path.join(process.env.KINEX_CONFIG_DIR, 'agent/agents/code-as-skill-trial.md'), 'utf8')

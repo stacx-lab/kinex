@@ -7,13 +7,20 @@ import { DISTILL, NEXT, STRATEGY, TRIAL, TRIAL_AGENT } from "./names.ts"
 // time as the call allows and tells the session once, when all have ended. The call's
 // arguments are the session's to give: the tasks skill_next named and the library
 // version their workers get. Each trial is told them as words on its standard input;
-// the run's folder is a JSON string where it holds a space or a quote.
-const WAVE = `const key = (task, index) => (index + 1) + "-" + task.replace(/[^A-Za-z0-9._-]+/g, "-").slice(-40);
+// the run's folder is a JSON string where it holds a space or a quote. A task's trials
+// in a row (Config.trialsPerWave) run in the workflow too, one after another: each asks
+// the scheduler for the task's next trial, until one succeeds, the scheduler has none
+// for it ("Not started: ..."), or \`most\` have been asked. So a task goes on the
+// moment its trial ends, whatever its siblings do, and the session is told once.
+const WAVE = `const key = (task, index, n) => (index + 1) + "-" + n + "-" + task.replace(/[^A-Za-z0-9._-]+/g, "-").slice(-40);
 const word = value => /^[^\\s"'\`\\\\]+$/.test(value) ? value : JSON.stringify(value);
-await runs.all(args.tasks.map((task, index) => ({
-  key: key(task, index), agent: "${TRIAL_AGENT}",
+const ask = (task, index, n) => runs.run(key(task, index, n), {
+  agent: "${TRIAL_AGENT}",
   task: "run=" + word(args.run) + " task=" + task + (args.library ? " library=" + args.library : ""),
-})));
+}).then(result => result.output || "", () => "");
+const done = said => /^Not started: /.test(said) || /^t\\d+, [^\\n]*, success\\b/.test(said);
+const row = (task, index, n) => ask(task, index, n).then(said => done(said) || n >= (args.most || 1) ? said : row(task, index, n + 1));
+await Promise.all(args.tasks.map((task, index) => row(task, index, 1)));
 return "The wave's trials have ended; each says above how. Call ${NEXT}.";
 `
 

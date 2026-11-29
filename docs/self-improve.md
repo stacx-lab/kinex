@@ -131,7 +131,10 @@ Each trial of a row after the first is a new episode and a new worker in a new
 conversation, but its workspace starts with what the trial before it kept beyond
 the library (that trial's `learned/`), copied over the library it installed, and
 its worker is told so; its input names the trial it follows. A trial in its place
-that did not run is started again, continuing the same trial.
+that did not run is started again, continuing the same trial. A session runs the
+rows in the wave's one workflow: each task's trials are asked of the scheduler one
+after another, the tasks side by side, so a task goes on the moment its trial ends
+and the session is told once, when the wave is done.
 
 A trial starts from the plan's seed, the same for every trial of a task, or
 from none. With the plan's `seeds` instead, the trials of a task take them in

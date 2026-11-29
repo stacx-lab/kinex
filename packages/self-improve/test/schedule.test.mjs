@@ -317,6 +317,8 @@ test('with trials in a row, a task that failed is tried again in its wave, after
   const inputOf = async job => JSON.parse(await readFile(path.join(job.directory, 'input.json'), 'utf8'))
   const first = await next(run)
   const [x, y] = first.tasks
+  // The wave's workflow asks for each task's next trial itself, so its call says how many asks a task may take and the budget for all.
+  assert.match(await describe(run, first), /^Wave 1: 2 tasks to try, 2 at a time, each task up to 3 trials in a row, each trial in a background sub-agent\.[^]*, most: 6 \}, globalConcurrencyLimit: 2, maxSubagentSpawnsPerRun: 12, async: true \}\)/)
   const one = await admit(run, { task: x })
   const two = await admit(run, { task: y })
   await assert.rejects(admit(run, { task: x }), new RegExp(`${x} is not to be tried now`), 'not while its trial runs')

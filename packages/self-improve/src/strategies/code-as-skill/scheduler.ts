@@ -190,11 +190,14 @@ const word = (value: string) => /^[^\s"'`\\]+$/.test(value) ? value : JSON.strin
 export async function describe(run: Run, step: Step): Promise<string> {
   const after = `When you are told that it has ended, call ${NEXT} again; where no such notice comes, call bg_wait first. Do not attempt the tasks yourself, and start nothing ${NEXT} did not give.`
   if (step.kind === "trials") {
+    // With trials in a row the workflow asks for a task's next trial itself: at most its row and the reruns of trials that did not run, and a last ask the scheduler refuses.
+    const perWave = run.config.trialsPerWave ?? 1
+    const most = perWave > 1 ? perWave + RERUNS + 1 : 1
     const calls = Array.from({ length: Math.ceil(step.tasks.length / CALL_TASKS) }, (_, index) => step.tasks.slice(index * CALL_TASKS, (index + 1) * CALL_TASKS))
-      .map(tasks => `subagent({ workflow: ${literal(waveScript(run.root))}, args: { run: ${literal(run.root)}, library: ${literal(step.library)}, tasks: ${literal(tasks)} }, globalConcurrencyLimit: ${run.config.parallel}, async: true })`)
+      .map(tasks => `subagent({ workflow: ${literal(waveScript(run.root))}, args: { run: ${literal(run.root)}, library: ${literal(step.library)}, tasks: ${literal(tasks)}${most > 1 ? `, most: ${most}` : ""} }, globalConcurrencyLimit: ${run.config.parallel}${most > 1 ? `, maxSubagentSpawnsPerRun: ${tasks.length * most}` : ""}, async: true })`)
     const versions = (await scan(run.root)).versions
     return [
-      `Wave ${step.wave}: ${step.tasks.length} ${step.tasks.length === 1 ? "task" : "tasks"} to try, ${run.config.parallel} at a time, each a trial in a background sub-agent. Start ${calls.length === 1 ? "them with this call" : "them with these calls"}, unless you did a moment ago:`,
+      `Wave ${step.wave}: ${step.tasks.length} ${step.tasks.length === 1 ? "task" : "tasks"} to try, ${run.config.parallel} at a time, ${perWave > 1 ? `each task up to ${perWave} trials in a row, each trial` : "each a trial"} in a background sub-agent. Start ${calls.length === 1 ? "them with this call" : "them with these calls"}, unless you did a moment ago:`,
       ...calls,
       `${step.running.length ? `Still running: ${step.running.join(", ")}. ` : ""}library is the version the workers are given: ${step.library} is the newest${versions.length > 1 ? `, and it may be another of ${versions.join(", ")}` : ""}. Nothing else in the call is yours to change. ${after}`,
     ].join("\n")

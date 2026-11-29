@@ -47,8 +47,9 @@ function scheduler({ command = kinexSim, ...plan }) {
       return has('skill_plan') ? call('skill_plan', { ...plan, command }) : has('skill_next') ? call('skill_next') : { text: 'NO_TOOLS' }
     }
     // The calls skill_next gives are made as they are written: a wave's workflow, or the distillation.
-    const waves = [...text.matchAll(/subagent\(\{ workflow: ("[^"]+"), args: \{ run: ("[^"]+"), library: ("[^"]+"), tasks: (\[[^\]]*\]) \}, globalConcurrencyLimit: (\d+), async: true \}\)/g)]
-      .map(([, workflow, run, library, tasks, limit]) => ({ workflow: JSON.parse(workflow), args: { run: JSON.parse(run), library: JSON.parse(library), tasks: JSON.parse(tasks) }, globalConcurrencyLimit: Number(limit), async: true }))
+    const waves = [...text.matchAll(/subagent\(\{ workflow: ("[^"]+"), args: \{ run: ("[^"]+"), library: ("[^"]+"), tasks: (\[[^\]]*\])(?:, most: (\d+))? \}, globalConcurrencyLimit: (\d+)(?:, maxSubagentSpawnsPerRun: (\d+))?, async: true \}\)/g)]
+      .map(([, workflow, run, library, tasks, most, limit, spawns]) => ({ workflow: JSON.parse(workflow), args: { run: JSON.parse(run), library: JSON.parse(library), tasks: JSON.parse(tasks), ...(most ? { most: Number(most) } : {}) },
+        globalConcurrencyLimit: Number(limit), ...(spawns ? { maxSubagentSpawnsPerRun: Number(spawns) } : {}), async: true }))
     const starts = [...waves, ...[...text.matchAll(/subagent\(\{ agent: "([^"]+)", task: "([^"]+)" \}\)/g)].map(([, agent, task]) => ({ agent, task }))]
     if (starts.length) return has('subagent') ? { tools: starts.map(args => ({ name: 'subagent', args })) } : { text: 'NO_SUBAGENT_TOOL' }
     if (/has ended|stopped on an error/.test(text)) return { text: 'RUN_OVER' }
