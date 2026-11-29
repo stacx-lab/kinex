@@ -186,8 +186,9 @@ export async function collect(root: string, config: Config, input: DistillInput,
   own evaluator ends one (for most tasks only at a success) or at the simulator's step limit for the task, if it has one.
 - ${config.seed === undefined ? "Every trial of a task starts from the same state: the simulator's default state for that task." : `Every trial of a task starts from the same state (seed ${config.seed}).`}
 - The simulator's own success check decides the outcome (result.json: success, steps, reason, cause). The
-  simulator's reason is success, failure (its evaluator's cause in cause), timeout (its step limit) or stopped (the
-  episode was stopped before either, as when the sub-agent ended). status \`timeout\` means the wall time ran out; status \`error\` means the trial itself failed to run and says nothing about the task:
+  simulator's reason is success, failure (its evaluator's cause in cause), timeout (its step limit), stopped (the
+  episode was stopped before either, as when the sub-agent ended) or error (an error of the simulator's own ended it,
+  its first line in cause: such an episode may say nothing of the task). status \`timeout\` means the wall time ran out; status \`error\` means the trial itself failed to run and says nothing about the task:
   its task is started again, up to ${RERUNS} times a wave. A \`note\` records a failure outside the task (a device that loaded
   late, say) in a trial that was still judged.
 - A sub-agent was given its task's goal in the simulator's own words; where TASKS.md says a goal is the task's name, the

@@ -121,7 +121,9 @@ the folders hold.
 ### Trials and verdicts
 
 A trial is one episode of one task with the library installed in its workspace
-and one worker.
+and one worker. Its verdict is the simulator's; an episode that an error of the
+simulator's own ended keeps that error's first line as its cause, since the
+episode may say nothing of the task.
 
 A wave gives every open task still unsolved one trial with the newest version,
 as many at a time as the plan allows. A wave is written down when it opens, so

@@ -27,6 +27,19 @@ export function commandLine(command: string): { file: string; first: string[]; e
   return { file, first, env: Object.fromEntries(words.slice(0, set < 0 ? words.length : set).map(word => [word.slice(0, word.indexOf("=")), word.slice(word.indexOf("=") + 1)])) }
 }
 
+/** One episode as `kinex-sim judge` reports it. */
+interface Judged { success?: boolean; step?: number; time_s?: number; reason?: string; cause?: string; error?: string; seed?: number }
+
+/**
+ * The verdict of a judged episode. One the simulator ended on an error of its own (reason "error") has the
+ * error's first line as its cause: the record says what stopped the episode, which may be no fault of the task's.
+ */
+export function verdict(episode: Judged): Verdict {
+  const failed = episode.reason === "error" ? episode.error?.split("\n").map(line => line.trim()).find(Boolean)?.slice(0, 300) : undefined
+  const cause = episode.cause ?? failed
+  return { success: episode.success === true, steps: episode.step, worldS: episode.time_s, reason: episode.reason, ...(cause ? { cause } : {}), seed: episode.seed }
+}
+
 // What every trial's launch is given by the method, and the seed, which the plan has a name for: a plan's own launch options may not set them.
 const FIXED = ["--execution-mode", "--early-stop", "--detach", "--domain-id", "--json", "--seed"]
 // Options of launch that setup takes too: the workspace it exports is the one that launch serves.
@@ -107,10 +120,10 @@ export async function openSim(command: string, input: { task: string; seed?: num
   const close = async (): Promise<Verdict> => {
     // The outcome of an episode that has not ended is recorded when its run stops.
     await kinexSim(command, ["stop", run]).finally(() => open.delete(run))
-    const judged = await kinexSim(command, ["judge", run]) as { episodes?: { success?: boolean; step?: number; time_s?: number; reason?: string; cause?: string; seed?: number }[] }
+    const judged = await kinexSim(command, ["judge", run]) as { episodes?: Judged[] }
     const outcome = judged.episodes?.at(-1)
     if (!outcome) throw new Error(`kinex-sim judged no episode for run ${run}`)
-    return { success: outcome.success === true, steps: outcome.step, worldS: outcome.time_s, reason: outcome.reason, cause: outcome.cause, seed: outcome.seed }
+    return verdict(outcome)
   }
   try {
     await kinexSim(command, ["setup", input.task, ...seed, ...shared(options), "--directory", workspace, "--domain-id", String(record.domain_id)])
