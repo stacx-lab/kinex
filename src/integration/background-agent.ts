@@ -6,7 +6,7 @@ import { registerAgentViaEvents } from "pi-subagents/agents"
 type Reply = { success: false; error: { message: string } } | { success: true; data: { details: { asyncId: string } } }
 interface Completion { toolCallId?: string; success: boolean; summary: string }
 
-export function agentLauncher(pi: ExtensionAPI, signal: AbortSignal, stop: AbortSignal): AgentLauncher {
+export function agentLauncher(pi: ExtensionAPI, signal: AbortSignal, stop: AbortSignal, onResult?: (task: string, summary: string) => void): AgentLauncher {
   const bus = pi.events
   let admission = Promise.resolve()
   return async job => {
@@ -22,7 +22,7 @@ export function agentLauncher(pi: ExtensionAPI, signal: AbortSignal, stop: Abort
     const offComplete = bus.on("subagent:async-complete", data => {
       const event = data as Completion
       if (event.toolCallId !== `rpc-spawn-${requestId}`) return
-      if (event.success) done.resolve()
+      if (event.success) { onResult?.(job.task, event.summary); done.resolve() }
       else done.reject(new Error(event.summary))
     })
     const launched = admission.then(async () => {

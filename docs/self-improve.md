@@ -24,11 +24,11 @@ includes the simulator GPU (a selected device or the inherited environment) and 
 configuration (a named `--config` or the simulator default). Review the
 file when prompted. Kinex starts the driver when you approve the saved plan. In the TUI the driver
 runs in the background. Pi’s native Async agents widget automatically lists each practice worker (`kinex-worker`),
-each distillation (`kinex-distiller`) and each backtest (`kinex-backtest`).
+each distillation helper (`kinex-helper`) and each backtest (`kinex-backtest`).
 Pi also receives activity updates when new assistant messages or tool results appear in a job’s
-session transcript or a distiller helper’s transcript. If Pi observes no activity for its configured
+session transcript. If Pi observes no activity for its configured
 interval it can show “needs attention”. The job continues until it finishes or reaches its deadline.
-You can keep chatting while it runs. The final summary appears in the session.
+During practice and backtesting you can keep chatting. During distillation your messages go to the distiller. The final summary appears in the session.
 Headless commands wait for the summary before exiting.
 See the [plan format and commands](../packages/self-improve/README.md).
 
@@ -39,7 +39,7 @@ that has yet to pass backtesting. At most `parallel` tasks run at once. Within a
 tries up to `trialsPerWave` episodes in sequence. Each judged practice attempt advances that task's
 training seed cyclically. Each starts a fresh conversation and inherits the preceding attempt's
 kept files within the same round. Practice success ends the row and queues the task for backtesting.
-A trial launches a stepped, early-stopping episode on its own ROS domain. In the TUI, the driver starts each job through the main Pi session’s
+A trial launches a stepped, early-stopping episode on its own ROS domain. In the TUI, the driver starts each trial through the main Pi session’s
 `external-cli` subagent runner. The worker runs Kinex inside the trial sandbox with the trial’s
 model settings, loads the devices, and obeys `trialTimeoutS`. The outer Pi timeout includes time
 for setup and cleanup. Headless trials launch their worker through a private Pi session inside
@@ -47,9 +47,14 @@ the sandbox. Each trial writes its output to `record/output.log` and its convers
 `record/session.jsonl`. The simulator judges the episode.
 
 After practice finishes, the distiller receives the practice records and a copy of the current
-library. It can delegate analysis inside its sandbox. With `distillerSessions: "continue"` it
+library. In the TUI the main Pi session runs this turn with the distillation transcript and
+sandboxed file and shell tools. It starts helpers through `subagent` and joins them with
+`bg_wait`. Each helper receives its assignment and the shared distillation workspace. With `distillerSessions: "continue"` it
 continues the latest normally completed distillation conversation. With `"fresh"` it starts anew.
-An accepted library is published as a new immutable version. The driver retries interrupted
+`skill_check` previews the candidate’s validation results. `skill_publish` hands it to the
+driver once all helpers have finished. The driver validates it, requests repairs if needed,
+and publishes a passing candidate as a new immutable version. The TUI then restores the
+main chat’s conversation and tools. The driver retries interrupted
 distillation and stops if the round cannot publish.
 
 Every task queued for backtesting runs once per test seed with the newly published version.
@@ -100,9 +105,9 @@ own process, IPC and mount namespaces and no capabilities. A host where neither
 can start one has its plans refused; there is no way to run a child without one.
 A child can write only its workspace, its transcript and Kinex's agent folder
 (credentials refresh there; settings and the commands a run's jobs are started
-with stay read-only); one that starts sub-agents, a distiller, writes its record
-instead of its transcript, because pi-subagents keeps what its sub-agents leave
-beside its session file, and its sub-agents run in its sandbox. A child reads only
+with stay read-only). A headless distiller also writes its record directory for
+Pi’s helper artifacts. Foreground distillation tools mount the distillation workspace.
+Each direct helper writes its own transcript under the round’s record directory. A child reads only
 the system, Node, Kinex, the shared Python environment and Kinex's configuration.
 The workspace the run belongs to, kinex-sim's command, files and processes, other
 jobs, what the run has made and every verdict have no name inside, so a worker

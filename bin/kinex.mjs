@@ -6,4 +6,5 @@ process.env.PI_CODING_AGENT_DIR = path.join(config, "agent")
 process.env.PI_SKIP_VERSION_CHECK = "1"
 process.env.PI_TELEMETRY = "0"
 if (process.argv[2] === "__worker-subagent") await import("../dist/worker-session.js")
+else if (process.argv[2] === "__distill-tool" || process.argv[2] === "__distill-helper") await import("../dist/distill-session.js")
 else await import("../dist/cli.js")

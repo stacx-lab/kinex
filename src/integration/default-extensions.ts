@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
+import { currentRole } from "@kinex/self-improve/common/roles"
+import { PUBLISH } from "@kinex/self-improve/strategies/code-as-skill/names"
 import type { ExtensionFactory, SettingsManager } from "@earendil-works/pi-coding-agent"
 
 const require = createRequire(import.meta.url)
@@ -28,6 +30,14 @@ export function defaultExtensions(settings: SettingsManager): { name: string; pa
 
 export const childSubagents: ExtensionFactory = async pi => {
   const { default: load } = await import("pi-subagents")
+  if (currentRole()?.name === "distiller") {
+    const helpers = new Set<string>()
+    pi.events.on("subagent:async-started", data => helpers.add((data as { id: string }).id))
+    pi.events.on("subagent:async-complete", data => helpers.delete((data as { runId: string }).runId))
+    pi.on("tool_call", event => {
+      if (event.toolName === PUBLISH && helpers.size) return { block: true, reason: "Helpers are still running. Use bg_wait before publishing." }
+    })
+  }
   await load({ ...pi, registerTool: tool => { if (tool.name !== "subagents_enable") pi.registerTool(tool) } })
 }
 

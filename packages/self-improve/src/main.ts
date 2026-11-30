@@ -28,6 +28,7 @@ async function main(): Promise<void> {
   kinex.args = scheduler.flags
   const abort = new AbortController()
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => abort.abort(new Error("The job was stopped")))
+  if (process.send) process.once("disconnect", () => abort.abort(new Error("Foreground session disconnected")))
   let deadline: NodeJS.Timeout | undefined
   const within = (seconds: number) => { deadline = setTimeout(() => abort.abort(new Error("The job ran past its deadline")), (seconds + JOB_SLACK_S) * 1000) }
   const scope = createScope(run.config.libRoots ? { builtinLibRoots: run.config.libRoots } : {})
@@ -41,6 +42,7 @@ async function main(): Promise<void> {
   } finally {
     clearTimeout(deadline)
     scope.closed = true
+    if (process.connected) process.disconnect()
   }
 }
 await main()

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises"
+import { PUBLISH } from "@kinex/self-improve/strategies/code-as-skill/names"
 import { Unsafe } from "typebox"
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { PermissionDeniedError, QuestionDeclinedError, type Result } from "@kinex/core"
@@ -49,10 +50,11 @@ export function toolBridge(pi: ExtensionAPI, runtime: Pick<KinexCapabilities, "t
           async execute(callID, args, signal, _update, ctx) {
             if (!present.has(name)) throw new Error(`Tool ${name} is no longer available`)
             try {
-              return await interaction.run(ctx, signal, async combined => piResult(await runtime.tools.call(name, args, {
+              const result = await interaction.run(ctx, signal, async combined => piResult(await runtime.tools.call(name, args, {
                 sessionID: ctx.sessionManager.getSessionId(), callID, abort: combined, directory: ctx.cwd,
                 ask: async request => { await interaction.host.ask?.(request) }, questions: questions => interaction.questions(questions),
               }), combined))
+              return name === PUBLISH ? { ...result, terminate: true } : result
             } catch (error) {
               if (error instanceof PermissionDeniedError || error instanceof QuestionDeclinedError) ctx.abort()
               throw error

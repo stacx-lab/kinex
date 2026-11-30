@@ -3,7 +3,7 @@ import { define, type Def } from "@kinex/core"
 import { homeOf, pythonDir, runOf } from "../../common/layout.ts"
 import { candidateDir } from "./distill.ts"
 import { check } from "./library.ts"
-import { CHECK } from "./names.ts"
+import { CHECK, PUBLISH } from "./names.ts"
 import { DISTILLER } from "./roles.ts"
 
 const checkTool = define(CHECK, {
@@ -16,6 +16,12 @@ const checkTool = define(CHECK, {
   },
 })
 
+const publishTool = define(PUBLISH, {
+  description: "Submit the finished candidate to the driver for validation and publication.",
+  parameters: z.strictObject({}),
+  execute: async () => ({ title: "Candidate submitted", output: "Candidate submitted for publication." }),
+})
+
 export function tools(role?: string): Def[] {
-  return role === DISTILLER.name ? [checkTool] : []
+  return role === DISTILLER.name ? [checkTool, publishTool] : []
 }

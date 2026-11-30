@@ -9,9 +9,10 @@ import { distillationsDir, trialsDir, versionDir } from "./layout.ts"
 import { check, newestVersion, publish } from "./library.ts"
 import { collect, type DistillInput, type DistillationView, type Status } from "./records.ts"
 import { REPAIRS, REPAIR_S, type Run } from "./run.ts"
+import { PUBLISH } from "./names.ts"
 import { DISTILLER } from "./roles.ts"
 import { sandboxOf } from "../../common/sandbox.ts"
-import { runSession, type SessionExit } from "../../common/session.ts"
+import { runSession, type Confinement, type SessionExit } from "../../common/session.ts"
 import CONTINUE from "./distill-continue.txt"
 import FRAME from "./distill-frame.txt"
 import REPAIR from "./distill-repair.txt"
@@ -19,13 +20,6 @@ import RULES from "./distill-rules.txt"
 import SCENES from "./distill-scenes.txt"
 import REFERENCE from "./reference.txt"
 
-// A distillation is a session of its own in a folder of its own: trial
-// records and the base library in, a checked candidate out. The frame and the
-// rules are rsi's distill-general prompts (distill-lean with a goal of general
-// tools and skills, and trials that start from different states), edited only
-// where this package differs from rsi: one episode per trial, trials in waves,
-// the folder names, the check and sub-agents as tools, one library with task
-// skills, code as kinex.lib modules rather than a skill's body.
 export const candidateDir = (workspace: string) => path.join(workspace, "library")
 
 // What a distiller may know of a worker's world, as rsi gives its principal:
@@ -74,14 +68,15 @@ export async function openDistillation(run: Run, status: Status, wave: number): 
   return openJob(distillationsDir(run.root), "d", input)
 }
 
-// The distiller's sub-agents are pi-subagents' builtin `delegate` alone, thinking as the distiller does: pi-subagents
-// reads these project settings in the distiller's folder (`.pi/settings.json`; Kinex keeps its own in `.kinex`).
-async function subagentSettings(workspace: string): Promise<void> {
+async function subagentSettings(workspace: string, helpers: number, timeoutS: number): Promise<void> {
   const flags = modelFlags()
   const at = flags.indexOf("--thinking")
   const thinking = at < 0 ? undefined : flags[at + 1]
   const delegate = { disabled: false, ...(thinking ? { thinking } : {}) }
-  await writeJson(path.join(workspace, ".pi", "settings.json"), { subagents: { disableBuiltins: true, agentOverrides: { delegate } } })
+  await writeJson(path.join(workspace, ".pi", "settings.json"), { subagents: {
+    maxActiveAsyncRunsPerSession: helpers, globalConcurrencyLimit: helpers, timeoutMs: timeoutS * 1000,
+    disableBuiltins: true, agentOverrides: { delegate },
+  } })
 }
 
 /** The folder a distiller works in and the prompt it is given: every finished trial's record, the reference, and the newest library as its candidate. */
@@ -91,7 +86,7 @@ export async function prepareDistillation(run: Run, job: Job, input: DistillInpu
   await mkdir(path.join(job.workspace, "notes"))
   // The distiller's own Kinex folder: without one, Kinex would take the nearest above it, the workspace's the run belongs to.
   await mkdir(path.join(job.workspace, ".kinex"))
-  await subagentSettings(job.workspace)
+  if (!process.send) await subagentSettings(job.workspace, run.config.helpers, input.timeoutS)
   await cp(versionDir(run.root, input.base), candidateDir(job.workspace), { recursive: true })
   const deadline = Date.now() + input.timeoutS * 1000
   const goals = new Map(trials.map(trial => [trial.task, trial.instruction ?? ""]))
@@ -152,11 +147,25 @@ export async function continueSession(root: string, from: string, job: Job, prom
   await writeFile(promptFile(job.record), prompt)
 }
 
-// One distillation: a headless distiller in the distillation's own folder, in a
-// sandbox as a worker is, then while the check finds problems a repair turn of
-// the same session. A distiller continues the conversation of an earlier one
-// when its input says so. The distiller's sub-agents are its own and run in its
-// sandbox. Only a session that ended normally can publish.
+export interface ForegroundTurn extends Confinement {
+  workspace: string; record: string; prompt: string; deadline: number; helpers: number
+}
+
+function foregroundTurn(turn: ForegroundTurn, signal: AbortSignal): Promise<Exit> {
+  signal.throwIfAborted()
+  return new Promise(resolve => {
+    const end = (result: Exit) => {
+      process.off("message", end)
+      signal.removeEventListener("abort", abort)
+      resolve(result)
+    }
+    const abort = () => end({ status: "error", error: "Distillation stopped" })
+    signal.addEventListener("abort", abort, { once: true })
+    process.once("message", end)
+    process.send!(turn, error => { if (error) end({ status: "error", error: error.message }) })
+  })
+}
+
 export async function runDistillation(run: Run, job: Job, input: DistillInput, signal: AbortSignal): Promise<Result> {
   const distillation = await prepareDistillation(run, job, input)
   const { python } = distillation
@@ -166,7 +175,21 @@ export async function runDistillation(run: Run, job: Job, input: DistillInput, s
   let turns = 0
   const turn = async (prompt: string, deadline: number): Promise<Exit> => {
     const resume = turns++ > 0 || input.continues !== undefined
+    if (process.send) {
+      if (!resume) await writeFile(promptFile(job.record), prompt)
+      return foregroundTurn({ ...confinement, workspace: job.workspace, record: job.record, prompt, deadline, helpers: run.config.helpers }, signal)
+    }
+    const file = sessionFile(job.record)
+    const offset = resume ? (await stat(file)).size : 0
     const exit = await runSession(DISTILLER, job.workspace, job.record, prompt, deadline, { ...confinement, signal, resume })
+    if (exit.status === "done") {
+      const lines = (await readFile(file)).subarray(offset).toString().split("\n")
+      const submitted = lines.some(line => {
+        const entry = parseLine(line) as { type?: string; message?: { role?: string; toolName?: string; isError?: boolean } } | undefined
+        return entry?.type === "message" && entry.message?.role === "toolResult" && entry.message.toolName === PUBLISH && !entry.message.isError
+      })
+      if (!submitted) return { status: "error", error: "Distillation ended without skill_publish" }
+    }
     return exit.status === "error" ? { status: "error", error: `the distiller exited ${exit.exitCode}; see output.log` } : { status: exit.status }
   }
   const exit = await distillTurns(distillation, turn)

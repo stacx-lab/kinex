@@ -39,8 +39,9 @@ test('/code-as-skill start schedules a run by code from a plan file the user wro
     if (text.includes(DISTILL)) return [
       call('write', { path: 'library/payload/skills/press/SKILL.md', content: SKILL }),
       call('skill_check'),
+      call('skill_publish'),
       { text: 'The library is ready.' },
-    ][Math.min(step, 2)]
+    ][Math.min(step, 3)]
     if (text.includes('Work only in this directory')) {
       firstWorker.resolve()
       return { wait: releaseWorkers.promise, text: 'I am done.' }
@@ -126,7 +127,10 @@ test('the planner writes the file consumed by the driver', { timeout: 90000 }, a
   fake.respond = request => {
     const text = said(request)
     if (text.includes('Work only in this directory')) return { text: 'Practice finished.' }
-    if (text.includes('You turn the records of earlier trials')) return { text: 'Distillation finished.' }
+    if (text.includes('You turn the records of earlier trials')) {
+      if (text.includes('(d001)')) return request.messages.some(m => m.tool_calls?.length) ? { text: 'The check passed.' } : call('skill_check')
+      return call('skill_publish')
+    }
     if (request.messages.some(m => m.tool_calls?.some(c => c.function.name === 'write'))) return { text: 'Plan ready.' }
     return call('write', { path: 'plan.json', content: JSON.stringify(plan) })
   }
@@ -138,6 +142,9 @@ test('the planner writes the file consumed by the driver', { timeout: 90000 }, a
   const [id] = await readdir(runsOf(cwd))
   const config = JSON.parse(await readFile(path.join(runsOf(cwd), id, 'config.json')))
   assert.deepEqual([config.selection, config.testSeeds], [path.join(cwd, 'plan.json'), [8, 9]])
+  const first = JSON.parse(await readFile(path.join(runsOf(cwd), id, 'distillations/d001/record/result.json')))
+  assert.match(first.error, /without skill_publish/)
+  assert.equal(first.version, undefined)
 })
 
 test('a planner asking for missing information leaves an existing plan alone', { timeout: 30000 }, async t => {

@@ -68,7 +68,7 @@ function binds(python: string | undefined) {
 
 /** The Docker image, and the workspace's shared Python environment, which a child reads. */
 interface Given { image?: string; python?: string }
-interface Options extends Given { name?: string; env?: NodeJS.ProcessEnv }
+interface Options extends Given { name?: string; stdin?: boolean; env?: NodeJS.ProcessEnv }
 
 // `argv` in the sandbox, which may write `write` and starts in `directory`.
 function within(kind: Sandbox, argv: readonly string[], write: readonly string[], directory: string, options: Options): string[] {
@@ -79,7 +79,7 @@ function within(kind: Sandbox, argv: readonly string[], write: readonly string[]
     const user = os.userInfo()
     // No --init: Docker puts its init at /sbin, which here is the host's. A container that
     // outlives its command, because its first process ignores a signal, is removed by name.
-    return ["docker", "run", "--rm", ...(options.name ? ["--name", options.name] : []),
+    return ["docker", "run", "--rm", ...(options.stdin ? ["-i"] : []), ...(options.name ? ["--name", options.name] : []),
       "--network", "host", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", `${user.uid}:${user.gid}`,
       // Kinex keeps a session folder in its data folder, which a container, unlike bubblewrap's root, would not let it make.
       "--tmpfs", "/tmp:exec,mode=1777", "--tmpfs", `${os.homedir()}:exec,mode=1777`, "--tmpfs", `${path.join(dataDir(), "agent")}:exec,mode=1777`,

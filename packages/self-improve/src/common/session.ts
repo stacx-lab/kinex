@@ -21,7 +21,7 @@ export interface Confinement { sandbox: Sandbox; image?: string; python?: string
 export function childEnv(role: Role): NodeJS.ProcessEnv {
   // ROS_HOME and ROS_LOG_DIR name host folders the sandbox does not have, where its devices could not
   // start their logging: without them ROS keeps its logs in ~/.ros, in the sandbox's own home.
-  const { KINEX_SIM_PROJECT: _project, VIRTUAL_ENV: _venv, ROS_HOME: _rosHome, ROS_LOG_DIR: _rosLog, ...inherited } = process.env
+  const { KINEX_SUBAGENTS: _subagents, KINEX_SIM_PROJECT: _project, VIRTUAL_ENV: _venv, ROS_HOME: _rosHome, ROS_LOG_DIR: _rosLog, ...inherited } = process.env
   // A trial or distillation starts with its own delegation budget.
   for (const name of Object.keys(inherited)) if (name.startsWith("PI_SUBAGENT")) delete inherited[name]
   // kinex-sim is put on PATH by activating its environment; a child never needs it.
@@ -63,7 +63,7 @@ export async function runSession(role: Role, cwd: string, record: string, prompt
   }
   const started = Date.now()
   const { argv, env, container } = command(role, cwd, record, prompt, deadline, options)
-  const progress = kinex.piJob ? sessionProgress(await realpath(record), role.subagents) : undefined
+  const progress = kinex.piJob ? sessionProgress(await realpath(record)) : undefined
   await progress?.(true)
   const child = spawnProcess(argv, { cwd, env, group: true, signal: options.signal })
   const watching = new AbortController()

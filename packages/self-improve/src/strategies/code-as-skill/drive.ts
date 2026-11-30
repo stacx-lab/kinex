@@ -11,7 +11,7 @@ import { DISTILL, STRATEGY, TRIAL } from "./names.ts"
 import { REPAIRS, REPAIR_S, type Run } from "./run.ts"
 import { next } from "./scheduler.ts"
 
-async function start(run: Run, job: TrialInput | number, launchAgent?: AgentLauncher) {
+async function start(run: Run, job: TrialInput | number, signal: AbortSignal, launchAgent?: AgentLauncher) {
   const { root, config } = run
   const trial = typeof job === "number" ? undefined : job
   const args = [STRATEGY, ...(trial ? [TRIAL, root, trial.task] : [DISTILL, root])]
@@ -20,7 +20,7 @@ async function start(run: Run, job: TrialInput | number, launchAgent?: AgentLaun
     const timeout = trial?.timeoutS ?? config.distillTimeoutS + REPAIRS * REPAIR_S
     return launchAgent({ role, cwd: process.cwd(), args: [jobEntry, "--pi", ...args],
       task: trial ? `Round ${trial.wave} · ${trial.phase} · ${trial.task} · seed ${trial.seed}` : `Distill round ${job}`,
-      timeoutMs: (timeout + 2 * JOB_SLACK_S) * 1000 })
+      timeoutMs: (timeout + 2 * JOB_SLACK_S) * 1000 }, signal)
   }
   const log = await open(path.join(root, "drive.log"), "a")
   try {
@@ -40,6 +40,7 @@ export async function drive(run: Run, signal?: AbortSignal, launchAgent?: AgentL
   process.once("SIGINT", interrupt)
   process.once("SIGTERM", interrupt)
   const abort = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
+  let foreground: Promise<void> | undefined
   try {
     return await locked(path.join(run.root, ".driver"), async () => {
       schedule(scheduled)
@@ -64,13 +65,15 @@ export async function drive(run: Run, signal?: AbortSignal, launchAgent?: AgentL
           const task = typeof job === "number" ? undefined : job.task
           if (started.has(task)) continue
           started.add(task)
-          start(run, job, launchAgent).catch(error => { failure = error }).finally(() => { started.delete(task); wake.abort() })
+          const running = start(run, job, abort, launchAgent).catch(error => { failure = error }).finally(() => { started.delete(task); wake.abort() })
+          if (launchAgent && typeof job === "number") foreground = running
         }
         const changed = AbortSignal.any([abort, wake.signal])
         await delay(5000, undefined, { signal: changed }).catch(error => { if (!changed.aborted) throw error })
       }
     }, abort)
   } finally {
+    await foreground
     if (current() === scheduled) schedule(undefined)
     process.off("SIGINT", interrupt)
     process.off("SIGTERM", interrupt)

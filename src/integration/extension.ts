@@ -1,8 +1,9 @@
 import path from "node:path"
+import { foregroundDistillation } from "./distillation.ts"
 import { agentLauncher } from "./background-agent.ts"
 import { Type } from "typebox"
 import { Text } from "@earendil-works/pi-tui"
-import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent"
+import type { AgentSession, ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent"
 import { type CommandJob, type KinexRuntime } from "@kinex/core"
 import { formatJSON } from "@kinex/core/util/json"
 import type { KinexCapabilities } from "@kinex/core/integration"
@@ -17,6 +18,8 @@ import type { CompactionControl } from "./compaction.ts"
 import INSTRUCTIONS from "./instructions.txt"
 
 export interface SessionControl {
+  current(): AgentSession
+  transcript(file?: string): void
   prompt(text: string): Promise<void>
   settle(): Promise<void>
   compaction: CompactionControl
@@ -24,6 +27,7 @@ export interface SessionControl {
 
 export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capabilities: KinexCapabilities, report: (text: string) => void, session: SessionControl): ExtensionFactory {
   return async (pi: ExtensionAPI) => {
+    const distiller = foregroundDistillation(pi, session)
     const bridge = toolBridge(pi, capabilities, owner.interaction)
     await bridge.refresh()
     let unsubscribe: (() => void) | undefined
@@ -75,14 +79,18 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       return true
     }
     const start = async (command: Command, job: CommandJob, ctx: ExtensionContext) => {
+      if (background?.controller.signal.aborted) await background.done
       if (background) throw new Error(`/${background.command} is already running`)
       const controller = new AbortController()
       const stop = new AbortController()
       const started = performance.now()
-      const done = runtime.operation(signal => job.run({ signal,
-        approve: description => owner.interaction.run(ctx, signal, () => owner.interaction.unattended(description)),
-        launchAgent: ctx.hasUI ? agentLauncher(pi, signal, stop.signal) : undefined,
-      }), controller.signal).then(text => {
+      const done = runtime.operation(signal => {
+        const launch = agentLauncher(pi, signal, stop.signal)
+        return job.run({ signal,
+          approve: description => owner.interaction.run(ctx, signal, () => owner.interaction.unattended(description)),
+          launchAgent: ctx.hasUI ? (task, jobSignal = signal) => task.role === "kinex-distiller" ? distiller.run(task, jobSignal) : launch(task) : undefined,
+        })
+      }, controller.signal).then(text => {
         if (!active || controller.signal.aborted) return
         post(command, text, { isError: false, durationMs: performance.now() - started })
         if (!ctx.hasUI) report(text)
@@ -116,7 +124,8 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
           pending = undefined
           await start(command, result, ctx)
         } else {
-          post(command, result.text, { isError: result.isError === true, durationMs: performance.now() - started, images })
+          if (distiller.active) notify(ctx, result.text, result.isError ? "error" : "info")
+          else post(command, result.text, { isError: result.isError === true, durationMs: performance.now() - started, images })
           if (!ctx.hasUI) report(result.text)
           if (result.isError) owner.failure = new Error(result.text)
         }
@@ -183,6 +192,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       else await owner.leaveSession()
     })
     pi.on("before_agent_start", async (event, ctx) => {
+      if (distiller.active) return { systemPrompt: "You are the Kinex distiller. Work in the current distillation workspace and submit the finished candidate with skill_publish." }
       const problems = await bridge.refreshActive()
       const context = await contextUpdate(capabilities, ctx, problems)
       event.systemPromptOptions.sections.kinex = `${INSTRUCTIONS}\n\n${context.instructions}`
@@ -204,6 +214,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     pi.on("session_compact_failed", endCompaction)
     pi.on("session_compact", async (_event, ctx) => {
       session.compaction.end()
+      if (distiller.active) return endCompaction()
       try {
         const problems = await bridge.refreshActive()
         const context = await contextUpdate(capabilities, ctx, problems)
@@ -218,6 +229,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       } finally { endCompaction() }
     })
     pi.on("tool_call", async (event, ctx) => {
+      if (distiller.active) return distiller.allows(event.toolName) ? undefined : { block: true, reason: "Tool unavailable in this distillation phase", terminate: true }
       const permission = event.toolName === "bash" ? "shell" : event.toolName === "write" || event.toolName === "edit" ? event.toolName : undefined
       if (!permission) return
       try {
@@ -238,6 +250,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     // Pi emits message_end to extensions before persisting that message. These
     // boundaries run after persistence, so recording references real entry IDs.
     pi.on("turn_end", async (_event, ctx) => {
+      if (distiller.active) return
       owner.observeMessages(ctx)
       if (ctx.signal?.aborted) return
       const problems = await bridge.refreshActive()
@@ -250,6 +263,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     pi.on("ui_prompt_start", () => { time.pause(); indicator.refresh(time.active) })
     pi.on("ui_prompt_end", () => { time.resume(); indicator.refresh(time.active) })
     pi.on("agent_end", async (event, ctx) => {
+      if (distiller.active) return
       owner.observeMessages(ctx)
       const last = event.messages.at(-1)
       if (ctx.signal?.aborted || (last?.role === "assistant" && (last.stopReason === "aborted" || last.stopReason === "error"))) {

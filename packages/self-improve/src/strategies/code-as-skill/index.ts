@@ -7,7 +7,7 @@ import { drive } from "./drive.ts"
 import { jobs } from "./jobs.ts"
 import { versionDir } from "./layout.ts"
 import { PARTS, install, installedBrief, versions } from "./library.ts"
-import { CHECK, STRATEGY } from "./names.ts"
+import { CHECK, PUBLISH, STRATEGY } from "./names.ts"
 import { renderStatus, scan } from "./records.ts"
 import type { Config } from "./run.ts"
 import { jobFolders, live } from "./scheduler.ts"
@@ -24,7 +24,7 @@ export const codeAsSkill: Strategy = {
   name: STRATEGY,
   description: "Practise simulated tasks and distill a library of skills and code",
   arguments: "<what to practise> | status [run] | install <version> [run] | start --plan <file> | continue [run] | stop",
-  toolNames: [CHECK],
+  toolNames: [CHECK, PUBLISH],
   tools,
   plan(request, directory, kinex) {
     const relative = existsSync(path.join(directory, "plan.json")) ? `plans/${randomUUID()}/plan.json` : "plan.json"

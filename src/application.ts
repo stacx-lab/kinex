@@ -1,9 +1,11 @@
 import { createKinexSetup, setupContribution, setupLibRoots, setupSkillRoots, setupToolNames } from "@kinex/setup"
+import { currentRole } from "@kinex/self-improve/common/roles"
+import { distillFileTools } from "./integration/distillation.ts"
 import { selfImproveContribution, selfImproveToolNames } from "@kinex/self-improve"
 import path from "node:path"
 import {
   createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
-  ModelRuntime, SessionManager, resolveCliModel, type CreateAgentSessionOptions,
+  ModelRuntime, SessionManager, resolveCliModel, type AgentSession, type CreateAgentSessionOptions,
 } from "@earendil-works/pi-coding-agent"
 import { paths, sessionDirectory, settings } from "./settings.ts"
 import { prepareAuthPath } from "./auth.ts"
@@ -73,6 +75,16 @@ export async function createApplication(options: ApplicationOptions) {
       const capabilities = composeContributions(contributions(core))
       const settingsManager = settings(directory)
       const compaction = await createCompactionControl()
+      let transcript = sessionManager
+      const manager = new Proxy(sessionManager, {
+        get(home, key) {
+          // Pi routes native background completions by the foreground session file and ID.
+          const target = key === "getSessionFile" || key === "getSessionId" ? home : transcript
+          const value = Reflect.get(target, key)
+          return typeof value === "function" ? value.bind(target) : value
+        },
+      })
+      let currentSession: AgentSession
       let submitWorkflow = async (_prompt: string): Promise<void> => { throw new Error("Session is not initialized") }
       let settle = async (): Promise<void> => {}
       const bundled = defaultExtensions(settingsManager)
@@ -83,6 +95,8 @@ export async function createApplication(options: ApplicationOptions) {
           noExtensions: false, noSkills: false, noPromptTemplates: false, noThemes: false,
           systemPrompt: "", appendSystemPrompt: [],
           extensionFactories: [{ name: "kinex", factory: kinexExtension(owner, core, capabilities, options.report ?? (() => {}), {
+            current: () => currentSession,
+            transcript: file => { transcript = file ? SessionManager.open(file) : sessionManager; currentSession.refreshContext() },
             prompt: prompt => submitWorkflow(prompt), settle: () => settle(), compaction,
           }), hidden: true },
           ...((delegate || options.interactive) && bundled.some(extension => extension.name === "pi-subagents") ? [{ name: "pi-subagents", factory: delegate ? childSubagents : driverSubagents }] : [])],
@@ -95,8 +109,10 @@ export async function createApplication(options: ApplicationOptions) {
       const resolved = resolveCliModel({ cliProvider: options.provider, cliModel: options.model, cliThinking: options.thinkingLevel, modelRuntime })
       if (resolved.error) throw new Error(resolved.error)
       if (resolved.warning) console.error(`Kinex: ${resolved.warning}`)
-      const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent,
+      const result = await createAgentSessionFromServices({ services, sessionManager: manager, sessionStartEvent,
+        tools: currentRole()?.name === "helper" ? distillFileTools : undefined,
         model: resolved.model, thinkingLevel: options.thinkingLevel ?? resolved.thinkingLevel })
+      currentSession = result.session
       compaction.bind(result.session)
       submitWorkflow = prompt => result.session.sendUserMessage(prompt, { deliverAs: "followUp" })
       settle = async () => { await result.session.abort(); await settingsManager.flush() }

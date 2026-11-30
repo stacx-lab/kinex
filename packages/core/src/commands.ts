@@ -26,7 +26,7 @@ const execUsage = "Usage: /exec <file.py> [name=value ...|{json}]"
 export type RoboticsCommand = typeof roboticsCommands[number]["name"]
 export type AgentLauncher = (job: {
   role: string; task: string; args: string[]; cwd: string; timeoutMs: number
-}) => Promise<void>
+}, signal?: AbortSignal) => Promise<void>
 export interface CommandJob {
   run(options: { signal: AbortSignal; launchAgent?: AgentLauncher; approve(description: string): Promise<void> }): Promise<string>
 }

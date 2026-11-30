@@ -25,7 +25,9 @@ the listed order. Each round adds up to `tasksPerRound` new tasks to the previou
 tasks still awaiting a passing backtest. Each task gets up to `trialsPerWave` practice
 episodes that round. `parallel` limits concurrent tasks in practice and backtesting.
 A passing backtest needs every test seed to succeed using the same round's distilled library.
-Use `"fresh"` for separate distiller conversations.
+In the TUI the main session distills each round, with helpers shown beside the workers in Pi’s
+Async agents widget. The distiller calls `skill_publish` when its helpers have finished and its
+candidate is ready for backtesting. Use `"fresh"` for separate distiller conversations.
 
 Optional fields include `command` (default `kinex-sim` on PATH), `launch` (extra arguments,
 one array item per word), `trialTimeoutS` (3600), `distillTimeoutS` (7200) and `helpers` (10).

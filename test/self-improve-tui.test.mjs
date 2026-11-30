@@ -41,13 +41,13 @@ function session(request) {
   assert.ok(!request.tools.some(tool => tool.function.name === 'skill_plan'))
   if (said(request).includes('The user asks for a code-as-skill run')) {
     if (request.messages.some(m => m.tool_calls?.some(c => c.function.name === 'write'))) return { text: 'Plan ready.' }
-    return { tool: 'write', args: { path: 'plan.json', content: JSON.stringify({ tasks: ['sim/press-button'], command: kinexSim,
-      trainSeeds: [1], testSeeds: [2], parallel: 1, trialsPerWave: 1, rounds: 1, tasksPerRound: 1, distillerSessions: 'fresh' }) } }
+    return { tool: 'write', args: { path: 'plan.json', content: JSON.stringify({ tasks: ['sim/press-button', 'sim/open-door'], command: kinexSim,
+      trainSeeds: [1], testSeeds: [2], parallel: 1, trialsPerWave: 1, rounds: 2, tasksPerRound: 1, helpers: 1, distillerSessions: 'continue' }) } }
   }
   return { text: 'KINEX_TUI_READY' }
 }
 
-test('the terminal shows native Pi background agents for practice, distillation and backtesting while the user chats', { timeout: 200000 }, async t => {
+test('the terminal shows native Pi background agents for practice, helpers and backtesting with distillation in the main session', { timeout: 200000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
   const config = path.join(process.env.PI_CODING_AGENT_DIR, 'extensions/subagent')
   await mkdir(config, { recursive: true })
@@ -57,12 +57,22 @@ test('the terminal shows native Pi background agents for practice, distillation 
     const step = request.messages.filter(message => message.role === 'tool').length
     const skill = '---\nname: press\ndescription: Press a button\n---\nPress the button.\n'
     if (text.includes('Work only in this directory')) return step ? { wait: delay(6500), text: 'Pressed.' } : { tool: 'write', args: { path: '.kinex/skills/press/SKILL.md', content: skill } }
-    if (text.includes('You turn the records of earlier trials')) return [{ tool: 'write', args: { path: 'library/payload/skills/press/SKILL.md', content: skill } }, { tool: 'skill_check', args: {} }, { text: 'DISTILLER_SPOKE' }][Math.min(step, 2)]
+    if (text.includes('inspect the button records') && !text.includes('You turn')) return { wait: delay(4000), text: 'Helper inspected the button.' }
+    if (text.includes('You turn the records of earlier trials')) {
+      const from = request.messages.findLastIndex(m => m.role === 'user' && JSON.stringify(m.content).includes('You turn the records of earlier trials'))
+      const calls = request.messages.slice(from).flatMap(m => m.tool_calls ?? []).length
+      if (text.includes('This session (d001)')) return { text: 'STOP_DISTILLATION_HERE' }
+      if (calls === 6 && !text.includes('publish the candidate now')) return { text: 'AWAITING_PUBLICATION' }
+      return [{ tool: 'subagent', args: { agent: 'delegate', task: 'inspect the button records' } },
+        { tool: 'subagent', args: { agent: 'delegate', task: 'extra helper' } }, { tool: 'skill_publish', args: {} }, { tool: 'bg_wait', args: {} },
+        { tool: 'write', args: { path: 'library/payload/skills/press/SKILL.md', content: skill } },
+        { tool: 'skill_check', args: {} }, { tool: 'skill_publish', args: {} }][calls] ?? { text: 'DISTILLER_SPOKE' }
+    }
     return session(request)
   }
   // Started in ask mode. Keys wait for single words: a phrase may be broken across two lines of the terminal.
   const { text } = await terminal(t, 'kinex-sim-tui', [], [
-    [0.2, '/code-as-skill the press task\r'], ['Allow once', '\r'], ['Approve', '\r'], ['Async agents', 'hello again\r'], ['every task passed backtesting', '/quit\r'],
+    [0.2, '/code-as-skill the press task\r'], ['Allow once', '\r'], ['Approve', '\r'], ['STOP_DISTILLATION_HERE', '/code-as-skill stop\r'], ['Resume with', '/code-as-skill continue\r'], ['AWAITING_PUBLICATION', 'publish the candidate now\r'], ['every task passed backtesting', 'hello again\r'], ['HOME_AGAIN_OK', '/quit\r'],
   ], 170)
   assert.match(text, /Approve and switch Kinex to auto mode\?/)
   assert.match(text, /plan.json in/)
@@ -72,8 +82,21 @@ test('the terminal shows native Pi background agents for practice, distillation 
   const logs = []
   for await (const file of glob('*/external-0.stdout.log', { cwd: runs })) logs.push(await readFile(path.join(runs, file), 'utf8'))
   assert.ok(logs.some(log => log.includes('Session recorded a new tool result')))
-  const roles = ['kinex-worker-', 'kinex-distiller-', 'kinex-backtest-'].map(role => text.indexOf(role))
+  const roles = ['kinex-worker-', 'kinex-helper-', 'kinex-backtest-'].map(role => text.indexOf(role))
   assert.ok(roles[0] >= 0 && roles[0] < roles[1] && roles[1] < roles[2])
+  assert.doesNotMatch(text, /kinex-distiller-/)
+  assert.match(text, /Helpers are still running/)
   assert.match(text, /devices · auto/)
-  assert.ok(text.indexOf('HOME_AGAIN_OK') >= 0 && text.indexOf('HOME_AGAIN_OK') < text.lastIndexOf('every task passed backtesting'))
+  assert.match(text, /All 1 helper slots are occupied/)
+  const home = fake.requests.at(-1)
+  assert.ok(!home.tools.some(t => ['skill_check', 'skill_publish', 'subagent', 'bg_wait'].includes(t.function.name)))
+  assert.ok(!said(home).includes('You turn the records of earlier trials'))
+  const rounds = fake.requests.filter(r => last(r).includes('You turn the records of earlier trials'))
+  assert.equal(rounds.length, 3)
+  assert.ok(!said(rounds[0]).includes('The user asks for a code-as-skill run'))
+  assert.ok(!said(rounds[1]).includes('STOP_DISTILLATION_HERE'))
+  assert.ok(said(rounds[2]).includes('AWAITING_PUBLICATION'))
+  const helpers = fake.requests.filter(r => said(r).includes('You are a distillation helper.'))
+  assert.equal(helpers.length, 2)
+  for (const helper of helpers) assert.deepEqual(helper.tools.map(t => t.function.name).sort(), ['bash', 'edit', 'find', 'grep', 'ls', 'read', 'write'])
 })
