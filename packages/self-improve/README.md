@@ -4,7 +4,7 @@ Kinex practises simulator tasks, distills a reusable library, and tests that lib
 marking a task solved. Start with `/code-as-skill <what to practise>`. The planning session
 asks for missing choices and writes the plan. Kinex presents it for approval, then shows the
 background workers above the editor while you continue using the terminal. All runs use the
-same driver. To start directly from a saved file use `/code-as-skill drive --plan plan.json`.
+same driver. To start directly from a saved file use `/code-as-skill start --plan plan.json`.
 
 ```json
 {
@@ -35,7 +35,7 @@ Workers and distillers need bubblewrap or Docker.
 | Command | Effect |
 | --- | --- |
 | `/code-as-skill status [run]` | Show practice results, backtest progress and published versions. |
-| `/code-as-skill drive [run]` | Continue a run using its saved configuration and results. |
+| `/code-as-skill continue [run]` | Continue a run using its saved configuration and results. |
 | `/code-as-skill stop` | Stop the current run's jobs. |
 | `/code-as-skill install <version> [run]` | Install a published payload into this workspace. |
 

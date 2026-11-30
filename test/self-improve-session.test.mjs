@@ -42,6 +42,10 @@ test('a session has the tools only while it plans or schedules a run, and a run 
   await assert.rejects(policy.execute('the press task over ten layouts', command), /\/code-as-policy is not implemented yet/)
   assert.equal(current(), undefined, 'a strategy that cannot plan schedules nothing')
   await assert.rejects(improve.execute('', command), /Usage: \/code-as-skill/)
+  assert.ok((await improve.choices()).includes('start --plan'))
+  assert.ok((await improve.choices()).includes('continue'))
+  await assert.rejects(improve.execute('start --plan', command), /Usage: \/code-as-skill start --plan <file>/)
+  await assert.rejects(improve.execute('continue --plan plan.json', command), /Usage: \/code-as-skill continue/)
   await assert.rejects(improve.execute('stop now', command), /Usage: \/code-as-skill/)
   assert.deepEqual(await improve.execute('stop', command), { kind: 'output', text: 'No code-as-skill run is scheduled in this Kinex.' })
 

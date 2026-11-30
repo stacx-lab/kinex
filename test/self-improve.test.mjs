@@ -25,7 +25,7 @@ const kinexSim = fileURLToPath(new URL('./fixtures/kinex-sim.mjs', import.meta.u
 const SKILL = '---\nname: press\ndescription: How to press and open things\n---\nPush until it clicks.\n'
 const call = (name, args = {}) => ({ tool: name, args })
 const said = request => JSON.stringify(request.messages)
-test('/code-as-skill drive schedules a run by code from a plan file the user wrote, with no model in the loop but its children', { timeout: 300000 }, async t => {
+test('/code-as-skill start schedules a run by code from a plan file the user wrote, with no model in the loop but its children', { timeout: 300000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
   const firstWorker = Promise.withResolvers()
   const releaseWorkers = Promise.withResolvers()
@@ -56,11 +56,11 @@ test('/code-as-skill drive schedules a run by code from a plan file the user wro
   const cwd = await workspace(t)
   const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, tasksPerRound: 2, trialsPerWave: 1, trainSeeds: [3], testSeeds: [7, 9], distillerSessions: "fresh", command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
   await writeFile(path.join(cwd, 'plan.json'), JSON.stringify(plan))
-  const drive = invoke(cwd, '/code-as-skill drive --plan plan.json')
+  const drive = invoke(cwd, '/code-as-skill start --plan plan.json')
   await Promise.race([firstWorker.promise, drive.then(() => { throw new Error('No worker started') })])
   drive.child.kill('SIGTERM')
   await assert.rejects(drive)
-  const resumed = invoke(cwd, '/code-as-skill drive')
+  const resumed = invoke(cwd, '/code-as-skill continue')
   releaseWorkers.resolve()
   const { stdout } = await resumed
   assert.match(stdout, /every task passed backtesting/)
@@ -97,20 +97,20 @@ test('/code-as-skill drive schedules a run by code from a plan file the user wro
   for (const id of [...trials, 'd001']) assert.match(log, new RegExp(`^${id}, `, 'm'))
   assert.equal((await json('distillations/d002/record/result.json')).version, 'L2')
 
-  await t.test('drive again continues the newest run, here one that has ended', async () => {
-    assert.match((await invoke(cwd, '/code-as-skill drive')).stdout, /every task passed backtesting/)
+  await t.test('continue with a run name returns its saved result', async () => {
+    assert.match((await invoke(cwd, `/code-as-skill continue ${path.basename(root)}`)).stdout, /every task passed backtesting/)
     assert.deepEqual((await readdir(path.join(root, 'trials'))).sort(), trials)
   })
 
   await t.test('a plan file is checked as a plan is', async () => {
     await writeFile(path.join(cwd, 'bad.json'), JSON.stringify({ ...plan, launch: ['--seed', '9'] }))
-    const fixed = await invoke(cwd, '/code-as-skill drive --plan bad.json').catch(error => error)
+    const fixed = await invoke(cwd, '/code-as-skill start --plan bad.json').catch(error => error)
     assert.match(`${fixed.stdout}${fixed.stderr}`, /--seed is not a launch option of a plan/)
     await writeFile(path.join(cwd, 'unknown.json'), JSON.stringify({ ...plan, tasks: ['sim/fly'] }))
-    const unknown = await invoke(cwd, '/code-as-skill drive --plan unknown.json').catch(error => error)
+    const unknown = await invoke(cwd, '/code-as-skill start --plan unknown.json').catch(error => error)
     assert.match(`${unknown.stdout}${unknown.stderr}`, /sim\/fly/)
     await writeFile(path.join(cwd, 'overlap.json'), JSON.stringify({ ...plan, trainSeeds: [7] }))
-    const overlap = await invoke(cwd, '/code-as-skill drive --plan overlap.json').catch(error => error)
+    const overlap = await invoke(cwd, '/code-as-skill start --plan overlap.json').catch(error => error)
     assert.match(`${overlap.stdout}${overlap.stderr}`, /Training and test seeds must be disjoint/)
     assert.equal((await readdir(runs)).filter(entry => !entry.startsWith('.')).length, 1, 'nothing was made')
   })
@@ -166,7 +166,7 @@ test('a drive stops at SIGTERM or an interrupt, starting nothing more, and its j
     t.after(() => job.kill())
     await put('trials/t001/input.json', { wave: 1, phase: 'train', task: 'sim/a', robot: 'arm', library: 'L0', timeoutS: 60 })
     await put('trials/t001/claim.json', { pid: job.pid })
-    const drive = spawn(process.execPath, [entry, 'run', '--auto', '/code-as-skill drive'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const drive = spawn(process.execPath, [entry, 'run', '--auto', '/code-as-skill continue'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     let said = ''
     for (const stream of [drive.stdout, drive.stderr]) stream.on('data', chunk => { said += chunk })
     // The drive has started once it has written which Kinex schedules the run.

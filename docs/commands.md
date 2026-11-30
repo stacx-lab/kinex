@@ -105,8 +105,8 @@ rate or leave it out when it is not needed. See
 | `/code-as-skill <what to practise>`      | Plan a run of simulated tasks with the session; it starts once you approve.  |
 | `/code-as-skill status [run]`            | Show practice, distillation and backtest results.             |
 | `/code-as-skill install <version> [run]` | Copy a published library version into this workspace.                        |
-| `/code-as-skill drive [run]`            | Continue a saved run.                                   |
-| `/code-as-skill drive --plan <file>`      | Start a new run from a JSON plan. |
+| `/code-as-skill continue [run]`            | Continue a saved run.                                   |
+| `/code-as-skill start --plan <file>`      | Start a new run from a JSON plan. |
 | `/code-as-skill stop`                    | End a run's running trials and distillations.                                |
 | `/code-as-policy`                        | Not implemented yet: practise one task over seeds and layouts into a program. |
 

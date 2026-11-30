@@ -54,7 +54,7 @@ export function selfImproveContribution(runtime: KinexRuntime): KinexContributio
       }) : []
       if (planned) schedule(undefined)
       if (!root) return output(cancelled ? `Cancelled ${name}.` : `No ${name} run is scheduled in this Kinex.`)
-      return output(`Stopped the ${name} run ${root}${stopped.length ? `: ${stopped.join(", ")} ended and count as abandoned` : ""}. /${name} drive continues it from what is finished.`)
+      return output(`Stopped the ${name} run ${root}${stopped.length ? `: ${stopped.join(", ")} ended and count as abandoned` : ""}. Resume with /${name} continue.`)
     }
     const scheduled = current()
     if (scheduled?.root) throw new Error(`The ${scheduled.strategy} run ${scheduled.root} is already scheduled in this Kinex; /${scheduled.strategy} stop ends it`)

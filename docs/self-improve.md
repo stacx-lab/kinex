@@ -60,7 +60,7 @@ The driver uses the workspace's `.kinex/self-improve/code-as-skill/runs/<run>/`.
 It snapshots each round's tasks and practice library in `waves/`. Trials record phase, task,
 seed, round, library and simulator verdict. The simulator's error cause is retained.
 Use `status` to inspect progress. An interrupted driver leaves detached jobs to finish.
-Use `drive [run]` to continue from disk, or `stop` to also stop the jobs.
+Use `continue [run]` to continue from disk, or `stop` to also stop the jobs.
 
 ### Libraries
 

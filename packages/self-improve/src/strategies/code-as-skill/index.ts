@@ -23,7 +23,7 @@ import PLAN from "./plan.txt"
 export const codeAsSkill: Strategy = {
   name: STRATEGY,
   description: "Practise simulated tasks and distill a library of skills and code",
-  arguments: "<what to practise> | status [run] | install <version> [run] | drive [run] | drive --plan <file> | stop",
+  arguments: "<what to practise> | status [run] | install <version> [run] | start --plan <file> | continue [run] | stop",
   toolNames: [CHECK],
   tools,
   plan(request, directory, kinex) {
@@ -50,16 +50,16 @@ export const codeAsSkill: Strategy = {
       const installed = await install(versionDir(run.root, version), directory)
       return `Installed ${version} of ${run.root}: ${PARTS.map(part => `${part} ${installed[part].join(", ") || "none"}`).join("; ")}`
     },
-    async drive(words, { directory, kinex }) {
-      const usage = `Usage: /${STRATEGY} drive [run] | drive --plan <file>`
-      const [first, second, ...more] = words
-      if (more.length || (first === "--plan" ? !second : second !== undefined)) throw new Error(usage)
-      return { kind: "background", run: async ({ signal, launchAgent }) => first === "--plan"
-        ? drivePlan(second!, directory, kinex, signal, undefined, launchAgent)
-        : drive(await openRun<Config>(kinex, STRATEGY, first), signal, launchAgent) }
+    async start([flag, file, ...more], { directory, kinex }) {
+      if (flag !== "--plan" || !file || more.length) throw new Error(`Usage: /${STRATEGY} start --plan <file>`)
+      return { kind: "background", run: ({ signal, launchAgent }) => drivePlan(file, directory, kinex, signal, undefined, launchAgent) }
+    },
+    async continue([name, ...more], { kinex }) {
+      if (more.length) throw new Error(`Usage: /${STRATEGY} continue [run]`)
+      return { kind: "background", run: async ({ signal, launchAgent }) => drive(await openRun<Config>(kinex, STRATEGY, name), signal, launchAgent) }
     },
   },
-  choices: async root => ["drive", ...root ? (await versions(root)).map(version => `install ${version}`) : []],
+  choices: async root => ["start --plan", "continue", ...root ? (await versions(root)).map(version => `install ${version}`) : []],
   // An installed library's brief is a context section of every session in that
   // workspace, not an instruction: the host sends it before the first request,
   // again only when it changes and after compaction, and the stable prompt stays
