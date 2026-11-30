@@ -54,6 +54,9 @@ test('a session has the tools only while it plans or schedules a run, and a run 
   assert.equal(planning.kind, 'workflow')
   // Only a plan written for this request is handed to the driver.
   assert.match(planning.prompt, /Ask the user for every missing choice/)
+  assert.match(planning.prompt, /which GPU.*inherit the launch environment/)
+  assert.match(planning.prompt, /which kinex-sim --config.*simulator default/)
+  assert.match(planning.prompt, /Ask for whichever is missing.*wait for the answer/)
   assert.deepEqual(await names(), [])
   const plan = { tasks: ['sim/open-door'], trainSeeds: [1], testSeeds: [2], parallel: 1, trialsPerWave: 1,
     rounds: 1, tasksPerRound: 1, distillerSessions: 'continue', command: kinexSim }

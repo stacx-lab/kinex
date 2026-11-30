@@ -19,7 +19,9 @@ commands, a run's files and its settings; this page keeps the contracts.
 
 Describe the tasks, training seeds, test seeds, maximum parallel tasks, trials per task per round,
 new tasks per round, maximum rounds and distiller conversation policy. Kinex resolves the task IDs
-with the simulator catalog, asks for missing choices and writes a workspace plan.json. Review the
+with the simulator catalog and asks for missing choices together before writing plan.json. This
+includes the simulator GPU (a selected device or the inherited environment) and the device
+configuration (a named `--config` or the simulator default). Review the
 file when prompted. Kinex starts the driver when you approve the saved plan. In the TUI the driver
 runs in the background. Pi’s native Async agents widget automatically lists each practice worker (`kinex-worker`),
 each distillation (`kinex-distiller`) and each backtest (`kinex-backtest`).
