@@ -65,7 +65,7 @@ async function decide(run: Run): Promise<Step> {
       if (input) inputs.push(input)
     }
     if (inputs.length) return { kind: "trials", inputs }
-    if (active.size) return { kind: "wait", wave: wave.wave, jobs: own.filter(t => active.has(t.id)).map(t => describeTrial(t, true)) }
+    if (active.size) return { kind: "wait", wave: wave.wave, jobs: own.filter(t => active.has(t.id)).map(t => `Worker ${describeTrial(t, true)}`) }
     if (!version) {
       if (!own.some(ran)) return { kind: "end", failed: true, reason: "no practice trial ran" }
       if (distills.length > RETRIES) return { kind: "end", failed: true, reason: `round ${wave.wave} could not publish a library` }

@@ -3,7 +3,7 @@ import { alive, unfinished } from "./job.ts"
 import { claimFile, lockDir, readJson } from "./layout.ts"
 import { locked, running } from "./lock.ts"
 
-export interface Scheduled { strategy: string; root?: string }
+export interface Scheduled { strategy: string; root: string }
 
 let scheduled: Scheduled | undefined
 export const current = () => scheduled

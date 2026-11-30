@@ -16,8 +16,7 @@ export const selfImproveToolNames: readonly string[] = STRATEGIES.flatMap(strate
 function tools(): Def[] {
   const role = currentRole()
   if (role) return strategyNamed(role.strategy)?.tools(role.name) ?? []
-  const planned = current()
-  return planned ? strategyNamed(planned.strategy)?.tools() ?? [] : []
+  return []
 }
 
 const output = (text: string): CommandResult => ({ kind: "output", text })
@@ -39,27 +38,28 @@ export function selfImproveContribution(runtime: KinexRuntime): KinexContributio
       return output(await strategy.status((await openRun(await kinex(), name, rest[0])).root))
     }
     const own = first === undefined ? undefined : strategy.subcommands?.[first]
-    if (own) return output(await own(rest, { directory: runtime.directory, kinex: await kinex(), progress: context.progress, ...(context.signal ? { signal: context.signal } : {}) }))
+    if (own) {
+      const result = await own(rest, { directory: runtime.directory, kinex: await kinex(), signal: context.signal })
+      return typeof result === "string" ? output(result) : result
+    }
     if (first === "stop") {
       if (rest.length) throw new Error(usage)
       const planned = current()?.strategy === name ? current() : undefined
       // After Kinex was started again no run is scheduled here, and the newest may still have jobs running.
-      const root = planned?.root ?? (await openRun(await kinex(), name).catch(() => undefined))?.root
+      const cancelled = context.cancelBackground?.()
+      const root = planned?.root ?? (cancelled ? undefined : (await openRun(await kinex(), name).catch(() => undefined))?.root)
       const stopped = root ? await alone(root, async () => {
         await writeJson(path.join(root, "stopped.json"), true)
         return stopJobs(strategy.jobFolders(root))
       }) : []
       if (planned) schedule(undefined)
-      if (!root) return output(`No ${name} run is scheduled in this Kinex.`)
+      if (!root) return output(cancelled ? `Cancelled ${name}.` : `No ${name} run is scheduled in this Kinex.`)
       return output(`Stopped the ${name} run ${root}${stopped.length ? `: ${stopped.join(", ")} ended and count as abandoned` : ""}. /${name} drive continues it from what is finished.`)
     }
     const scheduled = current()
     if (scheduled?.root) throw new Error(`The ${scheduled.strategy} run ${scheduled.root} is already scheduled in this Kinex; /${scheduled.strategy} stop ends it`)
     if (first === undefined) throw new Error(usage)
-    // The session plans the run with the user; the strategy's plan tool makes it once the user has approved.
-    const prompt = strategy.plan(args.trim())
-    schedule({ strategy: name })
-    return { kind: "workflow", prompt }
+    return strategy.plan(args.trim(), runtime.directory, await kinex())
   }
 
   // What completes after a command: its subcommands, and what the strategy adds for the workspace's newest run.
@@ -76,7 +76,7 @@ export function selfImproveContribution(runtime: KinexRuntime): KinexContributio
       call(name, input, call) {
         const def = tools().find(tool => tool.id === name)
         if (!def) throw new Error(`unknown self-improve tool "${name}"`)
-        return runtime.tools.execute(def, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, progress: call.progress, ask: call.ask, questions: call.questions })
+        return runtime.tools.execute(def, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, ask: call.ask, questions: call.questions })
       },
     },
     // A strategy's context sections, such as an installed brief, are sent before the

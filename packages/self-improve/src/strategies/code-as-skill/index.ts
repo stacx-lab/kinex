@@ -1,14 +1,18 @@
+import { existsSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import path from "node:path"
 import { openRun, openRunAt } from "../../common/run.ts"
 import type { Strategy } from "../../common/strategy.ts"
 import { drive } from "./drive.ts"
 import { jobs } from "./jobs.ts"
 import { versionDir } from "./layout.ts"
 import { PARTS, install, installedBrief, versions } from "./library.ts"
-import { STRATEGY } from "./names.ts"
+import { CHECK, STRATEGY } from "./names.ts"
 import { renderStatus, scan } from "./records.ts"
 import type { Config } from "./run.ts"
 import { jobFolders, live } from "./scheduler.ts"
-import { drivePlan, toolNames, tools } from "./tools.ts"
+import { drivePlan } from "./plan.ts"
+import { tools } from "./tools.ts"
 import PLAN from "./plan.txt"
 
 // code-as-skill: practise many tasks in rounds, a wave of trials and then one
@@ -20,9 +24,14 @@ export const codeAsSkill: Strategy = {
   name: STRATEGY,
   description: "Practise simulated tasks and distill a library of skills and code",
   arguments: "<what to practise> | status [run] | install <version> [run] | drive [run] | drive --plan <file> | stop",
-  toolNames,
+  toolNames: [CHECK],
   tools,
-  plan: request => PLAN.trim().replaceAll("$REQUEST", () => request),
+  plan(request, directory, kinex) {
+    const relative = existsSync(path.join(directory, "plan.json")) ? `plans/${randomUUID()}/plan.json` : "plan.json"
+    const file = path.join(directory, relative)
+    return { kind: "workflow", prompt: PLAN.trim().replaceAll("$FILE", relative).replaceAll("$REQUEST", () => request),
+      afterWrite: { file, run: ({ signal, approve, progress }) => drivePlan(file, directory, kinex, signal, approve, progress) } }
+  },
   async status(root) {
     const status = await scan(root)
     const running = await live(root)
@@ -41,12 +50,13 @@ export const codeAsSkill: Strategy = {
       const installed = await install(versionDir(run.root, version), directory)
       return `Installed ${version} of ${run.root}: ${PARTS.map(part => `${part} ${installed[part].join(", ") || "none"}`).join("; ")}`
     },
-    async drive(words, { directory, kinex, signal, progress }) {
+    async drive(words, { directory, kinex }) {
       const usage = `Usage: /${STRATEGY} drive [run] | drive --plan <file>`
       const [first, second, ...more] = words
       if (more.length || (first === "--plan" ? !second : second !== undefined)) throw new Error(usage)
-      if (first === "--plan") return drivePlan(second!, directory, kinex, signal, undefined, progress)
-      return drive(await openRun<Config>(kinex, STRATEGY, first), signal, progress)
+      return { kind: "background", run: async ({ signal, progress }) => first === "--plan"
+        ? drivePlan(second!, directory, kinex, signal, undefined, progress)
+        : drive(await openRun<Config>(kinex, STRATEGY, first), signal, progress) }
     },
   },
   choices: async root => ["drive", ...root ? (await versions(root)).map(version => `install ${version}`) : []],

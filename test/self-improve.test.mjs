@@ -127,18 +127,29 @@ test('the planner writes the file consumed by the driver', { timeout: 90000 }, a
     const text = said(request)
     if (text.includes('Work only in this directory')) return { text: 'Practice finished.' }
     if (text.includes('You turn the records of earlier trials')) return { text: 'Distillation finished.' }
-    if (text.includes('maximum rounds completed')) return { text: 'PLAN_EXECUTED' }
-    if (request.messages.some(m => m.tool_calls?.some(c => c.function.name === 'write'))) return call('skill_plan', { file: 'plan.json' })
+    if (request.messages.some(m => m.tool_calls?.some(c => c.function.name === 'write'))) return { text: 'Plan ready.' }
     return call('write', { path: 'plan.json', content: JSON.stringify(plan) })
   }
   const pending = exec(process.execPath, [entry, 'run', '--auto', '/code-as-skill practise opening the door'], {
     cwd, env: { ...process.env, FAKE_KINEX_SIM_STATE: state }, timeout: 80000 })
   pending.child.stdin.end()
-  assert.match((await pending).stdout, /PLAN_EXECUTED/)
+  assert.match((await pending).stdout, /maximum rounds completed/)
   assert.deepEqual(JSON.parse(await readFile(path.join(cwd, 'plan.json'))), plan)
   const [id] = await readdir(runsOf(cwd))
   const config = JSON.parse(await readFile(path.join(runsOf(cwd), id, 'config.json')))
   assert.deepEqual([config.selection, config.testSeeds], [path.join(cwd, 'plan.json'), [8, 9]])
+})
+
+test('a planner asking for missing information leaves an existing plan alone', { timeout: 30000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  fake.respond = () => ({ text: 'Which seeds should I use?' })
+  const cwd = await workspace(t)
+  await writeFile(path.join(cwd, 'plan.json'), '{}')
+  const pending = exec(process.execPath, [entry, 'run', '--auto', '/code-as-skill practice a task'], { cwd, env: process.env })
+  pending.child.stdin.end()
+  assert.match((await pending).stdout, /Which seeds/)
+  assert.equal(await readFile(path.join(cwd, 'plan.json'), 'utf8'), '{}')
+  await assert.rejects(readdir(runsOf(cwd)), { code: 'ENOENT' })
 })
 
 test('a drive stops at SIGTERM or an interrupt, starting nothing more, and its jobs go on', { timeout: 120000 }, async t => {

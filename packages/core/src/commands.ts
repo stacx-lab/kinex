@@ -24,13 +24,19 @@ export const roboticsCommands = [
 const execUsage = "Usage: /exec <file.py> [name=value ...|{json}]"
 
 export type RoboticsCommand = typeof roboticsCommands[number]["name"]
-export type CommandResult = { kind: "output"; text: string; isError?: boolean; attachments?: Attachment[] } | { kind: "workflow"; prompt: string }
+export interface CommandJob {
+  run(options: { signal: AbortSignal; progress(message: string): void; approve(description: string): Promise<void> }): Promise<string>
+}
+export type CommandResult =
+  | { kind: "output"; text: string; isError?: boolean; attachments?: Attachment[] }
+  | { kind: "workflow"; prompt: string; afterWrite?: CommandJob & { file: string } }
+  | ({ kind: "background" } & CommandJob)
 export interface CommandContext {
   sessionID: string
   signal?: AbortSignal
   confirm(title: string, description: string): Promise<boolean>
   notify?(message: string): void
-  progress?(message: string): void
+  cancelBackground?(): boolean
 }
 
 function isRoboticsCommand(name: string): name is RoboticsCommand {

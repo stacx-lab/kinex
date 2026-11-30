@@ -3,6 +3,7 @@ import { open, rm } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { jobEntry, writeScheduler } from "../../common/agents.ts"
+import { current, schedule } from "../../common/schedule.ts"
 import { locked } from "../../common/lock.ts"
 import { renderStatus, scan } from "./records.ts"
 import { DISTILL, STRATEGY, TRIAL } from "./names.ts"
@@ -23,6 +24,7 @@ async function start(root: string, task?: string) {
 }
 
 export async function drive(run: Run, signal?: AbortSignal, progress?: (message: string) => void): Promise<string> {
+  const scheduled = { strategy: STRATEGY, root: run.root }
   const stop = new AbortController()
   const interrupt = () => stop.abort()
   process.once("SIGINT", interrupt)
@@ -30,6 +32,7 @@ export async function drive(run: Run, signal?: AbortSignal, progress?: (message:
   const abort = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal
   try {
     return await locked(path.join(run.root, ".driver"), async () => {
+      schedule(scheduled)
       await rm(path.join(run.root, "stopped.json"), { force: true })
       await writeScheduler(run.root)
       const since = Date.now()
@@ -51,7 +54,7 @@ export async function drive(run: Run, signal?: AbortSignal, progress?: (message:
           const wave = step.kind === "trials" ? step.inputs[0]!.wave : step.wave
           const jobs = step.kind === "wait" ? step.jobs : step.kind === "distill" ? ["Starting distillation"]
             : step.inputs.map(t => `Starting ${t.phase} · ${t.task} · seed ${t.seed}`)
-          progress(`Round ${wave}/${run.config.rounds} · ${Math.floor((Date.now() - since) / 1000)}s elapsed · ${jobs.join(" | ")}`)
+          progress(`Round ${wave}/${run.config.rounds} · ${Math.floor((Date.now() - since) / 1000)}s elapsed\n${jobs.join("\n")}`)
         }
         const tasks = step.kind === "trials" ? step.inputs.map(input => input.task) : step.kind === "distill" ? [undefined] : []
         for (const task of tasks) {
@@ -64,6 +67,7 @@ export async function drive(run: Run, signal?: AbortSignal, progress?: (message:
       }
     }, abort)
   } finally {
+    if (current() === scheduled) schedule(undefined)
     process.off("SIGINT", interrupt)
     process.off("SIGTERM", interrupt)
   }

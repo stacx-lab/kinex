@@ -1,4 +1,4 @@
-import type { Def } from "@kinex/core"
+import type { CommandResult, Def } from "@kinex/core"
 
 export interface JobCall {
   root: string
@@ -27,7 +27,7 @@ export interface Strategy {
   /** The tools of its child in `role`, or without one of the user's session while it plans or schedules one of its runs. */
   tools(role?: string): Def[]
   /** `/<name> <request>`: the prompt the session plans a run with. The user approves the plan before anything exists. */
-  plan(request: string): string
+  plan(request: string, directory: string, kinex: string): Extract<CommandResult, { kind: "workflow" }>
   /** `/<name> status`: what the user reads of a run. */
   status(root: string): Promise<string>
   /** The folders its runs keep their jobs in, which `/<name> stop` ends. */
@@ -38,7 +38,7 @@ export interface Strategy {
    * Its own subcommands beside status and stop: each takes the words after its name and returns what the user
    * reads. `signal` aborts when the command is interrupted.
    */
-  subcommands?: Record<string, (words: string[], workspace: { directory: string; kinex: string; signal?: AbortSignal; progress?: (message: string) => void }) => Promise<string>>
+  subcommands?: Record<string, (words: string[], workspace: { directory: string; kinex: string; signal?: AbortSignal }) => Promise<string | Extract<CommandResult, { kind: "background" }>>>
   /** More completions after its command, given the workspace's newest run of it. */
   choices?(root: string | undefined): Promise<string[]>
   /** Context sections of every session in the workspace `directory`, such as an installed brief; an empty one is a removed one. */

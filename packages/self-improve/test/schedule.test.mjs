@@ -60,7 +60,7 @@ test('a candidate that fails the check gets repair turns that are shown what it 
   })
 })
 
-// A run's folder as skill_plan leaves it. A job is opened by the process that does it, here this one, so it
+// A run's folder as the driver creates it. A job is opened by the process that does it, here this one, so it
 // counts as running until it is finished: a result, and a claim whose process is gone.
 async function scheduledRun(t, config) {
   const root = await directory(t)
@@ -177,7 +177,7 @@ test('each round publishes before testing, and only a full set of passing test s
   const a = await admit(run, 'a')
   await assert.rejects(admit(run, 'a'), Refused)
   await trial('b', true, { seed: 1, phase: 'train' })
-  assert.deepEqual(await next(run), { kind: 'wait', wave: 1, jobs: [a.id + ', a, train, seed 1, L0, running'] })
+  assert.deepEqual(await next(run), { kind: 'wait', wave: 1, jobs: ['Worker ' + a.id + ', a, train, seed 1, L0, running'] })
   await finish(a, judged(false))
   await trial('a', true, { seed: 2, follows: a.id })
   const distill = await admit(run)

@@ -7,7 +7,6 @@ export interface Context {
   sessionID: string
   directory: string
   abort: AbortSignal
-  progress?(message: string): void
   // Throws PermissionDeniedError when the user rejects; metadata carries renderer
   // hints (e.g. a diff) to the frontend.
   ask(input: { permission: string; description: string; metadata?: Record<string, unknown> }): Promise<void>

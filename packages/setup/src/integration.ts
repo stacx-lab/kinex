@@ -9,7 +9,7 @@ export function setupContribution(setup: KinexSetup): KinexContribution {
     tools: {
       list: setup.tools.list,
       call: (name, input, call) => setup.tools.call(name, input, {
-        sessionID: call.sessionID, callID: call.callID, signal: call.abort, progress: call.progress, ask: call.ask, questions: call.questions,
+        sessionID: call.sessionID, callID: call.callID, signal: call.abort, ask: call.ask, questions: call.questions,
       }),
     },
     commands: ([

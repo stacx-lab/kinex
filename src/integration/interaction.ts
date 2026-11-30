@@ -42,7 +42,7 @@ export class Interaction {
     ask: async request => {
       const { ctx, signal } = this.current()
       if (request.permission === UNATTENDED) {
-        await this.unattended(ctx, signal, request.description)
+        await this.unattended(request.description)
         return
       }
       const key = `${ctx.sessionManager.getSessionId()}:${request.permission}`
@@ -63,7 +63,8 @@ export class Interaction {
   // A tool asks this before work that goes on with nobody to approve its steps. The user approves
   // it once, also in auto mode, and from ask mode the approval moves the session to auto. Yolo
   // does not ask, and without a user only a session that already works without approvals may go on.
-  private async unattended(ctx: ExtensionContext, signal: AbortSignal, description: string): Promise<void> {
+  async unattended(description: string): Promise<void> {
+    const { ctx, signal } = this.current()
     if (this.mode === "yolo") return
     if (!ctx.hasUI) { if (this.mode === "ask") throw new PermissionDeniedError(UNATTENDED); return }
     const approved = await this.dialog(() => ctx.ui.confirm(this.mode === "ask" ? "Approve and switch Kinex to auto mode?" : "Approve?", description, { signal }))

@@ -1,7 +1,8 @@
+import path from "node:path"
 import { Type } from "typebox"
 import { Text } from "@earendil-works/pi-tui"
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent"
-import { type KinexRuntime } from "@kinex/core"
+import { type CommandJob, type KinexRuntime } from "@kinex/core"
 import { formatJSON } from "@kinex/core/util/json"
 import type { KinexCapabilities } from "@kinex/core/integration"
 import { registerCommands, executeCommand, commandProgress, type SessionUI } from "./commands.ts"
@@ -63,6 +64,34 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       if (!ctx.hasUI) throw error
       ctx.ui.notify(owner.failure.message, "error")
     }
+    let pending: { command: Command; file: string; job: CommandJob; written: boolean } | undefined
+    let background: { command: string; controller: AbortController; done: Promise<void> } | undefined
+    const cancelBackground = (name: string) => {
+      if (pending?.command.name === name) { pending = undefined; return true }
+      if (background?.command !== name) return false
+      background.controller.abort()
+      return true
+    }
+    const start = async (command: Command, job: CommandJob, ctx: ExtensionContext) => {
+      if (background) throw new Error(`/${background.command} is already running`)
+      const controller = new AbortController()
+      const started = performance.now()
+      const done = runtime.operation(signal => job.run({ signal,
+        approve: description => owner.interaction.run(ctx, signal, () => owner.interaction.unattended(description)),
+        progress: message => ui(ctx)?.setWidget("kinex-agents", message.split("\n")),
+      }), controller.signal).then(text => {
+        if (!active || controller.signal.aborted) return
+        post(command, text, { isError: false, durationMs: performance.now() - started })
+        if (!ctx.hasUI) report(text)
+      }).catch((error: unknown) => {
+        if (active && !controller.signal.aborted) fault(ctx, error)
+      }).finally(() => {
+        ui(ctx)?.setWidget("kinex-agents", undefined)
+        background = undefined
+      })
+      background = { command: command.name, controller, done }
+      if (!ctx.hasUI) await done
+    }
     const execute = async (name: string, args: string, ctx: ExtensionContext) => {
       const command = { name, args: args.trim() }
       const progress = commandProgress(ctx, name, command.args, ui)
@@ -70,19 +99,28 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       try {
         const found = capabilities.commands.find(item => item.name === name)
         if (!found) throw new Error(`Unknown command: ${name}`)
-        const result = await executeCommand(found, args, ctx, ui, progress.signal, progress.update)
-        const images = result.kind === "workflow" ? [] : (await attachedImages(result.attachments)).map(({ mimeType, data }) => ({ mimeType, data }))
+        const result = await executeCommand(found, args, ctx, ui, progress.signal, () => cancelBackground(name))
+        const images = result.kind === "output" ? (await attachedImages(result.attachments)).map(({ mimeType, data }) => ({ mimeType, data })) : []
         progress.end()
         // The command ran on past its session: nobody is left to read its outcome.
         if (!active) return
-        if (result.kind === "workflow") await session.prompt(result.prompt)
-        else {
+        if (result.kind === "workflow") {
+          if (result.afterWrite) {
+            if (background) throw new Error(`/${background.command} is already running`)
+            pending = { command, file: result.afterWrite.file, job: result.afterWrite, written: false }
+          }
+          await session.prompt(result.prompt)
+        } else if (result.kind === "background") {
+          pending = undefined
+          await start(command, result, ctx)
+        } else {
           post(command, result.text, { isError: result.isError === true, durationMs: performance.now() - started, images })
           if (!ctx.hasUI) report(result.text)
           if (result.isError) owner.failure = new Error(result.text)
         }
       } catch (error) {
         progress.end()
+        if (pending?.command === command) pending = undefined
         if (!active) return
         // The user's own cancellation is an outcome the model should know about, not a fault.
         if (progress.cancelled()) return post(command, "Cancelled by the user", { isError: true, durationMs: performance.now() - started })
@@ -130,6 +168,9 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     })
     pi.on("session_shutdown", async event => {
       active = false
+      pending = undefined
+      background?.controller.abort()
+      await background?.done
       statusGeneration++
       time.stop()
       indicator.clear()
@@ -186,6 +227,8 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       }
     })
     pi.on("tool_result", event => {
+      if (pending && event.toolName === "write" && !event.isError && typeof event.input.path === "string"
+        && path.resolve(runtime.directory, event.input.path) === pending.file) pending.written = true
       if (!bridge.owns(event.toolName)) return
       const details: unknown = event.details
       if (details && typeof details === "object" && "kinex" in details && details.kinex && typeof details.kinex === "object" && "isError" in details.kinex) return { isError: details.kinex.isError === true }
@@ -204,7 +247,17 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     pi.on("agent_start", () => { time.start(); indicator.refresh(time.active) })
     pi.on("ui_prompt_start", () => { time.pause(); indicator.refresh(time.active) })
     pi.on("ui_prompt_end", () => { time.resume(); indicator.refresh(time.active) })
-    pi.on("agent_end", (_event, ctx) => owner.observeMessages(ctx))
+    pi.on("agent_end", async (event, ctx) => {
+      owner.observeMessages(ctx)
+      const last = event.messages.at(-1)
+      if (ctx.signal?.aborted || (last?.role === "assistant" && (last.stopReason === "aborted" || last.stopReason === "error"))) {
+        pending = undefined
+      } else if (pending?.written) {
+        const { command, job } = pending
+        pending = undefined
+        await start(command, job, ctx)
+      }
+    })
     pi.on("agent_settled", (_event, ctx) => { time.stop(); indicator.refresh(false); return status(ctx) })
     pi.on("tool_execution_start", event => { if (!bridge.owns(event.toolName)) runtime.observe({ type: "tool", callID: event.toolCallId, name: event.toolName, status: "running" }) })
     pi.on("tool_execution_end", event => { if (!bridge.owns(event.toolName)) runtime.observe({ type: "tool", callID: event.toolCallId, name: event.toolName, status: event.isError ? "error" : "completed", isError: event.isError }) })

@@ -2,7 +2,8 @@
 
 Kinex practises simulator tasks, distills a reusable library, and tests that library before
 marking a task solved. Start with `/code-as-skill <what to practise>`. The planning session
-asks for missing choices, writes a JSON file and submits it for approval. All runs use the
+asks for missing choices and writes the plan. Kinex presents it for approval, then shows the
+background workers above the editor while you continue using the terminal. All runs use the
 same driver. To start directly from a saved file use `/code-as-skill drive --plan plan.json`.
 
 ```json

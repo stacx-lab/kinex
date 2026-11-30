@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { isolate, fakeProvider, sandboxOrStandIn, workspace } from './helpers.mjs'
@@ -25,8 +25,6 @@ async function terminal(t, name, mode, keys, timeout) {
   const state = path.join(isolation.root, name)
   await mkdir(state)
   const cwd = await workspace(t)
-  await writeFile(path.join(cwd, 'plan.json'), JSON.stringify({ tasks: ['sim/press-button'], command: kinexSim,
-    trainSeeds: [1], testSeeds: [2], parallel: 1, trialsPerWave: 1, rounds: 1, tasksPerRound: 1, distillerSessions: 'fresh' }))
   const { stdout, stderr } = await exec('python3', [pty, process.execPath, entry, ...mode, '--model', 'fake/test', 'TUI smoke'], {
     cwd, timeout: (timeout + 10) * 1000, maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, TERM: 'xterm-256color', FAKE_KINEX_SIM_STATE: state,
@@ -39,8 +37,12 @@ async function terminal(t, name, mode, keys, timeout) {
 
 function session(request) {
   if (last(request).includes('hello again')) return { text: 'HOME_AGAIN_OK' }
-  if (said(request).includes('maximum rounds completed')) return { text: 'RUN_OVER' }
-  if (request.tools.some(tool => tool.function.name === 'skill_plan')) return { tool: 'skill_plan', args: { file: 'plan.json' } }
+  assert.ok(!request.tools.some(tool => tool.function.name === 'skill_plan'))
+  if (said(request).includes('The user asks for a code-as-skill run')) {
+    if (request.messages.some(m => m.tool_calls?.some(c => c.function.name === 'write'))) return { text: 'Plan ready.' }
+    return { tool: 'write', args: { path: 'plan.json', content: JSON.stringify({ tasks: ['sim/press-button'], command: kinexSim,
+      trainSeeds: [1], testSeeds: [2], parallel: 1, trialsPerWave: 1, rounds: 1, tasksPerRound: 1, distillerSessions: 'fresh' }) } }
+  }
   return { text: 'KINEX_TUI_READY' }
 }
 
@@ -55,12 +57,12 @@ test('in the terminal the user approves the plan, which moves Kinex to auto mode
   }
   // Started in ask mode. Keys wait for single words: a phrase may be broken across two lines of the terminal.
   const { text } = await terminal(t, 'kinex-sim-tui', [], [
-    [0.2, '/code-as-skill the press task\r'], ['Approve', '\r'], ['RUN_OVER', 'hello again\r'], ['HOME_AGAIN_OK', '/quit\r'],
+    [0.2, '/code-as-skill the press task\r'], ['Allow once', '\r'], ['Approve', '\r'], ['Starting train', 'hello again\r'], ['maximum rounds completed', '/quit\r'],
   ], 170)
   assert.match(text, /Approve and switch Kinex to auto mode\?/)
-  assert.match(text, /plan.json on sim\/arm/)
+  assert.match(text, /plan.json in/)
   assert.match(text, /Starting train/)
   assert.match(text, /Starting distillation/)
   assert.match(text, /devices · auto/)
-  assert.match(said(fake.requests.at(-1)), /maximum rounds completed/)
+  assert.ok(text.indexOf('HOME_AGAIN_OK') >= 0 && text.indexOf('HOME_AGAIN_OK') < text.lastIndexOf('maximum rounds completed'))
 })

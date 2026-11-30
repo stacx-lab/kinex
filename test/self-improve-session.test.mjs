@@ -34,11 +34,8 @@ test('a session has the tools only while it plans or schedules a run, and a run 
   t.after(() => runtime.dispose())
   const session = selfImproveContribution(runtime)
   const names = async () => (await session.tools.list()).tools.map(tool => tool.name)
-  const asked = []
-  const call = (name, input, approve = true) => session.tools.call(name, input, { sessionID: 'session', callID: 'call', abort: new AbortController().signal, questions: async () => ({}),
-    ask: async request => { asked.push(request); if (!approve) throw new PermissionDeniedError(request.permission) } })
   assert.deepEqual(await names(), [])
-  assert.throws(() => call('skill_next', {}), /unknown self-improve tool/)
+  assert.throws(() => session.tools.call('skill_plan', {}, command), /unknown self-improve tool/)
   // Each strategy is a command of its own; code-as-policy is a skeleton so far.
   assert.deepEqual(session.commands.map(command => command.name), ['code-as-skill', 'code-as-policy'])
   const [improve, policy] = session.commands
@@ -51,17 +48,19 @@ test('a session has the tools only while it plans or schedules a run, and a run 
   // The command hands the request to the session, which plans it with the user.
   const planning = await improve.execute('the sim tasks, two rounds', command)
   assert.equal(planning.kind, 'workflow')
-  // It finds the tasks with kinex-sim's own list; the plan is its one tool.
+  // Only a plan written for this request is handed to the driver.
   assert.match(planning.prompt, /Ask the user for every missing choice/)
-  assert.deepEqual(await names(), ['skill_plan'])
+  assert.deepEqual(await names(), [])
   const plan = { tasks: ['sim/open-door'], trainSeeds: [1], testSeeds: [2], parallel: 1, trialsPerWave: 1,
     rounds: 1, tasksPerRound: 1, distillerSessions: 'continue', command: kinexSim }
   const file = 'plan.json'
   await writeFile(path.join(directory, file), JSON.stringify(plan))
-  await assert.rejects(call('skill_plan', { file }, false), PermissionDeniedError)
-  assert.match(asked.at(-1).description, /plan.json on sim.arm/)
-  assert.equal(asked.at(-1).permission, 'unattended')
-  assert.equal(current().root, undefined)
+  assert.equal(planning.afterWrite.file, path.join(directory, file))
+  await assert.rejects(planning.afterWrite.run({ signal: new AbortController().signal, progress() {},
+    approve: async text => { assert.match(text, /plan.json/); throw new PermissionDeniedError('unattended') } }), PermissionDeniedError)
+  assert.equal(current(), undefined)
+  const another = await improve.execute('another plan', command)
+  assert.notEqual(another.afterWrite.file, planning.afterWrite.file)
   await improve.execute('stop', command)
 })
 
