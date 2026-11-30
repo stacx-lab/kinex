@@ -45,8 +45,8 @@ function nextTrial(task: string, wave: Wave, config: Config, status: Status, act
 async function decide(run: Run): Promise<Step> {
   const { root, config } = run
   if (await readJson(path.join(root, "stopped.json"))) return { kind: "end", reason: "run stopped" }
-  const status = await scan(root)
   const active = await live(root)
+  const status = await scan(root)
   const solved = solvedTasks(status.trials, config.testSeeds)
   const folder = wavesDir(root)
   const latest = (await entries(folder)).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1)

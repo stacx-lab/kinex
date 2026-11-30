@@ -84,8 +84,36 @@ test('/code-as-skill drive schedules a run by code from a plan file the user wro
     await writeFile(path.join(cwd, 'unknown.json'), JSON.stringify({ ...plan, tasks: ['sim/fly'] }))
     const unknown = await invoke(cwd, '/code-as-skill drive --plan unknown.json').catch(error => error)
     assert.match(`${unknown.stdout}${unknown.stderr}`, /sim\/fly/)
+    await writeFile(path.join(cwd, 'overlap.json'), JSON.stringify({ ...plan, trainSeeds: [7] }))
+    const overlap = await invoke(cwd, '/code-as-skill drive --plan overlap.json').catch(error => error)
+    assert.match(`${overlap.stdout}${overlap.stderr}`, /Training and test seeds must be disjoint/)
     assert.equal((await readdir(runs)).filter(entry => !entry.startsWith('.')).length, 1, 'nothing was made')
   })
+})
+
+test('the planner writes the file consumed by the driver', { timeout: 90000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  const cwd = await workspace(t)
+  const state = path.join(isolation.root, 'planned-run')
+  await mkdir(state)
+  const plan = { tasks: ['sim/open-door'], trainSeeds: [1], testSeeds: [8, 9], parallel: 1,
+    trialsPerWave: 1, tasksPerRound: 1, rounds: 1, distillerSessions: 'continue', command: kinexSim }
+  fake.respond = request => {
+    const text = said(request)
+    if (text.includes('Work only in this directory')) return { text: 'Practice finished.' }
+    if (text.includes('You turn the records of earlier trials')) return { text: 'Distillation finished.' }
+    if (text.includes('maximum rounds completed')) return { text: 'PLAN_EXECUTED' }
+    if (request.messages.some(m => m.tool_calls?.some(c => c.function.name === 'write'))) return call('skill_plan', { file: 'plan.json' })
+    return call('write', { path: 'plan.json', content: JSON.stringify(plan) })
+  }
+  const pending = exec(process.execPath, [entry, 'run', '--auto', '/code-as-skill practise opening the door'], {
+    cwd, env: { ...process.env, FAKE_KINEX_SIM_STATE: state }, timeout: 80000 })
+  pending.child.stdin.end()
+  assert.match((await pending).stdout, /PLAN_EXECUTED/)
+  assert.deepEqual(JSON.parse(await readFile(path.join(cwd, 'plan.json'))), plan)
+  const [id] = await readdir(runsOf(cwd))
+  const config = JSON.parse(await readFile(path.join(runsOf(cwd), id, 'config.json')))
+  assert.deepEqual([config.selection, config.testSeeds], [path.join(cwd, 'plan.json'), [8, 9]])
 })
 
 test('a drive stops at SIGTERM or an interrupt, starting nothing more, and its jobs go on', { timeout: 120000 }, async t => {
