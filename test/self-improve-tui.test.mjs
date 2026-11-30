@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { isolate, fakeProvider, sandboxOrStandIn, workspace } from './helpers.mjs'
@@ -48,6 +48,9 @@ function session(request) {
 
 test('the terminal shows native Pi background agents for practice, distillation and backtesting while the user chats', { timeout: 200000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
+  const config = path.join(process.env.PI_CODING_AGENT_DIR, 'extensions/subagent')
+  await mkdir(config, { recursive: true })
+  await writeFile(path.join(config, 'config.json'), JSON.stringify({ control: { needsAttentionAfterMs: 50 } }))
   fake.respond = request => {
     const text = said(request)
     const step = request.messages.filter(message => message.role === 'tool').length
@@ -63,6 +66,7 @@ test('the terminal shows native Pi background agents for practice, distillation 
   assert.match(text, /Approve and switch Kinex to auto mode\?/)
   assert.match(text, /plan.json in/)
   assert.match(text, /Async agents/)
+  assert.doesNotMatch(text, /needs attention/i, 'a quiet driver job should stay running in Pi')
   const roles = ['kinex-worker-', 'kinex-distiller-', 'kinex-backtest-'].map(role => text.indexOf(role))
   assert.ok(roles[0] >= 0 && roles[0] < roles[1] && roles[1] < roles[2])
   assert.match(text, /devices · auto/)
