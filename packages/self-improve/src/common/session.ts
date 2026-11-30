@@ -1,7 +1,8 @@
 import { createWriteStream, existsSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, realpath, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { spawnProcess } from "@kinex/core/util/process"
+import { followSessionProgress, sessionProgress } from "./session-progress.ts"
 import { kinex, modelFlags } from "./kinex.ts"
 import { outputFile, promptFile, sessionFile } from "./layout.ts"
 import { ROLE_VARIABLE, roleName, type Role } from "./roles.ts"
@@ -62,7 +63,11 @@ export async function runSession(role: Role, cwd: string, record: string, prompt
   }
   const started = Date.now()
   const { argv, env, container } = command(role, cwd, record, prompt, deadline, options)
+  const progress = kinex.piJob ? sessionProgress(await realpath(record), role.subagents) : undefined
+  await progress?.(true)
   const child = spawnProcess(argv, { cwd, env, group: true, signal: options.signal })
+  const watching = new AbortController()
+  const observed = progress && followSessionProgress(progress, watching.signal).catch(() => {})
   child.stdin.end()
   const log = createWriteStream(outputFile(record), { flags: "a" })
   const copy = async (stream: ReadableStream<Uint8Array>) => {
@@ -74,7 +79,11 @@ export async function runSession(role: Role, cwd: string, record: string, prompt
   const output = Promise.allSettled([copy(child.stdout), copy(child.stderr)])
   let timedOut = false
   const timer = setTimeout(() => { timedOut = true; child.kill() }, Math.max(0, deadline - Date.now()))
-  const exitCode = await child.exit.finally(() => clearTimeout(timer))
+  const exitCode = await child.exit.finally(async () => {
+    clearTimeout(timer)
+    watching.abort()
+    await observed
+  })
   if (container) await removeContainer(container)
   await output
   await new Promise(resolve => log.end(resolve))

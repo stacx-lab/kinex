@@ -36,7 +36,6 @@ export function agentLauncher(pi: ExtensionAPI, signal: AbortSignal, stop: Abort
       try {
         bus.emit("subagents:rpc:v1:request", { version: 1, requestId, method: "spawn", params: {
           agent, task: job.task, cwd: job.cwd, timeoutMs: job.timeoutMs,
-          control: { needsAttentionAfterMs: job.timeoutMs },
         } })
         const result = await reply.promise
         if (!result.success) throw new Error(result.error.message)

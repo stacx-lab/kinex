@@ -23,6 +23,9 @@ with the simulator catalog, asks for missing choices and writes a workspace plan
 file when prompted. Kinex starts the driver when you approve the saved plan. In the TUI the driver
 runs in the background. Pi’s native Async agents widget automatically lists each practice worker (`kinex-worker`),
 each distillation (`kinex-distiller`) and each backtest (`kinex-backtest`).
+Pi also receives activity updates when new assistant messages or tool results appear in a job’s
+session transcript or a distiller helper’s transcript. If Pi observes no activity for its configured
+interval it can show “needs attention”. The job continues until it finishes or reaches its deadline.
 You can keep chatting while it runs. The final summary appears in the session.
 Headless commands wait for the summary before exiting.
 See the [plan format and commands](../packages/self-improve/README.md).

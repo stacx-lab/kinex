@@ -1,9 +1,10 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { glob, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { isolate, fakeProvider, sandboxOrStandIn, workspace } from './helpers.mjs'
@@ -50,12 +51,12 @@ test('the terminal shows native Pi background agents for practice, distillation 
   const fake = await fakeProvider(t, isolation.root)
   const config = path.join(process.env.PI_CODING_AGENT_DIR, 'extensions/subagent')
   await mkdir(config, { recursive: true })
-  await writeFile(path.join(config, 'config.json'), JSON.stringify({ control: { needsAttentionAfterMs: 50 } }))
+  await writeFile(path.join(config, 'config.json'), JSON.stringify({ control: { needsAttentionAfterMs: 2500 } }))
   fake.respond = request => {
     const text = said(request)
     const step = request.messages.filter(message => message.role === 'tool').length
     const skill = '---\nname: press\ndescription: Press a button\n---\nPress the button.\n'
-    if (text.includes('Work only in this directory')) return step ? { text: 'Pressed.' } : { tool: 'write', args: { path: '.kinex/skills/press/SKILL.md', content: skill } }
+    if (text.includes('Work only in this directory')) return step ? { wait: delay(6500), text: 'Pressed.' } : { tool: 'write', args: { path: '.kinex/skills/press/SKILL.md', content: skill } }
     if (text.includes('You turn the records of earlier trials')) return [{ tool: 'write', args: { path: 'library/payload/skills/press/SKILL.md', content: skill } }, { tool: 'skill_check', args: {} }, { text: 'DISTILLER_SPOKE' }][Math.min(step, 2)]
     return session(request)
   }
@@ -66,7 +67,11 @@ test('the terminal shows native Pi background agents for practice, distillation 
   assert.match(text, /Approve and switch Kinex to auto mode\?/)
   assert.match(text, /plan.json in/)
   assert.match(text, /Async agents/)
-  assert.doesNotMatch(text, /needs attention/i, 'a quiet driver job should stay running in Pi')
+  assert.match(text, /needs attention/i)
+  const runs = path.join(process.env.PI_SUBAGENTS_TEMP_ROOT, 'async-subagent-runs')
+  const logs = []
+  for await (const file of glob('*/external-0.stdout.log', { cwd: runs })) logs.push(await readFile(path.join(runs, file), 'utf8'))
+  assert.ok(logs.some(log => log.includes('Session recorded a new tool result')))
   const roles = ['kinex-worker-', 'kinex-distiller-', 'kinex-backtest-'].map(role => text.indexOf(role))
   assert.ok(roles[0] >= 0 && roles[0] < roles[1] && roles[1] < roles[2])
   assert.match(text, /devices · auto/)
