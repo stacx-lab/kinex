@@ -49,6 +49,17 @@ names.
    have ended the session is told how, with each trial's verdict and where its
    record is, and calls `skill_next` again.
 
+Or code schedules it, with no model in the loop: `/code-as-skill drive --plan
+<file>` makes a run from a plan file (what `skill_plan` takes, as JSON, and
+optionally `trialTimeoutS`, `distillTimeoutS` and `helpers`), checked as a plan
+is, the command being the approval; `/code-as-skill drive [run]` schedules a run
+that exists. It asks the scheduler for each step as `skill_next` does and starts
+each job's process itself, detached, the command a sub-agent would run; the
+scheduler admits every job as ever. It returns when the run has ended; each job's
+line of how it ended goes to the run's `drive.log`. An interrupt or SIGTERM stops
+the drive: it starts nothing more, and its jobs finish as when Kinex quits. Stop
+it before `/code-as-skill stop`, or it starts the stopped jobs' tasks again.
+
 | Role | Is | Package tools |
 | --- | --- | --- |
 | Scheduler | Code, `src/strategies/code-as-skill/scheduler.ts`: it decides the next step from the run's folder and admits the jobs that do it | none: it is not a model |
@@ -148,7 +159,8 @@ workspace above their own folder has a name. Not `kinex.json`: Kinex reads a
 
 ```text
 config.json                 the request, tasks, rounds, parallel, batches, limits, the kinex-sim command
-scheduler.json              the Kinex and model flags of the session that schedules the run now
+scheduler.json              the Kinex and model flags of the session (or drive) that schedules the run now
+drive.log                   what each job a drive started printed: its one line of how it ended
 wave.js                     the pi-subagents workflow that starts a wave's trials
 waves/w001.json             a wave as it was opened: its library version and tasks
 libraries/L0, L1, ...       published versions; never edited, the newest is current
@@ -195,6 +207,8 @@ distillations/d001/
 - The session schedules the run under its own permission mode, `auto` or `yolo`
   once the plan is approved. It is told of every job that ends, which takes a
   short turn of the conversation.
+- Headless, `kinex run --auto "/code-as-skill drive --plan <file>"` schedules a run
+  by code and returns when it has ended, however long its jobs take.
 - Headless, `kinex run --auto "/code-as-skill ..."` returns when the run has ended;
   it waits half an hour for a job by default (pi-subagents' `timeoutMs`), so a
   long run is better scheduled from the terminal. Interrupted, it waits for its

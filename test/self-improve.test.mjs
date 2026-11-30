@@ -47,9 +47,8 @@ function scheduler({ command = kinexSim, ...plan }) {
       return has('skill_plan') ? call('skill_plan', { ...plan, command }) : has('skill_next') ? call('skill_next') : { text: 'NO_TOOLS' }
     }
     // The calls skill_next gives are made as they are written: a wave's workflow, or the distillation.
-    const waves = [...text.matchAll(/subagent\(\{ workflow: ("[^"]+"), args: \{ run: ("[^"]+"), library: ("[^"]+"), tasks: (\[[^\]]*\])(?:, most: (\d+))? \}, globalConcurrencyLimit: (\d+)(?:, maxSubagentSpawnsPerRun: (\d+))?, async: true \}\)/g)]
-      .map(([, workflow, run, library, tasks, most, limit, spawns]) => ({ workflow: JSON.parse(workflow), args: { run: JSON.parse(run), library: JSON.parse(library), tasks: JSON.parse(tasks), ...(most ? { most: Number(most) } : {}) },
-        globalConcurrencyLimit: Number(limit), ...(spawns ? { maxSubagentSpawnsPerRun: Number(spawns) } : {}), async: true }))
+    const waves = [...text.matchAll(/subagent\(\{ workflow: ("[^"]+"), args: \{ run: ("[^"]+"), library: ("[^"]+"), tasks: (\[[^\]]*\]) \}, globalConcurrencyLimit: (\d+), async: true \}\)/g)]
+      .map(([, workflow, run, library, tasks, limit]) => ({ workflow: JSON.parse(workflow), args: { run: JSON.parse(run), library: JSON.parse(library), tasks: JSON.parse(tasks) }, globalConcurrencyLimit: Number(limit), async: true }))
     const starts = [...waves, ...[...text.matchAll(/subagent\(\{ agent: "([^"]+)", task: "([^"]+)" \}\)/g)].map(([, agent, task]) => ({ agent, task }))]
     if (starts.length) return has('subagent') ? { tools: starts.map(args => ({ name: 'subagent', args })) } : { text: 'NO_SUBAGENT_TOOL' }
     if (/has ended|stopped on an error/.test(text)) return { text: 'RUN_OVER' }
@@ -336,34 +335,20 @@ test('tasks open in batches in the distiller\'s order, a trial that did not run 
   })
 })
 
-test('trials take the plan\'s seeds in turn, in rows that carry what a trial kept, the distiller is not told the seeds, and a later distiller continues the earlier one\'s conversation', { timeout: 300000 }, async t => {
+test('/code-as-skill drive schedules a run by code from a plan file the user wrote, with no model in the loop but its children', { timeout: 300000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
-  const tasks = ['sim/open-door', 'sim/press-button']
   const DISTILL = 'You turn the records of earlier trials'
-  const CONTINUED = 'A new distillation begins in this conversation'
-  const state = path.join(isolation.root, 'kinex-sim-seeds')
+  const state = path.join(isolation.root, 'kinex-sim-drive')
   await mkdir(state)
   fake.respond = request => {
     const text = said(request)
-    if (text.includes(DISTILL)) {
-      // A distiller's steps count from the prompt it was given last: a continued conversation holds the earlier distillation's too.
-      const given = request.messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes(DISTILL))
-      const step = request.messages.slice(given + 1).filter(message => message.role === 'tool').length
-      return [
-        // No press skill: the tasks stay unsolved, so both rounds run.
-        call('write', { path: 'library/payload/brief.md', content: 'BRIEF_MARKER measure before you move.\n' }),
-        { ...call('subagent', { workflow: true, globalConcurrencyLimit: 10, async: true }), text: '```js workflow\nreturn runs.all([{ key: "door", agent: "delegate", task: "HELPER_PROMPT read records/ and write notes/door.md" }])\n```' },
-        call('bg_wait'),
-        call('skill_check'),
-        { text: 'The library is ready.' },
-      ][Math.min(step, 4)]
-    }
-    if (text.includes('HELPER_PROMPT')) return { text: 'notes written' }
-    if (text.includes('Work only in this directory')) return [
-      call('write', { path: '.kinex/memos/notes.md', content: 'MEMO_MARKER the blocks slide\n' }),
-      { text: 'I am done.' },
-    ][Math.min(request.messages.filter(message => message.role === 'tool').length, 1)]
-    if (text.includes(PLANNING)) return scheduler({ tasks, rounds: 2, seeds: [11, 12, 13, 14], trialsPerWave: 2, command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}` })(request)
+    const step = request.messages.filter(message => message.role === 'tool').length
+    if (text.includes(DISTILL)) return [
+      call('write', { path: 'library/payload/skills/press/SKILL.md', content: SKILL }),
+      call('skill_check'),
+      { text: 'The library is ready.' },
+    ][Math.min(step, 2)]
+    if (text.includes('Work only in this directory')) return { text: 'I am done.' }
     return { text: 'UNEXPECTED_SESSION' }
   }
   const { FAKE_KINEX_SIM_STATE: _state, ...env } = process.env
@@ -373,76 +358,69 @@ test('trials take the plan\'s seeds in turn, in rows that carry what a trial kep
     return pending
   }
   const cwd = await workspace(t)
-  assert.match((await invoke(cwd, '/code-as-skill the sim tasks, two rounds of two trials in a row, seeds 11 to 14')).stdout, /RUN_OVER/)
+  const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, seed: 3, command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
+  await writeFile(path.join(cwd, 'plan.json'), JSON.stringify(plan))
+  const { stdout } = await invoke(cwd, '/code-as-skill drive --plan plan.json')
+  assert.match(stdout, /^code-as-skill plan: 2 tasks on robot sim\/arm\n/)
+  assert.match(stdout, /\n  start  kinex-sim launch <task> --execution-mode stepped --early-stop --detach --seed 3\n/)
+  assert.match(stdout, /has ended: every task is solved\.\n\nRun: [^]*Tasks: 2\/2 solved[^]*What each job's process printed: [^\n]*drive\.log\./)
+  // Nobody scheduled it but code: the model was asked only by the workers and the distiller.
+  assert.ok(fake.requests.length && fake.requests.every(request => said(request).includes('Work only in this directory') || said(request).includes(DISTILL)))
   const runs = runsOf(cwd)
   const root = path.join(runs, (await readdir(runs)).filter(entry => !entry.startsWith('.')).at(-1))
   const json = async file => JSON.parse(await readFile(path.join(root, file), 'utf8'))
-  const read = file => readFile(path.join(root, file), 'utf8')
-  assert.deepEqual([(await json('config.json')).seeds, (await json('config.json')).trialsPerWave], [[11, 12, 13, 14], 2])
-  const inputs = await Promise.all((await readdir(path.join(root, 'trials'))).sort().map(async id => ({ id, ...await json(`trials/${id}/input.json`) })))
-  assert.equal(inputs.length, 8, 'two waves of two trials in a row for each of two tasks')
+  const config = await json('config.json')
+  assert.deepEqual([config.selection, config.seed, config.distillTimeoutS, config.trialTimeoutS], [`plan file ${path.join(cwd, 'plan.json')}`, 3, 600, 3600])
+  assert.deepEqual(Object.keys(await json('scheduler.json')), ['entry', 'flags'])
+  const trials = (await readdir(path.join(root, 'trials'))).sort()
+  assert.deepEqual(trials, ['t001', 't002', 't003', 't004'])
+  assert.deepEqual((await json('distillations/d001/record/result.json')).version, 'L1')
+  // Each job's process printed its one line of how it ended.
+  const log = await readFile(path.join(root, 'drive.log'), 'utf8')
+  for (const id of [...trials, 'd001']) assert.match(log, new RegExp(`^${id}, `, 'm'))
+  await assert.rejects(readFile(path.join(root, 'distillations/d002/input.json')), { code: 'ENOENT' })
 
-  await t.test('a task\'s trials take the next seed each, and only the run keeps which', async () => {
-    for (const task of tasks) assert.deepEqual(inputs.filter(input => input.task === task).map(input => input.seed), [11, 12, 13, 14])
-    const launches = (await readFile(path.join(state, 'calls.log'), 'utf8')).split('\n').filter(line => line.startsWith('launch '))
-    assert.deepEqual(launches.map(line => line.match(/--seed (\d+)/)?.[1]).sort(), ['11', '11', '12', '12', '13', '13', '14', '14'])
-    for (const input of inputs) assert.equal((await json(`trials/${input.id}/record/result.json`)).seed, input.seed)
-    for (const [distillation, trial] of [['d001', inputs[0].id], ['d002', inputs.at(-1).id]])
-      assert.equal('seed' in await json(`distillations/${distillation}/workspace/records/${trial}/result.json`), false)
-    assert.match(await read('distillations/d001/workspace/records/PROTOCOL.md'), /The trials of a task do not all start from the same state/)
-    const prompt = await read('distillations/d001/record/prompt.md')
-    assert.match(prompt, /\n\nStarting states\. The trials of a task start from different states of it[^]*held in at least two trials\.\n\nInputs: /)
-    assert.doesNotMatch(prompt, /\[\[|\bseeds?\b/)
+  await t.test('drive again continues the newest run, here one that has ended', async () => {
+    assert.match((await invoke(cwd, '/code-as-skill drive')).stdout, /has ended: every task is solved/)
+    assert.deepEqual((await readdir(path.join(root, 'trials'))).sort(), trials)
   })
 
-  await t.test('the second trial of a row continues the first: it starts with what that one kept, and is told so', async () => {
-    const seconds = inputs.filter(input => input.follows)
-    assert.equal(seconds.length, 4)
-    for (const second of seconds) {
-      const first = inputs.find(input => input.id === second.follows)
-      assert.deepEqual([first.task, first.wave, first.follows, second.row], [second.task, second.wave, undefined, 2])
-      assert.match(await read(`trials/${second.id}/record/prompt.md`), /\n\nThis is trial 2 in a row of this task, and the trial before it did not succeed\. What that trial kept beyond the library in `\.kinex\/`/)
-      assert.equal(await read(`trials/${second.id}/workspace/.kinex/memos/notes.md`), 'MEMO_MARKER the blocks slide\n')
-    }
-    assert.doesNotMatch(await read(`trials/${inputs[0].id}/record/prompt.md`), /in a row/)
-    assert.match(await read('distillations/d001/workspace/records/PROTOCOL.md'), /\n- A wave gives a task still unsolved up to 2 trials in a row, one after another until one succeeds\./)
-    const index = (await read('distillations/d001/workspace/records/INDEX.jsonl')).trim().split('\n').map(line => JSON.parse(line))
-    assert.deepEqual(index.map(row => [row.trial, row.wave, row.follows]), inputs.slice(0, 4).map(input => [input.id, 1, input.follows]))
+  await t.test('a plan file is checked as a plan is', async () => {
+    await writeFile(path.join(cwd, 'bad.json'), JSON.stringify({ ...plan, launch: ['--seed', '9'] }))
+    const fixed = await invoke(cwd, '/code-as-skill drive --plan bad.json').catch(error => error)
+    assert.match(`${fixed.stdout}${fixed.stderr}`, /--seed is not a launch option of a plan/)
+    await writeFile(path.join(cwd, 'unknown.json'), JSON.stringify({ ...plan, tasks: ['sim/fly'] }))
+    const unknown = await invoke(cwd, '/code-as-skill drive --plan unknown.json').catch(error => error)
+    assert.match(`${unknown.stdout}${unknown.stderr}`, /sim\/fly/)
+    assert.equal((await readdir(runs)).filter(entry => !entry.startsWith('.')).length, 1, 'nothing was made')
   })
+})
 
-  await t.test('a distiller\'s sub-agents are pi-subagents\' delegate alone', async () => {
-    assert.deepEqual(await json('distillations/d001/workspace/.pi/settings.json'), { subagents: { disableBuiltins: true, agentOverrides: { delegate: { disabled: false } } } })
-    const helpers = fake.requests.filter(request => said(request).includes('HELPER_PROMPT') && !said(request).includes(DISTILL))
-    assert.ok(helpers.length >= 2, 'a delegate ran in each distillation')
-  })
-
-  await t.test('the second distiller continues the first one\'s conversation in its own folder, and counts only its own use', async () => {
-    assert.equal((await json('distillations/d001/input.json')).continues, undefined)
-    assert.equal((await json('distillations/d002/input.json')).continues, 'd001')
-    const earlier = (await read('distillations/d001/record/session.jsonl')).trim().split('\n')
-    const lines = (await read('distillations/d002/record/session.jsonl')).trim().split('\n')
-    assert.deepEqual(await json('distillations/d002/record/continued.json'), { from: 'd001', lines: earlier.length })
-    assert.equal(JSON.parse(lines[0]).cwd, path.join(root, 'distillations/d002/workspace'))
-    assert.equal(JSON.parse(lines[0]).id, JSON.parse(earlier[0]).id)
-    assert.deepEqual(lines.slice(1, earlier.length), earlier.slice(1))
-    assert.ok(lines.length > earlier.length)
-    assert.match(await read('distillations/d002/record/prompt.md'), new RegExp(`^${CONTINUED}[^\\n]*\\n\\n${DISTILL}`))
-    // The model is given the earlier distillation's turns, then the new prompt.
-    const continued = fake.requests.filter(request => said(request).includes(CONTINUED))
-    assert.ok(continued.length)
-    assert.ok(continued.every(request => said(request).split(DISTILL).length > 2 && said(request).includes('The library is ready.')))
-    // Its use: its own lines of the conversation, and the sessions of the sub-agents it started.
-    const input = entries => entries.map(line => JSON.parse(line)).reduce((sum, entry) => sum + (entry.message?.usage?.input ?? 0), 0)
-    const record = path.join(root, 'distillations/d002/record')
-    const children = (await readdir(record, { recursive: true })).filter(file => path.basename(file) === 'session.jsonl' && file !== 'session.jsonl')
-    assert.ok(children.length, 'its sub-agent left a session')
-    const theirs = (await Promise.all(children.map(async file => input((await readFile(path.join(record, file), 'utf8')).trim().split('\n'))))).reduce((a, b) => a + b, 0)
-    const used = (await json('distillations/d002/record/result.json')).usage
-    assert.ok(input(lines.slice(earlier.length)) > 0)
-    assert.equal(used.input, input(lines.slice(earlier.length)) + theirs)
-    assert.equal((await json('distillations/d002/record/result.json')).version, 'L2')
-    assert.match((await invoke(cwd, '/code-as-skill status')).stdout, /- d002, base L1, continuing d001, 8 trials \(4 new\), published L2/)
-  })
+test('a drive stops at SIGTERM or an interrupt, starting nothing more, and its jobs go on', { timeout: 120000 }, async t => {
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    // A run whose one trial is running in a process of its own: the drive waits for it.
+    const cwd = await workspace(t)
+    const root = path.join(runsOf(cwd), '20260101-000000')
+    const put = async (file, value) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), JSON.stringify(value)) }
+    await put('config.json', { selection: 'x', tasks: ['sim/a'], robot: 'arm', rounds: 1, parallel: 1, trialTimeoutS: 60, distillTimeoutS: 60, command: 'kinex-sim' })
+    await put('libraries/L0/manifest.json', { version: 'L0' })
+    await mkdir(path.join(root, 'libraries/L0/payload'), { recursive: true })
+    await put('waves/w001.json', { wave: 1, library: 'L0', tasks: ['sim/a'] })
+    const job = spawn('sleep', ['60'])
+    t.after(() => job.kill())
+    await put('trials/t001/input.json', { wave: 1, task: 'sim/a', robot: 'arm', library: 'L0', timeoutS: 60 })
+    await put('trials/t001/claim.json', { pid: job.pid })
+    const drive = spawn(process.execPath, [entry, 'run', '--auto', '/code-as-skill drive'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    let said = ''
+    for (const stream of [drive.stdout, drive.stderr]) stream.on('data', chunk => { said += chunk })
+    // The drive has started once it has written which Kinex schedules the run.
+    while (!(await readFile(path.join(root, 'scheduler.json'), 'utf8').then(() => true, () => false))) await new Promise(resolve => setTimeout(resolve, 200))
+    drive.kill(signal)
+    const [code] = await once(drive, 'exit')
+    assert.notEqual(code, 0, `${signal}: ${said}`)
+    assert.equal(job.exitCode, null, 'its job is still running')
+    assert.deepEqual(await readdir(path.join(root, 'trials')), ['t001'], 'and nothing more was started')
+  }
 })
 
 test('a run outlives the Kinex that scheduled it, /code-as-skill stop ends its jobs, and resume continues from what is on disk', { timeout: 300000 }, async t => {

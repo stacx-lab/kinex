@@ -184,7 +184,7 @@ export async function admit(run: Run, request: TrialRequest | "distill", signal?
 const CALL_TASKS = 50
 const literal = (value: unknown) => JSON.stringify(value)
 // A value in a call's words: as it is, or a JSON string where it holds a space or a quote (main.ts).
-const word = (value: string) => /^[^\s"'`\\]+$/.test(value) ? value : JSON.stringify(value)
+export const word = (value: string) => /^[^\s"'`\\]+$/.test(value) ? value : JSON.stringify(value)
 
 /** A step as the session reads it: the calls that start it, and what to do when it has ended. */
 export async function describe(run: Run, step: Step): Promise<string> {
