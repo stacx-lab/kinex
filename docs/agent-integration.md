@@ -37,6 +37,17 @@ calls without rolling back completed work. Pure coding batches remain parallel.
 Standalone labels each user command result it adds to the conversation with the
 command that produced it.
 
+A tool asks for the permission `unattended` before work that goes on with nobody
+to approve its steps. Standalone shows the user its description and asks once,
+also in `auto` mode; from `ask` the approval moves the session to `auto`. `yolo`
+does not ask, and without a user only a session that already works without
+approvals may go on. [Self-improvement](self-improve.md#planning) has its plan
+approved this way.
+
+Standalone loads bundled pi-subagents for distiller delegation and its children.
+The driver starts workers and distillers directly. A user-configured pi-subagents
+package still follows the user's own settings.
+
 `exec` requests `python_tool` approval once per invocation; its device reads and
 commands share that approval, and Python cannot change device lifecycle or control
 recording. Library functions run inside that invocation and add no approval of
@@ -114,6 +125,8 @@ The device catalog, each operation's description and ROS interface, is the
 `core.devices` context section; it changes only with profiles, not with load state,
 and never enters the stable prefix or the model tool list. Readiness is the device
 tool's `status`.
+An installed self-improve brief is a context section, never part of the stable
+prefix ([self-improvement](self-improve.md#libraries)).
 Exec instructions and examples are workspace-independent. Compaction restores
 the same minimal sections before the next request, stopping if recovery fails.
 Images enter history as bytes; recording traces keep only conversation messages,

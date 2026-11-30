@@ -1,0 +1,152 @@
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { promisify } from 'node:util'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isolate, fakeProvider, sandboxOrStandIn, workspace } from './helpers.mjs'
+
+const exec = promisify(execFile)
+const entry = fileURLToPath(new URL('../bin/kinex.mjs', import.meta.url))
+const isolation = await isolate()
+after(isolation.cleanup)
+// Background sub-agents keep their run folders in a place of their own.
+process.env.PI_SUBAGENTS_TEMP_ROOT = path.join(isolation.root, 'subagents')
+// Workers and distillers run in a sandbox: a real one where one can run here, else the stand-in.
+await sandboxOrStandIn()
+// A run belongs to the workspace it was planned in.
+const runsOf = cwd => path.join(cwd, '.kinex/self-improve/code-as-skill/runs')
+
+// A stand-in for kinex-sim: two tasks on one robot, and an episode that succeeds once the workspace has the `press` skill.
+const kinexSim = fileURLToPath(new URL('./fixtures/kinex-sim.mjs', import.meta.url))
+
+const SKILL = '---\nname: press\ndescription: How to press and open things\n---\nPush until it clicks.\n'
+const call = (name, args = {}) => ({ tool: name, args })
+const said = request => JSON.stringify(request.messages)
+test('/code-as-skill drive schedules a run by code from a plan file the user wrote, with no model in the loop but its children', { timeout: 300000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  const DISTILL = 'You turn the records of earlier trials'
+  const state = path.join(isolation.root, 'kinex-sim-drive')
+  await mkdir(state)
+  fake.respond = request => {
+    const text = said(request)
+    const step = request.messages.filter(message => message.role === 'tool').length
+    if (text.includes(DISTILL)) return [
+      call('write', { path: 'library/payload/skills/press/SKILL.md', content: SKILL }),
+      call('skill_check'),
+      { text: 'The library is ready.' },
+    ][Math.min(step, 2)]
+    if (text.includes('Work only in this directory')) return { text: 'I am done.' }
+    return { text: 'UNEXPECTED_SESSION' }
+  }
+  const { FAKE_KINEX_SIM_STATE: _state, ...env } = process.env
+  const invoke = (cwd, ...args) => {
+    const pending = exec(process.execPath, [entry, 'run', '--auto', ...args], { cwd, env, timeout: 280000 })
+    pending.child.stdin.end()
+    return pending
+  }
+  const cwd = await workspace(t)
+  const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, tasksPerRound: 2, trialsPerWave: 1, trainSeeds: [3], testSeeds: [7, 9], distillerSessions: "fresh", command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
+  await writeFile(path.join(cwd, 'plan.json'), JSON.stringify(plan))
+  const { stdout } = await invoke(cwd, '/code-as-skill drive --plan plan.json')
+  assert.match(stdout, /every task passed backtesting/)
+  assert.match(stdout, /Backtests passed: 2\/2 tasks/)
+  // Nobody scheduled it but code: the model was asked only by the workers and the distiller.
+  assert.ok(fake.requests.length && fake.requests.every(request => said(request).includes('Work only in this directory') || said(request).includes(DISTILL)))
+  const runs = runsOf(cwd)
+  const root = path.join(runs, (await readdir(runs)).filter(entry => !entry.startsWith('.')).at(-1))
+  const json = async file => JSON.parse(await readFile(path.join(root, file), 'utf8'))
+  const config = await json('config.json')
+  assert.deepEqual([config.selection, config.trainSeeds, config.distillTimeoutS, config.trialTimeoutS], [path.join(cwd, 'plan.json'), [3], 600, 3600])
+  assert.deepEqual(Object.keys(await json('scheduler.json')), ['entry', 'flags'])
+  const trials = (await readdir(path.join(root, 'trials'))).sort()
+  assert.equal(trials.length, 8)
+  const inputs = await Promise.all(trials.map(id => json(`trials/${id}/input.json`)))
+  assert.deepEqual(inputs.filter(t => t.phase === 'test').map(t => t.seed).sort(), [7, 7, 9, 9])
+  assert.ok(inputs.filter(t => t.phase === 'test').every(t => !t.follows && t.library === 'L2'))
+  assert.deepEqual((await json('distillations/d001/record/result.json')).version, 'L1')
+  // Each job's process printed its one line of how it ended.
+  const log = await readFile(path.join(root, 'drive.log'), 'utf8')
+  for (const id of [...trials, 'd001']) assert.match(log, new RegExp(`^${id}, `, 'm'))
+  assert.equal((await json('distillations/d002/record/result.json')).version, 'L2')
+
+  await t.test('drive again continues the newest run, here one that has ended', async () => {
+    assert.match((await invoke(cwd, '/code-as-skill drive')).stdout, /every task passed backtesting/)
+    assert.deepEqual((await readdir(path.join(root, 'trials'))).sort(), trials)
+  })
+
+  await t.test('a plan file is checked as a plan is', async () => {
+    await writeFile(path.join(cwd, 'bad.json'), JSON.stringify({ ...plan, launch: ['--seed', '9'] }))
+    const fixed = await invoke(cwd, '/code-as-skill drive --plan bad.json').catch(error => error)
+    assert.match(`${fixed.stdout}${fixed.stderr}`, /--seed is not a launch option of a plan/)
+    await writeFile(path.join(cwd, 'unknown.json'), JSON.stringify({ ...plan, tasks: ['sim/fly'] }))
+    const unknown = await invoke(cwd, '/code-as-skill drive --plan unknown.json').catch(error => error)
+    assert.match(`${unknown.stdout}${unknown.stderr}`, /sim\/fly/)
+    await writeFile(path.join(cwd, 'overlap.json'), JSON.stringify({ ...plan, trainSeeds: [7] }))
+    const overlap = await invoke(cwd, '/code-as-skill drive --plan overlap.json').catch(error => error)
+    assert.match(`${overlap.stdout}${overlap.stderr}`, /Training and test seeds must be disjoint/)
+    assert.equal((await readdir(runs)).filter(entry => !entry.startsWith('.')).length, 1, 'nothing was made')
+  })
+})
+
+test('the planner writes the file consumed by the driver', { timeout: 90000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  const cwd = await workspace(t)
+  const state = path.join(isolation.root, 'planned-run')
+  await mkdir(state)
+  const plan = { tasks: ['sim/open-door'], trainSeeds: [1], testSeeds: [8, 9], parallel: 1,
+    trialsPerWave: 1, tasksPerRound: 1, rounds: 1, distillerSessions: 'continue', command: kinexSim }
+  fake.respond = request => {
+    const text = said(request)
+    if (text.includes('Work only in this directory')) return { text: 'Practice finished.' }
+    if (text.includes('You turn the records of earlier trials')) return { text: 'Distillation finished.' }
+    if (text.includes('maximum rounds completed')) return { text: 'PLAN_EXECUTED' }
+    if (request.messages.some(m => m.tool_calls?.some(c => c.function.name === 'write'))) return call('skill_plan', { file: 'plan.json' })
+    return call('write', { path: 'plan.json', content: JSON.stringify(plan) })
+  }
+  const pending = exec(process.execPath, [entry, 'run', '--auto', '/code-as-skill practise opening the door'], {
+    cwd, env: { ...process.env, FAKE_KINEX_SIM_STATE: state }, timeout: 80000 })
+  pending.child.stdin.end()
+  assert.match((await pending).stdout, /PLAN_EXECUTED/)
+  assert.deepEqual(JSON.parse(await readFile(path.join(cwd, 'plan.json'))), plan)
+  const [id] = await readdir(runsOf(cwd))
+  const config = JSON.parse(await readFile(path.join(runsOf(cwd), id, 'config.json')))
+  assert.deepEqual([config.selection, config.testSeeds], [path.join(cwd, 'plan.json'), [8, 9]])
+})
+
+test('a drive stops at SIGTERM or an interrupt, starting nothing more, and its jobs go on', { timeout: 120000 }, async t => {
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    // A run whose one trial is running in a process of its own: the drive waits for it.
+    const cwd = await workspace(t)
+    const root = path.join(runsOf(cwd), '20260101-000000')
+    const put = async (file, value) => { await mkdir(path.dirname(path.join(root, file)), { recursive: true }); await writeFile(path.join(root, file), JSON.stringify(value)) }
+    await put('config.json', { selection: 'x', tasks: ['sim/a'], testSeeds: [99], trainSeeds: [1], tasksPerRound: 1, trialsPerWave: 1, robot: 'arm', rounds: 1, parallel: 1, trialTimeoutS: 60, distillTimeoutS: 60, command: 'kinex-sim' })
+    await put('libraries/L0/manifest.json', { version: 'L0' })
+    await mkdir(path.join(root, 'libraries/L0/payload'), { recursive: true })
+    await put('waves/w001.json', { wave: 1, library: 'L0', tasks: ['sim/a'] })
+    const job = spawn('sleep', ['60'])
+    t.after(() => job.kill())
+    await put('trials/t001/input.json', { wave: 1, phase: 'train', task: 'sim/a', robot: 'arm', library: 'L0', timeoutS: 60 })
+    await put('trials/t001/claim.json', { pid: job.pid })
+    const drive = spawn(process.execPath, [entry, 'run', '--auto', '/code-as-skill drive'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    let said = ''
+    for (const stream of [drive.stdout, drive.stderr]) stream.on('data', chunk => { said += chunk })
+    // The drive has started once it has written which Kinex schedules the run.
+    while (!(await readFile(path.join(root, 'scheduler.json'), 'utf8').then(() => true, () => false))) await new Promise(resolve => setTimeout(resolve, 200))
+    drive.kill(signal)
+    const [code] = await once(drive, 'exit')
+    assert.notEqual(code, 0, `${signal}: ${said}`)
+    assert.equal(job.exitCode, null, 'its job is still running')
+    assert.deepEqual(await readdir(path.join(root, 'trials')), ['t001'], 'and nothing more was started')
+  }
+})
+
+test('an ordinary session has the command and none of the tools', { timeout: 60000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  const pending = exec(process.execPath, [entry, 'run', 'hello'], { cwd: await workspace(t), env: process.env, timeout: 30000 })
+  pending.child.stdin.end()
+  await pending
+  assert.deepEqual(fake.requests[0].tools.map(tool => tool.function.name).filter(name => name.startsWith('skill_')), [])
+})

@@ -1,0 +1,5 @@
+Starting states. The trials of a task start from different states of it (records/PROTOCOL.md): where things are, how they are turned and how they are arranged may differ from one trial to the next. What ships must work in a state of the task nobody has seen:
+- In skills, the package, the brief and programs, the only literal numbers are properties of the robot itself (kinematics, joint limits, gripper, camera mounting and intrinsics) and tolerances, timings and thresholds of procedures. Every position, size or orientation of anything else is measured in the trial by a function the brief or a skill names, never written down.
+- A program replays a procedure, not a state: it measures what it needs at run time and fails loudly when a measurement is missing.
+- A position, size or orientation one trial observed is not advice for any other trial. Facts that carry over, the memo's included, are relations, procedures and how to measure.
+- A fact about the task is verified only when it held in at least two trials.
