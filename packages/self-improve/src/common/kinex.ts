@@ -1,6 +1,6 @@
 // The Kinex a child session runs: the one this process is, or, in a job's own
 // process, the one that scheduled the run.
-export const kinex: { entry: string | undefined; args: readonly string[] } = { entry: process.argv[1], args: process.argv.slice(2) }
+export const kinex: { entry: string | undefined; args: readonly string[]; piJob: boolean } = { piJob: false, entry: process.argv[1], args: process.argv.slice(2) }
 
 // A child runs on the model its Kinex was started with: --model, --provider and
 // --thinking pass on, and without them the child takes the same settings defaults.

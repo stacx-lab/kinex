@@ -30,7 +30,7 @@ export const codeAsSkill: Strategy = {
     const relative = existsSync(path.join(directory, "plan.json")) ? `plans/${randomUUID()}/plan.json` : "plan.json"
     const file = path.join(directory, relative)
     return { kind: "workflow", prompt: PLAN.trim().replaceAll("$FILE", relative).replaceAll("$REQUEST", () => request),
-      afterWrite: { file, run: ({ signal, approve, progress }) => drivePlan(file, directory, kinex, signal, approve, progress) } }
+      afterWrite: { file, run: ({ signal, approve, launchAgent }) => drivePlan(file, directory, kinex, signal, approve, launchAgent) } }
   },
   async status(root) {
     const status = await scan(root)
@@ -54,9 +54,9 @@ export const codeAsSkill: Strategy = {
       const usage = `Usage: /${STRATEGY} drive [run] | drive --plan <file>`
       const [first, second, ...more] = words
       if (more.length || (first === "--plan" ? !second : second !== undefined)) throw new Error(usage)
-      return { kind: "background", run: async ({ signal, progress }) => first === "--plan"
-        ? drivePlan(second!, directory, kinex, signal, undefined, progress)
-        : drive(await openRun<Config>(kinex, STRATEGY, first), signal, progress) }
+      return { kind: "background", run: async ({ signal, launchAgent }) => first === "--plan"
+        ? drivePlan(second!, directory, kinex, signal, undefined, launchAgent)
+        : drive(await openRun<Config>(kinex, STRATEGY, first), signal, launchAgent) }
     },
   },
   choices: async root => ["drive", ...root ? (await versions(root)).map(version => `install ${version}`) : []],

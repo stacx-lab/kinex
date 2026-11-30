@@ -1,20 +1,30 @@
+import type { AgentLauncher } from "@kinex/core"
 import { spawn } from "node:child_process"
 import { open, rm } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { jobEntry, writeScheduler } from "../../common/agents.ts"
+import { JOB_SLACK_S, jobEntry, writeScheduler } from "../../common/agents.ts"
 import { current, schedule } from "../../common/schedule.ts"
 import { locked } from "../../common/lock.ts"
-import { renderStatus, scan } from "./records.ts"
+import { renderStatus, scan, type TrialInput } from "./records.ts"
 import { DISTILL, STRATEGY, TRIAL } from "./names.ts"
-import type { Run } from "./run.ts"
+import { REPAIRS, REPAIR_S, type Run } from "./run.ts"
 import { next } from "./scheduler.ts"
 
-async function start(root: string, task?: string) {
+async function start(run: Run, job: TrialInput | number, launchAgent?: AgentLauncher) {
+  const { root, config } = run
+  const trial = typeof job === "number" ? undefined : job
+  const args = [STRATEGY, ...(trial ? [TRIAL, root, trial.task] : [DISTILL, root])]
+  if (launchAgent) {
+    const role = trial ? (trial.phase === "train" ? "kinex-worker" : "kinex-backtest") : "kinex-distiller"
+    const timeout = trial?.timeoutS ?? config.distillTimeoutS + REPAIRS * REPAIR_S
+    return launchAgent({ role, cwd: process.cwd(), args: [jobEntry, "--pi", ...args],
+      task: trial ? `Round ${trial.wave} · ${trial.phase} · ${trial.task} · seed ${trial.seed}` : `Distill round ${job}`,
+      timeoutMs: (timeout + 2 * JOB_SLACK_S) * 1000 })
+  }
   const log = await open(path.join(root, "drive.log"), "a")
   try {
-    const args = task ? [TRIAL, root, task] : [DISTILL, root]
-    const job = spawn(process.execPath, [jobEntry, STRATEGY, ...args], { detached: true, stdio: ["ignore", log.fd, log.fd] })
+    const job = spawn(process.execPath, [jobEntry, ...args], { detached: true, stdio: ["ignore", log.fd, log.fd] })
     job.unref()
     await new Promise<void>((resolve, reject) => {
       job.once("error", reject)
@@ -23,7 +33,7 @@ async function start(root: string, task?: string) {
   } finally { await log.close() }
 }
 
-export async function drive(run: Run, signal?: AbortSignal, progress?: (message: string) => void): Promise<string> {
+export async function drive(run: Run, signal?: AbortSignal, launchAgent?: AgentLauncher): Promise<string> {
   const scheduled = { strategy: STRATEGY, root: run.root }
   const stop = new AbortController()
   const interrupt = () => stop.abort()
@@ -35,7 +45,6 @@ export async function drive(run: Run, signal?: AbortSignal, progress?: (message:
       schedule(scheduled)
       await rm(path.join(run.root, "stopped.json"), { force: true })
       await writeScheduler(run.root)
-      const since = Date.now()
       const started = new Set<string | undefined>()
       let wake = new AbortController()
       let failure: unknown
@@ -50,17 +59,12 @@ export async function drive(run: Run, signal?: AbortSignal, progress?: (message:
           if (step.failed) throw new Error(summary)
           return summary
         }
-        if (progress) {
-          const wave = step.kind === "trials" ? step.inputs[0]!.wave : step.wave
-          const jobs = step.kind === "wait" ? step.jobs : step.kind === "distill" ? ["Starting distillation"]
-            : step.inputs.map(t => `Starting ${t.phase} · ${t.task} · seed ${t.seed}`)
-          progress(`Round ${wave}/${run.config.rounds} · ${Math.floor((Date.now() - since) / 1000)}s elapsed\n${jobs.join("\n")}`)
-        }
-        const tasks = step.kind === "trials" ? step.inputs.map(input => input.task) : step.kind === "distill" ? [undefined] : []
-        for (const task of tasks) {
+        const jobs = step.kind === "trials" ? step.inputs : step.kind === "distill" ? [step.wave] : []
+        for (const job of jobs) {
+          const task = typeof job === "number" ? undefined : job.task
           if (started.has(task)) continue
           started.add(task)
-          start(run.root, task).catch(error => { failure = error }).finally(() => { started.delete(task); wake.abort() })
+          start(run, job, launchAgent).catch(error => { failure = error }).finally(() => { started.delete(task); wake.abort() })
         }
         const changed = AbortSignal.any([abort, wake.signal])
         await delay(5000, undefined, { signal: changed }).catch(error => { if (!changed.aborted) throw error })

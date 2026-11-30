@@ -12,7 +12,7 @@ import { RoboticsOwner } from "./integration/owner.ts"
 import { createSubagents } from "./integration/subagent.ts"
 import { kinexExtension } from "./integration/extension.ts"
 import { createCompactionControl } from "./integration/compaction.ts"
-import { childSubagents, defaultExtensions } from "./integration/default-extensions.ts"
+import { childSubagents, defaultExtensions, driverSubagents } from "./integration/default-extensions.ts"
 import type { Mode } from "./integration/interaction.ts"
 import type { KinexRuntime } from "@kinex/core"
 import { composeContributions, coreContribution, type KinexContribution } from "@kinex/core/integration"
@@ -35,6 +35,7 @@ export interface ApplicationOptions {
   provider?: string
   thinkingLevel?: CreateAgentSessionOptions["thinkingLevel"]
   mode?: Mode
+  interactive?: boolean
   enableRecording?: boolean
   continue?: boolean
   session?: string
@@ -84,7 +85,7 @@ export async function createApplication(options: ApplicationOptions) {
           extensionFactories: [{ name: "kinex", factory: kinexExtension(owner, core, capabilities, options.report ?? (() => {}), {
             prompt: prompt => submitWorkflow(prompt), settle: () => settle(), compaction,
           }), hidden: true },
-          ...(delegate && bundled.some(extension => extension.name === "pi-subagents") ? [{ name: "pi-subagents", factory: childSubagents }] : [])],
+          ...((delegate || options.interactive) && bundled.some(extension => extension.name === "pi-subagents") ? [{ name: "pi-subagents", factory: delegate ? childSubagents : driverSubagents }] : [])],
         },
       })
       const errors = services.resourceLoader.getExtensions().errors

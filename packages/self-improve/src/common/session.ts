@@ -34,7 +34,7 @@ export function childEnv(role: Role): NodeJS.ProcessEnv {
 // The one place a child's command is built; it runs inside its sandbox.
 function command(role: Role, cwd: string, record: string, prompt: string, deadline: number, { sandbox, image, python }: Confinement) {
   if (!kinex.entry) throw new Error("Cannot locate the running Kinex entry point")
-  const worker = role.name === "worker" ? ["__worker-subagent", String(deadline)] : []
+  const worker = role.name === "worker" && !kinex.piJob ? ["__worker-subagent", String(deadline)] : []
   const argv = [process.execPath, kinex.entry, ...worker, "run", "--yolo", ...modelFlags(), "--session", sessionFile(record), "--", ...role.first, prompt]
   const env = childEnv(role)
   // A container is named so that it can be removed when the command that started it was killed.
@@ -65,7 +65,12 @@ export async function runSession(role: Role, cwd: string, record: string, prompt
   const child = spawnProcess(argv, { cwd, env, group: true, signal: options.signal })
   child.stdin.end()
   const log = createWriteStream(outputFile(record), { flags: "a" })
-  const copy = async (stream: ReadableStream<Uint8Array>) => { for await (const chunk of stream) log.write(chunk) }
+  const copy = async (stream: ReadableStream<Uint8Array>) => {
+    for await (const chunk of stream) {
+      log.write(chunk)
+      if (kinex.piJob) process.stdout.write(chunk)
+    }
+  }
   const output = Promise.allSettled([copy(child.stdout), copy(child.stderr)])
   let timedOut = false
   const timer = setTimeout(() => { timedOut = true; child.kill() }, Math.max(0, deadline - Date.now()))

@@ -1,4 +1,5 @@
 import path from "node:path"
+import { agentLauncher } from "./background-agent.ts"
 import { Type } from "typebox"
 import { Text } from "@earendil-works/pi-tui"
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent"
@@ -65,20 +66,22 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       ctx.ui.notify(owner.failure.message, "error")
     }
     let pending: { command: Command; file: string; job: CommandJob; written: boolean } | undefined
-    let background: { command: string; controller: AbortController; done: Promise<void> } | undefined
+    let background: { command: string; controller: AbortController; stop: AbortController; done: Promise<void> } | undefined
     const cancelBackground = (name: string) => {
       if (pending?.command.name === name) { pending = undefined; return true }
       if (background?.command !== name) return false
+      background.stop.abort()
       background.controller.abort()
       return true
     }
     const start = async (command: Command, job: CommandJob, ctx: ExtensionContext) => {
       if (background) throw new Error(`/${background.command} is already running`)
       const controller = new AbortController()
+      const stop = new AbortController()
       const started = performance.now()
       const done = runtime.operation(signal => job.run({ signal,
         approve: description => owner.interaction.run(ctx, signal, () => owner.interaction.unattended(description)),
-        progress: message => ui(ctx)?.setWidget("kinex-agents", message.split("\n")),
+        launchAgent: ctx.hasUI ? agentLauncher(pi, signal, stop.signal) : undefined,
       }), controller.signal).then(text => {
         if (!active || controller.signal.aborted) return
         post(command, text, { isError: false, durationMs: performance.now() - started })
@@ -86,10 +89,9 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       }).catch((error: unknown) => {
         if (active && !controller.signal.aborted) fault(ctx, error)
       }).finally(() => {
-        ui(ctx)?.setWidget("kinex-agents", undefined)
         background = undefined
       })
-      background = { command: command.name, controller, done }
+      background = { command: command.name, controller, stop, done }
       if (!ctx.hasUI) await done
     }
     const execute = async (name: string, args: string, ctx: ExtensionContext) => {

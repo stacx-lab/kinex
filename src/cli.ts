@@ -78,7 +78,7 @@ async function main(): Promise<void> {
   const messages = [...values.messages]
   const initialMessage = [stdin.trim(), messages.shift()].filter(value => value !== undefined && value !== "").join("") || undefined
   const app = await createApplication({
-    cwd: process.cwd(), model: values.model, provider: values.provider, thinkingLevel: values.thinking,
+    cwd: process.cwd(), interactive: !headless, model: values.model, provider: values.provider, thinkingLevel: values.thinking,
     mode, enableRecording, continue: values.continue, session,
     report: text => { if (values.mode !== "json") console.log(text) },
   })

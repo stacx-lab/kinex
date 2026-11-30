@@ -46,23 +46,25 @@ function session(request) {
   return { text: 'KINEX_TUI_READY' }
 }
 
-test('in the terminal the user approves the plan, which moves Kinex to auto mode, and the driver returns its result', { timeout: 200000 }, async t => {
+test('the terminal shows native Pi background agents for practice, distillation and backtesting while the user chats', { timeout: 200000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
   fake.respond = request => {
     const text = said(request)
     const step = request.messages.filter(message => message.role === 'tool').length
-    if (text.includes('Work only in this directory')) return { text: 'I could not press it.' }
-    if (text.includes('You turn the records of earlier trials')) return [{ tool: 'skill_check', args: {} }, { text: 'DISTILLER_SPOKE' }][Math.min(step, 1)]
+    const skill = '---\nname: press\ndescription: Press a button\n---\nPress the button.\n'
+    if (text.includes('Work only in this directory')) return step ? { text: 'Pressed.' } : { tool: 'write', args: { path: '.kinex/skills/press/SKILL.md', content: skill } }
+    if (text.includes('You turn the records of earlier trials')) return [{ tool: 'write', args: { path: 'library/payload/skills/press/SKILL.md', content: skill } }, { tool: 'skill_check', args: {} }, { text: 'DISTILLER_SPOKE' }][Math.min(step, 2)]
     return session(request)
   }
   // Started in ask mode. Keys wait for single words: a phrase may be broken across two lines of the terminal.
   const { text } = await terminal(t, 'kinex-sim-tui', [], [
-    [0.2, '/code-as-skill the press task\r'], ['Allow once', '\r'], ['Approve', '\r'], ['Starting train', 'hello again\r'], ['maximum rounds completed', '/quit\r'],
+    [0.2, '/code-as-skill the press task\r'], ['Allow once', '\r'], ['Approve', '\r'], ['Async agents', 'hello again\r'], ['every task passed backtesting', '/quit\r'],
   ], 170)
   assert.match(text, /Approve and switch Kinex to auto mode\?/)
   assert.match(text, /plan.json in/)
-  assert.match(text, /Starting train/)
-  assert.match(text, /Starting distillation/)
+  assert.match(text, /Async agents/)
+  const roles = ['kinex-worker-', 'kinex-distiller-', 'kinex-backtest-'].map(role => text.indexOf(role))
+  assert.ok(roles[0] >= 0 && roles[0] < roles[1] && roles[1] < roles[2])
   assert.match(text, /devices · auto/)
-  assert.ok(text.indexOf('HOME_AGAIN_OK') >= 0 && text.indexOf('HOME_AGAIN_OK') < text.lastIndexOf('maximum rounds completed'))
+  assert.ok(text.indexOf('HOME_AGAIN_OK') >= 0 && text.indexOf('HOME_AGAIN_OK') < text.lastIndexOf('every task passed backtesting'))
 })

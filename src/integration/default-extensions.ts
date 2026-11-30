@@ -30,3 +30,12 @@ export const childSubagents: ExtensionFactory = async pi => {
   const { default: load } = await import("pi-subagents")
   await load({ ...pi, registerTool: tool => { if (tool.name !== "subagents_enable") pi.registerTool(tool) } })
 }
+
+export const driverSubagents: ExtensionFactory = async pi => {
+  const { default: load } = await import("pi-subagents")
+  await load({ ...pi,
+    registerTool: () => {},
+    registerCommand: (name, command) => { if (["subagents-fleet", "subagents-stop"].includes(name)) pi.registerCommand(name, command) },
+    sendMessage: message => pi.sendMessage(message, { triggerTurn: false }),
+  })
+}

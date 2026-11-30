@@ -21,7 +21,8 @@ Describe the tasks, training seeds, test seeds, maximum parallel tasks, trials p
 new tasks per round, maximum rounds and distiller conversation policy. Kinex resolves the task IDs
 with the simulator catalog, asks for missing choices and writes a workspace plan.json. Review the
 file when prompted. Kinex starts the driver when you approve the saved plan. In the TUI the driver
-runs in the background. A widget above the editor shows the round and the active workers or distiller.
+runs in the background. Pi’s native Async agents widget automatically lists each practice worker (`kinex-worker`),
+each distillation (`kinex-distiller`) and each backtest (`kinex-backtest`).
 You can keep chatting while it runs. The final summary appears in the session.
 Headless commands wait for the summary before exiting.
 See the [plan format and commands](../packages/self-improve/README.md).
@@ -33,12 +34,12 @@ that has yet to pass backtesting. At most `parallel` tasks run at once. Within a
 tries up to `trialsPerWave` episodes in sequence. Each judged practice attempt advances that task's
 training seed cyclically. Each starts a fresh conversation and inherits the preceding attempt's
 kept files within the same round. Practice success ends the row and queues the task for backtesting.
-A trial launches a stepped, early-stopping episode on its own ROS domain. Inside the trial sandbox,
-a private Pi session starts one `kinex-worker` subagent through the `external-cli` runner. It runs
-Kinex with the trial’s model settings and loads the devices before practice or backtesting.
-The driver passes the remaining `trialTimeoutS` budget to Pi. Each trial has its own spawn budget.
-Its `record/output.log` includes the Pi run ID and its `record/session.jsonl` contains the worker
-conversation. The simulator judges the episode.
+A trial launches a stepped, early-stopping episode on its own ROS domain. In the TUI, the driver starts each job through the main Pi session’s
+`external-cli` subagent runner. The worker runs Kinex inside the trial sandbox with the trial’s
+model settings, loads the devices, and obeys `trialTimeoutS`. The outer Pi timeout includes time
+for setup and cleanup. Headless trials launch their worker through a private Pi session inside
+the sandbox. Each trial writes its output to `record/output.log` and its conversation to
+`record/session.jsonl`. The simulator judges the episode.
 
 After practice finishes, the distiller receives the practice records and a copy of the current
 library. It can delegate analysis inside its sandbox. With `distillerSessions: "continue"` it

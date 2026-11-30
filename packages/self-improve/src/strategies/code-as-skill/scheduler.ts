@@ -4,7 +4,7 @@ import { entries, readJson, writeJson } from "../../common/layout.ts"
 import { Refused, alone, live as liveIn } from "../../common/schedule.ts"
 import { openDistillation } from "./distill.ts"
 import { distillationsDir, trialsDir, wavesDir } from "./layout.ts"
-import { describeTrial, scan, solvedTasks, stepLimits, type Status, type TrialInput, type TrialView } from "./records.ts"
+import { scan, solvedTasks, stepLimits, type Status, type TrialInput, type TrialView } from "./records.ts"
 import { RERUNS, RETRIES, type Config, type Run } from "./run.ts"
 
 export const jobFolders = (root: string) => [trialsDir(root), distillationsDir(root)]
@@ -13,7 +13,7 @@ interface Wave { wave: number; tasks: string[]; library: string }
 export type Step =
   | { kind: "trials"; inputs: TrialInput[] }
   | { kind: "distill"; wave: number }
-  | { kind: "wait"; wave: number; jobs: string[] }
+  | { kind: "wait" }
   | { kind: "end"; reason: string; failed?: boolean }
 
 const ran = (trial: TrialView) => Boolean(trial.status && trial.status !== "error" && trial.reason !== "error")
@@ -56,7 +56,7 @@ async function decide(run: Run): Promise<Step> {
     const distills = status.distillations.filter(job => job.wave === wave.wave)
     const version = distills.find(job => job.version)?.version
     const distiller = distills.find(job => active.has(job.id))
-    if (distiller) return { kind: "wait", wave: wave.wave, jobs: [`Distilling ${distiller.id} from ${distiller.base}`] }
+    if (distiller) return { kind: "wait" }
     const slots = config.parallel - active.size
     const inputs: TrialInput[] = []
     for (const task of wave.tasks) {
@@ -65,7 +65,7 @@ async function decide(run: Run): Promise<Step> {
       if (input) inputs.push(input)
     }
     if (inputs.length) return { kind: "trials", inputs }
-    if (active.size) return { kind: "wait", wave: wave.wave, jobs: own.filter(t => active.has(t.id)).map(t => `Worker ${describeTrial(t, true)}`) }
+    if (active.size) return { kind: "wait" }
     if (!version) {
       if (!own.some(ran)) return { kind: "end", failed: true, reason: "no practice trial ran" }
       if (distills.length > RETRIES) return { kind: "end", failed: true, reason: `round ${wave.wave} could not publish a library` }
