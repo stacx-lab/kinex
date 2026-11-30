@@ -30,6 +30,7 @@ export interface CommandContext {
   signal?: AbortSignal
   confirm(title: string, description: string): Promise<boolean>
   notify?(message: string): void
+  progress?(message: string): void
 }
 
 function isRoboticsCommand(name: string): name is RoboticsCommand {

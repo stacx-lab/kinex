@@ -46,11 +46,12 @@ export function toolBridge(pi: ExtensionAPI, runtime: Pick<KinexCapabilities, "t
           name, label: `Kinex ${name}`, description: tool.description,
           ...toolRenderers(name),
           parameters: Unsafe<Record<string, unknown>>(tool.inputSchema), executionMode: "sequential",
-          async execute(callID, args, signal, _update, ctx) {
+          async execute(callID, args, signal, update, ctx) {
             if (!present.has(name)) throw new Error(`Tool ${name} is no longer available`)
             try {
               return await interaction.run(ctx, signal, async combined => piResult(await runtime.tools.call(name, args, {
                 sessionID: ctx.sessionManager.getSessionId(), callID, abort: combined, directory: ctx.cwd,
+                progress: update && (text => update({ content: [{ type: "text", text }], details: {} })),
                 ask: async request => { await interaction.host.ask?.(request) }, questions: questions => interaction.questions(questions),
               }), combined))
             } catch (error) {

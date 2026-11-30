@@ -59,6 +59,8 @@ test('in the terminal the user approves the plan, which moves Kinex to auto mode
   ], 170)
   assert.match(text, /Approve and switch Kinex to auto mode\?/)
   assert.match(text, /plan.json on sim\/arm/)
+  assert.match(text, /Starting train/)
+  assert.match(text, /Starting distillation/)
   assert.match(text, /devices · auto/)
   assert.match(said(fake.requests.at(-1)), /maximum rounds completed/)
 })

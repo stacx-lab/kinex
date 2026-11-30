@@ -27,7 +27,8 @@ const planFile = z.strictObject({
   trialTimeoutS: count.default(3600), distillTimeoutS: count.default(7200), helpers: count.default(10),
 })
 
-export async function drivePlan(file: string, directory: string, kinex: string, signal?: AbortSignal, approve?: (text: string) => Promise<void>) {
+export async function drivePlan(file: string, directory: string, kinex: string, signal?: AbortSignal, approve?: (text: string) => Promise<void>, progress?: (message: string) => void) {
+  progress?.("Checking plan and sandbox…")
   const source = path.resolve(directory, file)
   const plan = planFile.parse(JSON.parse(await readFile(source, "utf8")))
   if (plan.trainSeeds.some(seed => plan.testSeeds.includes(seed))) throw new Error("Training and test seeds must be disjoint")
@@ -39,7 +40,7 @@ export async function drivePlan(file: string, directory: string, kinex: string, 
   await approve?.(`Run ${source} on ${robot} in ${sandbox}:\n${JSON.stringify(plan, null, 2)}`)
   const run = await createRun(kinex, { ...plan, tasks, robot, selection: source, libRoots: [...currentScope().builtinLibRoots ?? []] })
   schedule({ strategy: STRATEGY, root: run.root })
-  try { return await drive(run, signal) } finally { schedule(undefined) }
+  try { return await drive(run, signal, progress) } finally { schedule(undefined) }
 }
 
 const planTool = define(PLAN, {
@@ -47,7 +48,7 @@ const planTool = define(PLAN, {
   parameters: z.strictObject({ file: z.string() }),
   execute: async ({ file }, ctx) => {
     const result = await drivePlan(file, ctx.directory, await ConfigPaths.projectDir(ctx.directory), ctx.abort,
-      text => ctx.ask({ permission: UNATTENDED, description: text }))
+      text => ctx.ask({ permission: UNATTENDED, description: text }), ctx.progress)
     return { title: "Practice run", output: result }
   },
 })

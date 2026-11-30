@@ -10,7 +10,7 @@ import { commandRow } from "./render.ts"
  */
 export type SessionUI = (ctx: ExtensionContext) => ExtensionContext["ui"] | undefined
 
-export async function executeCommand(command: ContributionCommand, args: string, ctx: ExtensionContext, ui: SessionUI, signal: AbortSignal | undefined = ctx.signal) {
+export async function executeCommand(command: ContributionCommand, args: string, ctx: ExtensionContext, ui: SessionUI, signal: AbortSignal | undefined = ctx.signal, progress?: (message: string) => void) {
   if (command.interrupt) ctx.abort()
   return command.execute(args, {
     sessionID: ctx.sessionManager.getSessionId(),
@@ -22,6 +22,7 @@ export async function executeCommand(command: ContributionCommand, args: string,
       signal?.throwIfAborted()
       return accepted
     },
+    progress,
     notify: message => { ui(ctx)?.notify(message, "info") },
   })
 }
@@ -34,11 +35,12 @@ export function commandProgress(ctx: ExtensionContext, name: string, args: strin
   const cancel = new AbortController()
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, cancel.signal]) : cancel.signal
   if (!ctx.hasUI) return { signal, cancelled: () => false, end() {} }
+  let detail = ""
   const started = Date.now()
   const hint = ctx.signal ? "" : " · esc to cancel"
   // A command that answers at once would only flash its row.
   const shown = setTimeout(() => ui(ctx)?.setWidget("kinex-command", (tui, theme) => {
-    const label = () => `${Math.floor((Date.now() - started) / 1000)} s${hint}`
+    const label = () => (detail || `${Math.floor((Date.now() - started) / 1000)} s`) + hint
     const loader = new Loader(tui, text => theme.fg("accent", text), text => theme.fg("muted", text), label())
     loader.setPaddingX(0)
     const tick = setInterval(() => loader.setMessage(label()), 1000)
@@ -53,6 +55,7 @@ export function commandProgress(ctx: ExtensionContext, name: string, args: strin
   })
   return {
     signal,
+    update(message: string) { detail = message },
     cancelled: () => cancel.signal.aborted,
     end() { clearTimeout(shown); release?.(); ui(ctx)?.setWidget("kinex-command", undefined) },
   }

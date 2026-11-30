@@ -33,7 +33,7 @@ export function coreContribution(runtime: KinexRuntime): KinexContribution {
   return {
     id: "core", tools: {
       list: () => runtime.tools.list(),
-      call: (name, input, call) => runtime.tools.call(name, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, ask: call.ask, questions: call.questions }),
+      call: (name, input, call) => runtime.tools.call(name, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, progress: call.progress, ask: call.ask, questions: call.questions }),
     },
     skills: runtime.skills,
     commands: roboticsCommands.map(command => ({

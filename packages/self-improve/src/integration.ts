@@ -39,7 +39,7 @@ export function selfImproveContribution(runtime: KinexRuntime): KinexContributio
       return output(await strategy.status((await openRun(await kinex(), name, rest[0])).root))
     }
     const own = first === undefined ? undefined : strategy.subcommands?.[first]
-    if (own) return output(await own(rest, { directory: runtime.directory, kinex: await kinex(), ...(context.signal ? { signal: context.signal } : {}) }))
+    if (own) return output(await own(rest, { directory: runtime.directory, kinex: await kinex(), progress: context.progress, ...(context.signal ? { signal: context.signal } : {}) }))
     if (first === "stop") {
       if (rest.length) throw new Error(usage)
       const planned = current()?.strategy === name ? current() : undefined
@@ -76,7 +76,7 @@ export function selfImproveContribution(runtime: KinexRuntime): KinexContributio
       call(name, input, call) {
         const def = tools().find(tool => tool.id === name)
         if (!def) throw new Error(`unknown self-improve tool "${name}"`)
-        return runtime.tools.execute(def, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, ask: call.ask, questions: call.questions })
+        return runtime.tools.execute(def, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, progress: call.progress, ask: call.ask, questions: call.questions })
       },
     },
     // A strategy's context sections, such as an installed brief, are sent before the

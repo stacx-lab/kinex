@@ -38,7 +38,7 @@ export interface Strategy {
    * Its own subcommands beside status and stop: each takes the words after its name and returns what the user
    * reads. `signal` aborts when the command is interrupted.
    */
-  subcommands?: Record<string, (words: string[], workspace: { directory: string; kinex: string; signal?: AbortSignal }) => Promise<string>>
+  subcommands?: Record<string, (words: string[], workspace: { directory: string; kinex: string; signal?: AbortSignal; progress?: (message: string) => void }) => Promise<string>>
   /** More completions after its command, given the workspace's newest run of it. */
   choices?(root: string | undefined): Promise<string[]>
   /** Context sections of every session in the workspace `directory`, such as an installed brief; an empty one is a removed one. */

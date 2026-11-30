@@ -70,7 +70,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       try {
         const found = capabilities.commands.find(item => item.name === name)
         if (!found) throw new Error(`Unknown command: ${name}`)
-        const result = await executeCommand(found, args, ctx, ui, progress.signal)
+        const result = await executeCommand(found, args, ctx, ui, progress.signal, progress.update)
         const images = result.kind === "workflow" ? [] : (await attachedImages(result.attachments)).map(({ mimeType, data }) => ({ mimeType, data }))
         progress.end()
         // The command ran on past its session: nobody is left to read its outcome.

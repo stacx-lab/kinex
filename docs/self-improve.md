@@ -20,7 +20,9 @@ commands, a run's files and its settings; this page keeps the contracts.
 Describe the tasks, training seeds, test seeds, maximum parallel tasks, trials per task per round,
 new tasks per round, maximum rounds and distiller conversation policy. Kinex resolves the task IDs
 with the simulator catalog, asks for missing choices and writes a workspace plan.json. Review the
-file when prompted. Approval runs the driver with that plan.
+file when prompted. Approval runs the driver with that plan. The tool row stays open until the run
+ends and shows the round, active trials or distillation, and elapsed time. Resuming the driver
+from the command line in the TUI shows the same progress above the editor.
 See the [plan format and commands](../packages/self-improve/README.md).
 
 ## Practice, distillation and backtesting

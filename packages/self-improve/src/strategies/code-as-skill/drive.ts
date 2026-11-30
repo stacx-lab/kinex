@@ -22,7 +22,7 @@ async function start(root: string, task?: string) {
   } finally { await log.close() }
 }
 
-export async function drive(run: Run, signal?: AbortSignal): Promise<string> {
+export async function drive(run: Run, signal?: AbortSignal, progress?: (message: string) => void): Promise<string> {
   const stop = new AbortController()
   const interrupt = () => stop.abort()
   process.once("SIGINT", interrupt)
@@ -32,6 +32,7 @@ export async function drive(run: Run, signal?: AbortSignal): Promise<string> {
     return await locked(path.join(run.root, ".driver"), async () => {
       await rm(path.join(run.root, "stopped.json"), { force: true })
       await writeScheduler(run.root)
+      const since = Date.now()
       const started = new Set<string | undefined>()
       let wake = new AbortController()
       let failure: unknown
@@ -45,6 +46,12 @@ export async function drive(run: Run, signal?: AbortSignal): Promise<string> {
           const summary = `${step.reason}\n${status}\nLog: ${run.root}/drive.log`
           if (step.failed) throw new Error(summary)
           return summary
+        }
+        if (progress) {
+          const wave = step.kind === "trials" ? step.inputs[0]!.wave : step.wave
+          const jobs = step.kind === "wait" ? step.jobs : step.kind === "distill" ? ["Starting distillation"]
+            : step.inputs.map(t => `Starting ${t.phase} · ${t.task} · seed ${t.seed}`)
+          progress(`Round ${wave}/${run.config.rounds} · ${Math.floor((Date.now() - since) / 1000)}s elapsed · ${jobs.join(" | ")}`)
         }
         const tasks = step.kind === "trials" ? step.inputs.map(input => input.task) : step.kind === "distill" ? [undefined] : []
         for (const task of tasks) {

@@ -177,10 +177,11 @@ test('each round publishes before testing, and only a full set of passing test s
   const a = await admit(run, 'a')
   await assert.rejects(admit(run, 'a'), Refused)
   await trial('b', true, { seed: 1, phase: 'train' })
-  assert.equal((await next(run)).kind, 'wait')
+  assert.deepEqual(await next(run), { kind: 'wait', wave: 1, jobs: [a.id + ', a, train, seed 1, L0, running'] })
   await finish(a, judged(false))
   await trial('a', true, { seed: 2, follows: a.id })
   const distill = await admit(run)
+  assert.deepEqual(await next(run), { kind: 'wait', wave: 1, jobs: ['Distilling ' + distill.id + ' from L0'] })
   await publish(run.root, path.join(run.root, 'libraries/L0'), { parent: 'L0', source: distill.id })
   await finish(distill, { status: 'done', version: 'L1' })
   for (const seed of [8, 9]) {

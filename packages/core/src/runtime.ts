@@ -36,6 +36,7 @@ export interface ToolInvocation {
   signal?: AbortSignal
   ask?: Context["ask"]
   questions?: Context["questions"]
+  progress?: Context["progress"]
 }
 
 // Construction is inert: no discovery, nodes, signal handlers or filesystem writes.
@@ -81,7 +82,7 @@ export function createKinexRuntime(options: RuntimeOptions) {
     const callID = call.callID ?? shortID()
     observe({ type: "tool", name: def.id, callID, status: "running", origin: def.recordingOrigin })
     const ctx: Context = {
-      directory, sessionID: call.sessionID, abort: signal,
+      directory, sessionID: call.sessionID, abort: signal, progress: call.progress,
       ask: call.ask ?? options.host?.ask ?? (async ({ permission }) => { throw new PermissionDeniedError(permission) }),
       questions: call.questions ?? options.host?.questions ?? (async () => { throw new QuestionDeclinedError() }),
       subagent: options.host?.subagent,

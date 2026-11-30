@@ -41,12 +41,12 @@ export const codeAsSkill: Strategy = {
       const installed = await install(versionDir(run.root, version), directory)
       return `Installed ${version} of ${run.root}: ${PARTS.map(part => `${part} ${installed[part].join(", ") || "none"}`).join("; ")}`
     },
-    async drive(words, { directory, kinex, signal }) {
+    async drive(words, { directory, kinex, signal, progress }) {
       const usage = `Usage: /${STRATEGY} drive [run] | drive --plan <file>`
       const [first, second, ...more] = words
       if (more.length || (first === "--plan" ? !second : second !== undefined)) throw new Error(usage)
-      if (first === "--plan") return drivePlan(second!, directory, kinex, signal)
-      return drive(await openRun<Config>(kinex, STRATEGY, first), signal)
+      if (first === "--plan") return drivePlan(second!, directory, kinex, signal, undefined, progress)
+      return drive(await openRun<Config>(kinex, STRATEGY, first), signal, progress)
     },
   },
   choices: async root => ["drive", ...root ? (await versions(root)).map(version => `install ${version}`) : []],
