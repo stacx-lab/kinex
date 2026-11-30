@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { configFile, entries, readJson, runsDir, selfImproveDir, writeJson } from "./layout.ts"
 
@@ -10,8 +10,6 @@ export interface RunConfig {
   command: string
   /** More options for every `kinex-sim launch` of the run, such as a split or a recording. */
   launch?: string[]
-  /** Absent: every episode of a task starts from the simulator's default state for it. */
-  seed?: number
   /** Seconds between two worker starts; absent in a run made before the gap existed. */
   startGapS?: number
   /** The image a Docker sandbox starts from, where bubblewrap cannot run; the host's system folders are bound over it. */
@@ -27,8 +25,9 @@ export const START_GAP_S = 10
 /** A new run of `strategy` in the workspace whose Kinex folder is `kinex`. */
 export async function createRun<Config extends RunConfig>(kinex: string, strategy: string, config: Config): Promise<Run<Config>> {
   const stamp = new Date().toISOString().replaceAll(/[-:]|\.\d+Z/g, "").replace("T", "-")
-  const root = path.join(runsDir(kinex, strategy), stamp)
-  await mkdir(root, { recursive: true })
+  const runs = runsDir(kinex, strategy)
+  await mkdir(runs, { recursive: true })
+  const root = await mkdtemp(path.join(runs, stamp + "-"))
   // Runs and the shared Python are large and this machine's own; what a strategy installs in the workspace is the workspace's, and may be kept.
   await writeFile(path.join(selfImproveDir(kinex), ".gitignore"), "*/runs/\npython/\n", { flag: "wx" }).catch((error: unknown) => {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error

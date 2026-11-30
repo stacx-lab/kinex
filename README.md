@@ -127,11 +127,10 @@ later tasks, practised or not, start from:
 /code-as-skill install L2
 ```
 
-Kinex plans the run and starts it once you approve. Each task runs as a trial
-judged by the simulator; a distillation then turns the trial records into the
-next library version, and later trials run with it. Trials and distillations are
-background sub-agents, each in a sandbox, so the conversation stays yours while
-they work. A run is kept in the workspace, under `.kinex/self-improve/code-as-skill/runs/`,
+Kinex asks for missing settings and writes a plan.json for approval. The driver runs each
+round of practice, publishes a distilled library, then tests that version on the tasks
+that succeeded in practice. Tasks retire after passing every test seed in a round.
+A run is kept in the workspace, under `.kinex/self-improve/code-as-skill/runs/`,
 and `install` copies a version into the current workspace's `.kinex/`.
 `/code-as-policy`, which is to practise one task over seeds and layouts until a
 program does it, is not implemented yet. See

@@ -11,8 +11,6 @@ export class Interaction {
   private lifetime = new AbortController()
   private queue: Promise<unknown> = Promise.resolve()
   private grants = new Set<string>()
-  /** Runs each time work that goes on without approvals is granted. */
-  onUnattended: () => void = () => {}
   constructor(public mode: Mode) {}
 
   reset() {
@@ -45,7 +43,6 @@ export class Interaction {
       const { ctx, signal } = this.current()
       if (request.permission === UNATTENDED) {
         await this.unattended(ctx, signal, request.description)
-        this.onUnattended()
         return
       }
       const key = `${ctx.sessionManager.getSessionId()}:${request.permission}`

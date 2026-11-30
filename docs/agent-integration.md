@@ -41,18 +41,12 @@ A tool asks for the permission `unattended` before work that goes on with nobody
 to approve its steps. Standalone shows the user its description and asks once,
 also in `auto` mode; from `ask` the approval moves the session to `auto`. `yolo`
 does not ask, and without a user only a session that already works without
-approvals may go on. [Self-improvement](self-improve.md#what-every-strategy-shares) has its plan
+approvals may go on. [Self-improvement](self-improve.md#planning) has its plan
 approved this way.
 
-Standalone bundles pi-subagents closed: the extension loads, but its tools,
-commands and shortcuts are held back, and its skills and prompt templates are not
-loaded, so neither the model nor the user sees anything of it. Granting
-`unattended` opens it for the rest of the process, and the tools are there for
-the model's next request. Its `subagents_enable` loader is never registered: the
-gate already keeps the tools away until they are wanted, and without the loader
-pi-subagents leaves `subagent` active. A process pi-subagents started as a sub-agent, and one
-started with `KINEX_SUBAGENTS=on`, has it open from the start. A user who
-installs `npm:pi-subagents` gets their own copy instead, always open.
+Standalone loads bundled pi-subagents for distiller delegation and its children.
+The driver starts workers and distillers directly. A user-configured pi-subagents
+package still follows the user's own settings.
 
 `exec` requests `python_tool` approval once per invocation; its device reads and
 commands share that approval, and Python cannot change device lifecycle or control

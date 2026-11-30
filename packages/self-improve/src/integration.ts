@@ -4,7 +4,9 @@ import type { KinexContribution } from "@kinex/core/integration"
 import { toModelSchema } from "@kinex/core/tool/registry"
 import { currentRole } from "./common/roles.ts"
 import { openRun } from "./common/run.ts"
-import { current, schedule, stopJobs } from "./common/schedule.ts"
+import path from "node:path"
+import { writeJson } from "./common/layout.ts"
+import { alone, current, schedule, stopJobs } from "./common/schedule.ts"
 import type { Strategy } from "./common/strategy.ts"
 import { STRATEGIES, strategyNamed } from "./strategies/index.ts"
 
@@ -43,24 +45,20 @@ export function selfImproveContribution(runtime: KinexRuntime): KinexContributio
       const planned = current()?.strategy === name ? current() : undefined
       // After Kinex was started again no run is scheduled here, and the newest may still have jobs running.
       const root = planned?.root ?? (await openRun(await kinex(), name).catch(() => undefined))?.root
-      const stopped = root ? await stopJobs(strategy.jobFolders(root)) : []
+      const stopped = root ? await alone(root, async () => {
+        await writeJson(path.join(root, "stopped.json"), true)
+        return stopJobs(strategy.jobFolders(root))
+      }) : []
       if (planned) schedule(undefined)
-      if (!root || (!planned && !stopped.length)) return output(`No ${name} run is scheduled in this Kinex.`)
-      return output(`Stopped the ${name} run ${root}${stopped.length ? `: ${stopped.join(", ")} ended and count as abandoned` : ""}. /${name} resume continues it from what is finished.`)
+      if (!root) return output(`No ${name} run is scheduled in this Kinex.`)
+      return output(`Stopped the ${name} run ${root}${stopped.length ? `: ${stopped.join(", ")} ended and count as abandoned` : ""}. /${name} drive continues it from what is finished.`)
     }
     const scheduled = current()
     if (scheduled?.root) throw new Error(`The ${scheduled.strategy} run ${scheduled.root} is already scheduled in this Kinex; /${scheduled.strategy} stop ends it`)
-    if (first === "resume") {
-      if (rest.length > 1) throw new Error(usage)
-      const run = await openRun(await kinex(), name, rest[0])
-      const prompt = await strategy.resume(run.root)
-      schedule({ strategy: name, request: run.config.selection, root: run.root })
-      return { kind: "workflow", prompt }
-    }
     if (first === undefined) throw new Error(usage)
     // The session plans the run with the user; the strategy's plan tool makes it once the user has approved.
     const prompt = strategy.plan(args.trim())
-    schedule({ strategy: name, request: args.trim() })
+    schedule({ strategy: name })
     return { kind: "workflow", prompt }
   }
 
@@ -68,7 +66,7 @@ export function selfImproveContribution(runtime: KinexRuntime): KinexContributio
   async function choices(strategy: Strategy): Promise<string[]> {
     if (currentRole()) return []
     const run = await openRun(await kinex(), strategy.name).catch(() => undefined)
-    return ["status", "stop", "resume", ...await strategy.choices?.(run?.root) ?? []]
+    return ["status", "stop", ...await strategy.choices?.(run?.root) ?? []]
   }
 
   return {

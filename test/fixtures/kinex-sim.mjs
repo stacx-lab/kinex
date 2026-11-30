@@ -18,8 +18,11 @@ else if (args[0] === 'launch' && existsSync(path.join(state, 'fail-launch'))) {
   print({ error: 'no simulator could start' })
   process.exit(1)
 } else if (args[0] === 'launch') {
-  const domain = existsSync(path.join(state, 'domain')) ? Number(readFileSync(path.join(state, 'domain'), 'utf8')) + 1 : 1
-  writeFileSync(path.join(state, 'domain'), String(domain))
+  let domain = 1
+  while (true) {
+    try { mkdirSync(path.join(state, 'reserved-' + domain)); break }
+    catch (error) { if (error.code !== 'EEXIST') throw error; domain++ }
+  }
   const id = 'run' + domain
   writeFileSync(path.join(state, id + '.log'), '')
   writeFileSync(path.join(state, id + '.json'), JSON.stringify({ id, task: args[1], domain, seed: args.includes('--seed') ? Number(value('--seed')) : 0 }))

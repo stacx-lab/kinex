@@ -3,24 +3,7 @@ import { alive, unfinished } from "./job.ts"
 import { claimFile, lockDir, readJson } from "./layout.ts"
 import { locked, running } from "./lock.ts"
 
-// A strategy's scheduler is code: it reads a run's folder and says what is to be
-// done now, and it admits the jobs that do it. It starts nothing itself. The
-// session that planned the run asks it what to start and starts its jobs as
-// background sub-agents; each asks to be admitted before it does anything. A run
-// belongs to the Kinex process that schedules it, and one is scheduled at a time,
-// whichever strategy made it.
-
-/** What this Kinex schedules: a run, or the plan of one while `root` is absent. */
-export interface Scheduled {
-  /** The strategy whose command the user started it with. */
-  strategy: string
-  /** What the user asked for. */
-  request: string
-  /** The run's folder, once the plan is approved; its config.json is read again at every step. */
-  root?: string
-  /** Whether the user has approved that the run goes on with nobody to approve its steps. */
-  approved?: boolean
-}
+export interface Scheduled { strategy: string; root?: string }
 
 let scheduled: Scheduled | undefined
 export const current = () => scheduled

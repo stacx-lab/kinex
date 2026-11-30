@@ -28,7 +28,6 @@ What you keep in library/memory/ (never shipped), each brought up to date every 
 - CHANGES.md: one section per session, earlier sections kept: the rulings on the inherited predictions, then this session's changes with their predictions.
 - cases/<task>.md: one card per solved task: the goal, its subgoals in shared vocabulary, what worked per subgoal and what failed before, how often, what looks like luck; at most forty lines; no trial ids or run paths.
 
-[[SCHEDULE]]
 
 Rules: evidence only from the trials: never fetch, read or reconstruct the benchmark's, simulator's or tasks' code, documentation or data, or any external material, nor tell sub-agents to. Remove the errors and calls that recur without effect across trials. Do not break what successful trials relied on unless the replacement is shown better; a change motivated only by unsolved tasks stays in their task skills until other tasks support it. Write for a reader who has only the library: no trial ids in what ships. Before ending, call skill_check (the gate; a library that fails it never ships) and fix what it reports.
 

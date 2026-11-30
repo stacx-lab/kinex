@@ -8,7 +8,7 @@ import { continuedFile, homeOf, parseLine, promptFile, pythonDir, readJson, reco
 import { distillationsDir, trialsDir, versionDir } from "./layout.ts"
 import { check, newestVersion, publish } from "./library.ts"
 import { collect, type DistillInput, type DistillationView, type Status } from "./records.ts"
-import { HELPERS, REPAIRS, REPAIR_S, type Run } from "./run.ts"
+import { REPAIRS, REPAIR_S, type Run } from "./run.ts"
 import { DISTILLER } from "./roles.ts"
 import { sandboxOf } from "../../common/sandbox.ts"
 import { runSession, type SessionExit } from "../../common/session.ts"
@@ -17,7 +17,6 @@ import FRAME from "./distill-frame.txt"
 import REPAIR from "./distill-repair.txt"
 import RULES from "./distill-rules.txt"
 import SCENES from "./distill-scenes.txt"
-import SCHEDULE from "./distill-schedule.txt"
 import REFERENCE from "./reference.txt"
 
 // A distillation is a session of its own in a folder of its own: trial
@@ -68,9 +67,9 @@ export async function continuedFrom(run: Run, distillations: readonly Distillati
 }
 
 /** Opens the distillation of every finished trial, from the newest library. */
-export async function openDistillation(run: Run, status: Status): Promise<Job> {
+export async function openDistillation(run: Run, status: Status, wave: number): Promise<Job> {
   const continues = await continuedFrom(run, status.distillations)
-  const input: DistillInput = { base: await newestVersion(run.root), trials: status.trials.filter(trial => trial.status).map(trial => trial.id), fresh: status.fresh, timeoutS: run.config.distillTimeoutS,
+  const input: DistillInput = { wave, base: await newestVersion(run.root), trials: status.trials.filter(trial => trial.phase === "train" && trial.status).map(trial => trial.id), fresh: status.fresh, timeoutS: run.config.distillTimeoutS,
     ...(continues ? { continues } : {}) }
   return openJob(distillationsDir(run.root), "d", input)
 }
@@ -102,8 +101,8 @@ export async function prepareDistillation(run: Run, job: Job, input: DistillInpu
   const fill: Record<string, string> = {
     WORKER_MODEL: "Kinex, the agent and model you are", WORKER_TIMEOUT: String(run.config.trialTimeoutS), SESSION: job.id,
     DEADLINE: new Date(deadline).toISOString(), HOURS: (input.timeoutS / 3600).toFixed(1),
-    TASKS: [...goals].sort().map(([task, goal]) => `- ${task}: ${goal}`).join("\n"), HELPERS: String(run.config.helpers ?? HELPERS),
-    SCHEDULE: unopened.length ? SCHEDULE.trim() : "", SCENES: run.config.seeds?.length ? SCENES.trim() : "",
+    TASKS: [...goals].sort().map(([task, goal]) => `- ${task}: ${goal}`).join("\n"), HELPERS: String(run.config.helpers),
+    SCENES: SCENES.trim(),
   }
   const own = `${FRAME}\n${RULES}`.replaceAll(/\[\[(\w+)\]\]/g, (_, name: string) => fill[name] ?? "").replaceAll(/\n{3,}/g, "\n\n")
   // A distiller that continues an earlier conversation is told first that this is a new distillation in a folder of its own.
@@ -131,17 +130,6 @@ export async function distillTurns(distillation: Distillation, turn: (prompt: st
     exit = await turn(REPAIR.trim().replaceAll(/\[\[(\w+)\]\]/g, (_, name: string) => fill[name] ?? ""), distillation.deadline)
   }
   return { ...exit, repairs }
-}
-
-// The order the distiller that made the newest version asked for the tasks not
-// opened yet, as it left it in schedule.json; a file that is absent or not of
-// that form orders nothing.
-export async function scheduled(root: string): Promise<string[]> {
-  const source = (await readJson<{ source?: string }>(path.join(versionDir(root, await newestVersion(root)), "manifest.json")))?.source
-  if (!source) return []
-  const text = await readFile(path.join(workspaceDir(path.join(distillationsDir(root), source)), "schedule.json"), "utf8").catch(() => "")
-  const next = (parseLine(text) as { next?: unknown } | undefined)?.next
-  return Array.isArray(next) ? next.filter(task => typeof task === "string") : []
 }
 
 /** Candidate to version, when the distiller's session ended normally and the check passes; an unfinished one may leave a half-written library. */

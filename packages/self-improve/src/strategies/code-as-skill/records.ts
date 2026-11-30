@@ -6,10 +6,11 @@ import { writeTranscript } from "../../common/transcript.ts"
 import { distillationsDir, trialsDir, versionDir } from "./layout.ts"
 import { keep } from "./learned.ts"
 import { versions } from "./library.ts"
-import { RERUNS, RETRIES, type Config } from "./run.ts"
+import { RERUNS, type Config } from "./run.ts"
 
 export interface TrialInput {
   /** The wave the trial belongs to; waves count from 1. */
+  phase: "train" | "test"
   wave: number
   task: string; robot: string; library: string; seed?: number; timeoutS: number
   /** The trial before this one in its task's row of the wave, whose kept files it starts with (Config.trialsPerWave). */
@@ -20,6 +21,7 @@ export interface TrialInput {
   limit?: { steps: number; worldS?: number }
 }
 export interface DistillInput {
+  wave: number
   base: string; trials: string[]; fresh: string[]; timeoutS: number
   /** The distillation whose conversation this one continues (Config.distillerSessions); absent, a new conversation. */
   continues?: string
@@ -69,39 +71,42 @@ export interface Status {
 export async function scan(root: string): Promise<Status> {
   const trials = await jobViews<TrialView>(trialsDir(root))
   const distillations = await jobViews<DistillationView>(distillationsDir(root))
+  const published = await versions(root)
+  for (const version of published.slice(1)) {
+    const manifest = await readJson<{ source: string }>(path.join(versionDir(root, version), "manifest.json"))
+    const job = distillations.find(d => d.id === manifest?.source)
+    if (job && !job.version) Object.assign(job, { version, status: "done" })
+  }
   const seen = new Set(distillations.filter(distillation => distillation.version).flatMap(distillation => distillation.trials))
-  return { versions: await versions(root), trials, distillations, fresh: trials.filter(trial => trial.status && !seen.has(trial.id)).map(trial => trial.id) }
-}
-
-// A distillation whose turn did not end normally (it timed out or failed) made
-// nothing of its trials: they are distilled again, from the published library,
-// up to RETRIES times in a row. Every other finished distillation has settled what
-// it was given, published or not, and so has the last of such a row: the run goes
-// on with the version it has.
-export function settled(distillations: readonly DistillationView[]): DistillationView[] {
-  let failed = 0
-  return distillations.filter(distillation => {
-    if (!distillation.status) return false
-    failed = distillation.status === "done" ? 0 : failed + 1
-    return distillation.status === "done" || failed > RETRIES
-  })
+  return { versions: published, trials, distillations, fresh: trials.filter(trial => trial.phase === "train" && trial.status && !seen.has(trial.id)).map(trial => trial.id) }
 }
 
 /** Per task, where the simulator ended its latest such trial at its own step limit: kinex-sim reports the limit nowhere else. */
 export function stepLimits(status: Status): Map<string, NonNullable<TrialInput["limit"]>> {
-  return new Map(status.trials.filter(trial => trial.reason === "timeout" && trial.steps)
+  return new Map(status.trials.filter(trial => trial.phase === "train" && trial.reason === "timeout" && trial.steps)
     .map(trial => [trial.task, { steps: trial.steps!, ...(trial.worldS === undefined ? {} : { worldS: trial.worldS }) }]))
 }
 
-export const solvedTasks = (status: Status) => new Set(status.trials.filter(trial => trial.success).map(trial => trial.task))
-const taskIDs = (status: Status) => [...new Set(status.trials.map(trial => trial.task))].sort()
+export function solvedTasks(trials: TrialView[], seeds: number[]): Set<string> {
+  const passed = new Map<string, Set<number>>()
+  const solved = new Set<string>()
+  for (const t of trials) {
+    if (t.phase !== "test" || !t.success || t.status === "error" || t.seed === undefined) continue
+    const key = JSON.stringify([t.task, t.wave])
+    const group = passed.get(key) ?? new Set<number>()
+    group.add(t.seed)
+    passed.set(key, group)
+    if (seeds.every(seed => group.has(seed))) solved.add(t.task)
+  }
+  return solved
+}
 const dollars = (views: { usage?: Usage }[]) => `$${views.reduce((sum, view) => sum + (view.usage?.cost ?? 0), 0).toFixed(2)}`
 
 const outcome = (view: { status?: string }, running: boolean) => view.status ?? (running ? "running" : "abandoned")
 
 export function describeTrial(trial: TrialView, running: boolean): string {
   const verdict = trial.status === undefined || trial.status === "error" ? outcome(trial, running) : `${trial.success ? "success" : "failure"}${trial.status === "timeout" ? " (timeout)" : ""}`
-  return [trial.id, trial.task, trial.library, trial.follows ? `after ${trial.follows}` : undefined, verdict, trial.reason, trial.cause, trial.steps === undefined ? undefined : `${trial.steps} steps`,
+  return [trial.id, trial.task, trial.phase, `seed ${trial.seed}`, trial.library, trial.follows ? `after ${trial.follows}` : undefined, verdict, trial.reason, trial.cause, trial.steps === undefined ? undefined : `${trial.steps} steps`,
     trial.wallS === undefined ? undefined : `${trial.wallS} s`, trial.usage ? dollars([trial]) : undefined, trial.error, trial.note].filter(Boolean).join(", ")
 }
 
@@ -114,26 +119,23 @@ export function describeDistillation(distillation: DistillationView, running: bo
 }
 
 /** What the user reads of a run: solved tasks per version first, then every job in one line. */
-export function renderStatus(root: string, status: Status, running: (id: string) => boolean): string {
-  const solved = solvedTasks(status)
-  const tasks = taskIDs(status)
-  const unnamed = tasks.filter(task => status.trials.findLast(trial => trial.task === task && trial.instruction)?.instructionSource === "task name")
-  const cell = (task: string, version: string) => {
-    const tried = status.trials.filter(trial => trial.task === task && trial.library === version && trial.status)
-    return tried.length ? `${tried.filter(trial => trial.success).length}/${tried.length}` : "-"
-  }
+export function renderStatus(root: string, config: Config, status: Status, running: (id: string) => boolean): string {
+  const solved = solvedTasks(status.trials, config.testSeeds)
+  const lastRound = Math.max(0, ...status.trials.map(t => t.wave))
+  const trained = new Set(status.trials.filter(t => t.wave === lastRound && t.phase === "train" && t.success).map(t => t.task))
+  const tasks = config.tasks.map(task => {
+    const own = status.trials.filter(t => t.task === task)
+    const backtests = own.filter(t => t.wave === lastRound && t.phase === "test")
+    if (solved.has(task)) return `${task}: passed backtesting`
+    if (!own.length) return `${task}: ${config.tasks.indexOf(task) >= lastRound * config.tasksPerRound ? "unopened" : "untried"}`
+    if (backtests.some(t => t.status && !t.success)) return `${task}: backtest unsuccessful`
+    return `${task}: ${trained.has(task) ? "pending backtest" : "unsolved"}`
+  })
   return [
-    `Run: ${root}`,
-    `Library versions: ${status.versions.join(", ")} (newest ${status.versions.at(-1)}; ${root}/libraries)`,
-    "",
-    `Tasks: ${solved.size}/${tasks.length} solved. Successes/trials per library version:`,
-    ...tasks.map(task => `- ${task} [${solved.has(task) ? "solved" : "UNSOLVED"}] ${status.versions.map(version => `${version} ${cell(task, version)}`).join(", ")}`),
-    ...(unnamed.length ? [`The simulator gave no instruction for ${unnamed.join(", ")}: workers were given the task's name.`] : []),
-    "",
-    `Trials (${root}/trials/<id>/record):`,
-    ...status.trials.map(trial => `- ${describeTrial(trial, running(trial.id))}`),
-    "",
-    `Distillations (rounds done: ${settled(status.distillations).length}):`,
+    `Run: ${root}`, `Library versions: ${status.versions.join(", ")}`,
+    `Round ${lastRound}: ${trained.size} practice successes. Backtests passed: ${solved.size}/${tasks.length} tasks.`,
+    ...tasks, "", "Trials:", ...status.trials.map(t => describeTrial(t, running(t.id))),
+    "", "Distillations:",
     ...status.distillations.map(distillation => `- ${describeDistillation(distillation, running(distillation.id))}`),
     "",
     `Finished trials not yet distilled: ${status.fresh.join(", ") || "none"}`,
@@ -154,13 +156,6 @@ export async function writeRecord(root: string, trial: TrialView): Promise<void>
     kept: "What the sub-agent kept beyond the library as shipped: learned.md (copies in learned/)." })
 }
 
-/** What PROTOCOL.md says of where a task's trials start. */
-function startingStates(config: Pick<Config, "seed" | "seeds">): string {
-  if (config.seeds?.length) return "The trials of a task do not all start from the same state: each takes the next of the run's starting states for\n  the task, which the records do not name. Where things are, how they are turned and arranged may differ from one\n  trial to the next."
-  return config.seed === undefined ? "Every trial of a task starts from the same state: the simulator's default state for that task." : `Every trial of a task starts from the same state (seed ${config.seed}).`
-}
-
-// With the plan's seeds, which one a trial started from is kept from the distiller: its copy of the verdict names none.
 async function hideSeed(file: string): Promise<void> {
   const result = await readJson<Record<string, unknown>>(file)
   if (!result || !("seed" in result)) return
@@ -172,7 +167,7 @@ async function hideSeed(file: string): Promise<void> {
 export async function collect(root: string, config: Config, input: DistillInput, directory: string): Promise<TrialView[]> {
   const status = await scan(root)
   const trials = status.trials.filter(trial => input.trials.includes(trial.id))
-  const solved = solvedTasks({ ...status, trials })
+  const solved = solvedTasks(status.trials, config.testSeeds)
   const index: string[] = []
   await mkdir(directory, { recursive: true })
   for (const trial of trials) {
@@ -181,7 +176,7 @@ export async function collect(root: string, config: Config, input: DistillInput,
     if (!(await stat(path.join(record, "summary.md")).then(() => true, () => false))) await writeRecord(root, trial)
     // Everything but the raw session, which holds every image inline: history.json has its text.
     await cp(record, path.join(directory, trial.id), { recursive: true, filter: source => source !== sessionFile(record) })
-    if (config.seeds?.length) await hideSeed(path.join(directory, trial.id, "result.json"))
+    await hideSeed(path.join(directory, trial.id, "result.json"))
     index.push(JSON.stringify({ trial: trial.id, task: trial.task, library: trial.library, wave: trial.wave, ...(trial.follows ? { follows: trial.follows } : {}), status: trial.status, success: trial.success === true,
       reason: trial.reason, cause: trial.cause, steps: trial.steps, wallS: trial.wallS, cost: trial.usage?.cost, note: trial.note, new: input.fresh.includes(trial.id) }))
   }
@@ -208,7 +203,7 @@ export async function collect(root: string, config: Config, input: DistillInput,
 - A trial is one episode of one task: a fresh simulator episode and a fresh sub-agent in a fresh workspace, with at most
   ${config.trialTimeoutS} s of wall time. The simulation advances only while the sub-agent waits on it; the episode ends where the simulator's
   own evaluator ends one (for most tasks only at a success) or at the simulator's step limit for the task, if it has one.
-- ${startingStates(config)}
+- Practice seeds rotate per task. Backtest episodes are held out of these records.
 - The simulator's own success check decides the outcome (result.json: success, steps, reason, cause). The
   simulator's reason is success, failure (its evaluator's cause in cause), timeout (its step limit), stopped (the
   episode was stopped before either, as when the sub-agent ended) or error (an error of the simulator's own ended it,
@@ -218,14 +213,12 @@ export async function collect(root: string, config: Config, input: DistillInput,
 - A sub-agent was given its task's goal in the simulator's own words; where TASKS.md says a goal is the task's name, the
   simulator gave none. A sub-agent was told that the episode ends as soon as the simulator's check passes, so that one
   still running is not done, whatever its cameras show. The simulator does not announce its step limit: a sub-agent was
-  told that there may be one, and the number only when an earlier trial of its task had been ended at it (prompt.md).${config.batches?.length ? `
-- Tasks open in batches of ${config.batches.join(", ")}, then the rest, one batch a wave: a wave runs every open task still unsolved
-  and opens the next batch. TASKS.md marks the tasks not opened yet.` : ""}
+  told that there may be one, and the number only when an earlier trial of its task had been ended at it (prompt.md).
 ${(config.trialsPerWave ?? 1) > 1 ? `- A wave gives a task still unsolved up to ${config.trialsPerWave} trials in a row, one after another until one succeeds. Each
   after the first starts with what the one before it kept beyond the library (that trial's learned/), in a fresh
   conversation and a new episode, and was told so; INDEX.jsonl's \`follows\` names the trial it continued.
 ` : ""}- Every trial shipped one library version (INDEX.jsonl); L0 is the empty library.
-- A task counts as solved once any of its trials succeeded.
+- A task counts as solved once its distilled library passes every test seed in one round.
 - The \`new\` flags in INDEX.jsonl mark the trials no published library has incorporated yet.
 - Sub-agents were told to keep reusable functions in \`.kinex/lib/\` (imported as \`kinex.lib.<module>\`), whole-task programs in
   \`.kinex/programs/\`, skills in \`.kinex/skills/\` and notes in \`.kinex/memos/\`, improved in place; what each kept beyond the

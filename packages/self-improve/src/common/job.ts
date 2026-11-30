@@ -26,7 +26,7 @@ export async function openJob(directory: string, prefix: string, input: unknown)
 /** Every job kept in `directory`, as its input and, once it has one, its result say. */
 export async function jobViews<View>(directory: string): Promise<View[]> {
   const views: View[] = []
-  for (const id of await entries(directory)) {
+  for (const id of (await entries(directory)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }))) {
     const input = await readJson<object>(inputFile(path.join(directory, id)))
     if (input) views.push({ id, ...input, ...await readJson<object>(resultFile(path.join(directory, id))) } as View)
   }

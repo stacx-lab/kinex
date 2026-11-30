@@ -4,7 +4,6 @@ import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { Global } from "@kinex/core/global"
-import { agentsDir } from "./agents.ts"
 import { kinex } from "./kinex.ts"
 import { dataDir } from "./layout.ts"
 
@@ -62,7 +61,7 @@ function binds(python: string | undefined) {
     readOnly: [path.dirname(path.dirname(realpathSync(node))), kinexRoot(entry), ...python ? [python] : [], config].filter(existsSync),
     // In this order: the agent folder is writable, and inside it the settings and
     // the commands a run's jobs are started with, which the scheduling Kinex reads, are not.
-    inAgent: [...(existsSync(agent) ? [{ path: agent, write: true }] : []), ...[settings, agentsDir()].filter(existsSync).map(target => ({ path: target, write: false })),
+    inAgent: [...(existsSync(agent) ? [{ path: agent, write: true }] : []), ...[settings, path.join(agent, "agents")].filter(existsSync).map(target => ({ path: target, write: false })),
       ...(auth && !auth.startsWith(agent + path.sep) ? [{ path: auth, write: true }] : [])],
   }
 }
