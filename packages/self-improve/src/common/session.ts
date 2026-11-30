@@ -21,7 +21,7 @@ export function childEnv(role: Role): NodeJS.ProcessEnv {
   // ROS_HOME and ROS_LOG_DIR name host folders the sandbox does not have, where its devices could not
   // start their logging: without them ROS keeps its logs in ~/.ros, in the sandbox's own home.
   const { KINEX_SIM_PROJECT: _project, VIRTUAL_ENV: _venv, ROS_HOME: _rosHome, ROS_LOG_DIR: _rosLog, ...inherited } = process.env
-  // A child is a session of its own, not a sub-agent of the one that scheduled its job.
+  // A trial or distillation starts with its own delegation budget.
   for (const name of Object.keys(inherited)) if (name.startsWith("PI_SUBAGENT")) delete inherited[name]
   // kinex-sim is put on PATH by activating its environment; a child never needs it.
   const visible = (entry: string) => !(existsSync(path.join(entry, "kinex-sim")) && existsSync(path.join(entry, "activate")))
@@ -32,9 +32,10 @@ export function childEnv(role: Role): NodeJS.ProcessEnv {
 }
 
 // The one place a child's command is built; it runs inside its sandbox.
-function command(role: Role, cwd: string, record: string, prompt: string, { sandbox, image, python }: Confinement) {
+function command(role: Role, cwd: string, record: string, prompt: string, deadline: number, { sandbox, image, python }: Confinement) {
   if (!kinex.entry) throw new Error("Cannot locate the running Kinex entry point")
-  const argv = [process.execPath, kinex.entry, "run", "--yolo", ...modelFlags(), "--session", sessionFile(record), "--", ...role.first, prompt]
+  const worker = role.name === "worker" ? ["__worker-subagent", String(deadline)] : []
+  const argv = [process.execPath, kinex.entry, ...worker, "run", "--yolo", ...modelFlags(), "--session", sessionFile(record), "--", ...role.first, prompt]
   const env = childEnv(role)
   // A container is named so that it can be removed when the command that started it was killed.
   const container = sandbox === "docker" ? `kinex-self-improve-${process.pid}-${path.basename(path.dirname(record))}-${Date.now()}` : undefined
@@ -60,7 +61,7 @@ export async function runSession(role: Role, cwd: string, record: string, prompt
     await writeFile(sessionFile(record), "")
   }
   const started = Date.now()
-  const { argv, env, container } = command(role, cwd, record, prompt, options)
+  const { argv, env, container } = command(role, cwd, record, prompt, deadline, options)
   const child = spawnProcess(argv, { cwd, env, group: true, signal: options.signal })
   child.stdin.end()
   const log = createWriteStream(outputFile(record), { flags: "a" })

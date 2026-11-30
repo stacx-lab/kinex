@@ -30,7 +30,12 @@ that has yet to pass backtesting. At most `parallel` tasks run at once. Within a
 tries up to `trialsPerWave` episodes in sequence. Each judged practice attempt advances that task's
 training seed cyclically. Each starts a fresh conversation and inherits the preceding attempt's
 kept files within the same round. Practice success ends the row and queues the task for backtesting.
-A trial launches a stepped, early-stopping episode on its own ROS domain. The simulator judges it.
+A trial launches a stepped, early-stopping episode on its own ROS domain. Inside the trial sandbox,
+a private Pi session starts one `kinex-worker` subagent through the `external-cli` runner. It runs
+Kinex with the trial’s model settings and loads the devices before practice or backtesting.
+The driver passes the remaining `trialTimeoutS` budget to Pi. Each trial has its own spawn budget.
+Its `record/output.log` includes the Pi run ID and its `record/session.jsonl` contains the worker
+conversation. The simulator judges the episode.
 
 After practice finishes, the distiller receives the practice records and a copy of the current
 library. It can delegate analysis inside its sandbox. With `distillerSessions: "continue"` it
@@ -102,7 +107,7 @@ take this process's `ROS_HOME` or `ROS_LOG_DIR`, which name host folders it does
 not have: ROS keeps its logs in `~/.ros`, in the sandbox's own home.
 
 The package reaches simulators only through the kinex-sim command, core only
-through package exports. Standalone bundles pi-subagents for distiller delegation. Standalone composes the package by default and ships it
+through package exports. Standalone bundles pi-subagents for worker sessions and distiller delegation. Standalone composes the package by default and ships it
 inside its archive, so its dependencies are peers; see
 [installation and releases](distribution.md#releases-and-validation).
 

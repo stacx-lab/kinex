@@ -52,6 +52,9 @@ test('standalone, setup and core tarballs install and relocate without plugin pa
   const manifest = JSON.parse(await readFile(path.join(relocated, 'node_modules/kinex/package.json'), 'utf8'))
   assert.deepEqual([manifest.dependencies['pi-web-search'], manifest.dependencies['pi-btw']], ['1.7.0', '0.8.1'])
   assert.equal((await invoke('--version')).stdout.trim(), manifest.version)
+  const worker = await invoke('__worker-subagent', String(Date.now() + 60000), '--version')
+  assert.equal(worker.stdout.trim(), manifest.version)
+  assert.match(worker.stderr, /Pi worker [0-9a-f-]+/)
   for (const name of ['core', 'setup']) {
     const dependency = JSON.parse(await readFile(path.join(relocated, `node_modules/@kinex/${name}/package.json`), 'utf8'))
     assert.equal(dependency.version, manifest.version)

@@ -43,7 +43,7 @@ export async function fakeProvider(t, root) {
     for await (const chunk of req) body += chunk
     const request = JSON.parse(body)
     requests.push(request)
-    const step = steps.shift() ?? await fake.respond?.(request) ?? { text: 'FAKE_REPLY_OK' }
+    const step = steps.shift() ?? await fake.respond?.(request, res) ?? { text: 'FAKE_REPLY_OK' }
     if (step.status) { res.writeHead(step.status); res.end(step.body ?? 'retry'); return }
     if (step.wait) { await step.wait; if (res.destroyed) return }
     res.writeHead(200, { 'content-type': 'text/event-stream' })

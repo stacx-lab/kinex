@@ -27,6 +27,9 @@ const call = (name, args = {}) => ({ tool: name, args })
 const said = request => JSON.stringify(request.messages)
 test('/code-as-skill drive schedules a run by code from a plan file the user wrote, with no model in the loop but its children', { timeout: 300000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
+  const firstWorker = Promise.withResolvers()
+  const releaseWorkers = Promise.withResolvers()
+  t.after(releaseWorkers.resolve)
   const DISTILL = 'You turn the records of earlier trials'
   const state = path.join(isolation.root, 'kinex-sim-drive')
   await mkdir(state)
@@ -38,7 +41,10 @@ test('/code-as-skill drive schedules a run by code from a plan file the user wro
       call('skill_check'),
       { text: 'The library is ready.' },
     ][Math.min(step, 2)]
-    if (text.includes('Work only in this directory')) return { text: 'I am done.' }
+    if (text.includes('Work only in this directory')) {
+      firstWorker.resolve()
+      return { wait: releaseWorkers.promise, text: 'I am done.' }
+    }
     return { text: 'UNEXPECTED_SESSION' }
   }
   const { FAKE_KINEX_SIM_STATE: _state, ...env } = process.env
@@ -50,7 +56,13 @@ test('/code-as-skill drive schedules a run by code from a plan file the user wro
   const cwd = await workspace(t)
   const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, tasksPerRound: 2, trialsPerWave: 1, trainSeeds: [3], testSeeds: [7, 9], distillerSessions: "fresh", command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
   await writeFile(path.join(cwd, 'plan.json'), JSON.stringify(plan))
-  const { stdout } = await invoke(cwd, '/code-as-skill drive --plan plan.json')
+  const drive = invoke(cwd, '/code-as-skill drive --plan plan.json')
+  await Promise.race([firstWorker.promise, drive.then(() => { throw new Error('No worker started') })])
+  drive.child.kill('SIGTERM')
+  await assert.rejects(drive)
+  const resumed = invoke(cwd, '/code-as-skill drive')
+  releaseWorkers.resolve()
+  const { stdout } = await resumed
   assert.match(stdout, /every task passed backtesting/)
   assert.match(stdout, /Backtests passed: 2\/2 tasks/)
   // Nobody scheduled it but code: the model was asked only by the workers and the distiller.
@@ -63,6 +75,19 @@ test('/code-as-skill drive schedules a run by code from a plan file the user wro
   assert.deepEqual(Object.keys(await json('scheduler.json')), ['entry', 'flags'])
   const trials = (await readdir(path.join(root, 'trials'))).sort()
   assert.equal(trials.length, 8)
+  const workers = new Set()
+  for (const id of trials) {
+    const record = path.join(root, 'trials', id, 'record')
+    const output = await readFile(path.join(record, 'output.log'), 'utf8')
+    const match = /^Pi worker ([0-9a-f-]+) \(timeoutMs=(\d+)\)$/m.exec(output)
+    assert.ok(match, output)
+    assert.ok(Number(match[2]) > 30 * 60_000 && Number(match[2]) <= config.trialTimeoutS * 1000)
+    workers.add(match[1])
+    assert.match(output, /I am done\./)
+    assert.match(await readFile(path.join(record, 'session.jsonl'), 'utf8'), /User ran \/load all/)
+  }
+  assert.equal(workers.size, trials.length)
+  assert.equal(fake.requests.filter(request => said(request).includes('Work only in this directory') && !said(request).includes(DISTILL)).length, trials.length)
   const inputs = await Promise.all(trials.map(id => json(`trials/${id}/input.json`)))
   assert.deepEqual(inputs.filter(t => t.phase === 'test').map(t => t.seed).sort(), [7, 7, 9, 9])
   assert.ok(inputs.filter(t => t.phase === 'test').every(t => !t.follows && t.library === 'L2'))
@@ -149,4 +174,38 @@ test('an ordinary session has the command and none of the tools', { timeout: 600
   pending.child.stdin.end()
   await pending
   assert.deepEqual(fake.requests[0].tools.map(tool => tool.function.name).filter(name => name.startsWith('skill_')), [])
+})
+
+for (const ending of ['stop', 'timeout']) test(`trial ${ending} closes its live Pi worker request`, { timeout: 45000 }, async t => {
+  const { kinex } = await import('@kinex/self-improve/common/kinex')
+  const { runSession } = await import('@kinex/self-improve/common/session')
+  const { sandboxOf } = await import('@kinex/self-improve/common/sandbox')
+  const { WORKER } = await import('@kinex/self-improve/strategies/code-as-skill/roles')
+  const previous = kinex.entry
+  kinex.entry = entry
+  t.after(() => { kinex.entry = previous })
+  const cwd = await workspace(t)
+  const record = path.join(isolation.root, ending + '-worker')
+  const fake = await fakeProvider(t, isolation.root)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const closed = Promise.withResolvers()
+  fake.respond = (_request, response) => {
+    response.once('close', closed.resolve)
+    started.resolve()
+    return { wait: release.promise }
+  }
+  const controller = new AbortController()
+  try {
+    const trial = runSession(WORKER, cwd, record, 'Wait for the next step.', Date.now() + (ending === 'stop' ? 30000 : 15000),
+      { sandbox: await sandboxOf(), signal: controller.signal })
+    await Promise.race([started.promise, trial.then(() => { throw new Error('Trial ended before reaching the model') })])
+    if (ending === 'stop') controller.abort()
+    assert.equal((await trial).status, ending === 'stop' ? 'error' : 'timeout')
+    await closed.promise
+    assert.equal(fake.requests.length, 1)
+  } finally {
+    controller.abort()
+    release.resolve()
+  }
 })
