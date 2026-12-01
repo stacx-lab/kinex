@@ -116,7 +116,12 @@ def containers_of(pid):
 
 
 def remove_containers(prefix):
-    """Removes the containers whose names start with `prefix`: a killed `docker run` leaves its container running."""
+    """Removes the containers whose names start with `prefix`: a killed `docker run` leaves its container running.
+    One whose child exited on the signal is already being removed by its `--rm`, or is gone: that is removed too."""
     ids = subprocess.run(["docker", "ps", "--all", "--quiet", "--filter", f"name=^{prefix}"], capture_output=True, text=True, check=True).stdout.split()
-    if ids:
-        subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, check=True)
+    if not ids:
+        return
+    removed = subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True)
+    errors = [line for line in removed.stderr.splitlines() if line and not re.search(r"is already in progress|No such container", line)]
+    if removed.returncode and errors:
+        raise RuntimeError("docker rm: " + "; ".join(errors))
