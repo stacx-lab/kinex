@@ -34,9 +34,10 @@ See the [plan format and commands](../packages/self-improve/README.md).
 
 ## Practice, distillation and backtesting
 
-Each round unlocks the next tasks in plan order and includes every previously unlocked task
+`newTasksPerRound` unlocks tasks in plan order. A number applies to every round. A list gives
+one count per round, with zero new tasks after its last entry. Each round includes every previously unlocked task
 that has yet to pass backtesting. At most `parallel` tasks run at once. Within a task the worker
-tries up to `trialsPerWave` episodes in sequence. Each judged practice attempt advances that task's
+tries up to `trialsPerTask` episodes in sequence. Each judged practice attempt advances that task's
 training seed cyclically. Each starts a fresh conversation and inherits the preceding attempt's
 kept files within the same round. Practice success ends the row and queues the task for backtesting.
 At admission, each training or test trial reserves the GPU with the fewest live Kinex trials

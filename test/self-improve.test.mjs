@@ -55,7 +55,7 @@ test('/code-as-skill start schedules a run by code from a plan file the user wro
     return pending
   }
   const cwd = await workspace(t)
-  const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, tasksPerRound: 2, trialsPerWave: 1, trainSeeds: [3], testSeeds: [7, 9], distillerSessions: "fresh", command: `CUDA_VISIBLE_DEVICES=1,0 FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
+  const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, newTasksPerRound: [2, 0], trialsPerTask: 1, trainSeeds: [3], testSeeds: [7, 9], distillerSessions: "fresh", command: `CUDA_VISIBLE_DEVICES=1,0 FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
   await writeFile(path.join(cwd, 'plan.json'), JSON.stringify(plan))
   const drive = invoke(cwd, '/code-as-skill start --plan plan.json')
   await Promise.race([firstWorker.promise, drive.then(() => { throw new Error('No worker started') })])
@@ -132,7 +132,7 @@ test('the planner writes the file consumed by the driver', { timeout: 90000 }, a
   const state = path.join(isolation.root, 'planned-run')
   await mkdir(state)
   const plan = { tasks: ['sim/open-door'], trainSeeds: [1], testSeeds: [8, 9], parallel: 1,
-    trialsPerWave: 1, tasksPerRound: 1, rounds: 1, distillerSessions: 'continue', command: kinexSim }
+    trialsPerTask: 1, newTasksPerRound: 1, rounds: 1, distillerSessions: 'continue', command: kinexSim }
   fake.respond = request => {
     const text = said(request)
     if (text.includes('Work only in this directory')) return { text: 'Practice finished.' }

@@ -42,7 +42,7 @@ function session(request) {
   if (said(request).includes('The user asks for a code-as-skill run')) {
     if (request.messages.some(m => m.tool_calls?.some(c => c.function.name === 'write'))) return { text: 'Plan ready.' }
     return { tool: 'write', args: { path: 'plan.json', content: JSON.stringify({ tasks: ['sim/press-button', 'sim/open-door'], command: kinexSim,
-      trainSeeds: [1], testSeeds: [2], parallel: 1, trialsPerWave: 1, rounds: 2, tasksPerRound: 1, helpers: 1, distillerSessions: 'continue' }) } }
+      trainSeeds: [1], testSeeds: [2], parallel: 1, trialsPerTask: 1, rounds: 2, newTasksPerRound: 1, helpers: 1, distillerSessions: 'continue' }) } }
   }
   return { text: 'KINEX_TUI_READY' }
 }

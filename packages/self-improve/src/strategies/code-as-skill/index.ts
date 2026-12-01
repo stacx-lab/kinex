@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import path from "node:path"
-import { openRun, openRunAt } from "../../common/run.ts"
 import type { Strategy } from "../../common/strategy.ts"
 import { drive } from "./drive.ts"
 import { jobs } from "./jobs.ts"
@@ -9,7 +8,7 @@ import { versionDir } from "./layout.ts"
 import { PARTS, install, installedBrief, versions } from "./library.ts"
 import { CHECK, PUBLISH, STRATEGY } from "./names.ts"
 import { renderStatus, scan } from "./records.ts"
-import type { Config } from "./run.ts"
+import { loadRun, loadRunAt } from "./run.ts"
 import { jobFolders, live } from "./scheduler.ts"
 import { drivePlan } from "./plan.ts"
 import { tools } from "./tools.ts"
@@ -35,7 +34,7 @@ export const codeAsSkill: Strategy = {
   async status(root) {
     const status = await scan(root)
     const running = await live(root)
-    return renderStatus(root, (await openRunAt<Config>(root)).config, status, id => running.has(id))
+    return renderStatus(root, (await loadRunAt(root)).config, status, id => running.has(id))
   },
   jobFolders,
   jobs,
@@ -43,7 +42,7 @@ export const codeAsSkill: Strategy = {
     // A run is one of this workspace's by name, or any run by its folder.
     async install([version, name, ...more], { directory, kinex }) {
       if (!version || more.length) throw new Error(`Usage: /${STRATEGY} install <version> [run]`)
-      const run = await openRun(kinex, STRATEGY, name)
+      const run = await loadRun(kinex, name)
       // A folder that is not a published version would install as an empty library.
       const known = await versions(run.root)
       if (!known.includes(version)) throw new Error(`No library version ${version} in ${run.root}; versions: ${known.join(", ")}`)
@@ -56,7 +55,7 @@ export const codeAsSkill: Strategy = {
     },
     async continue([name, ...more], { kinex }) {
       if (more.length) throw new Error(`Usage: /${STRATEGY} continue [run]`)
-      return { kind: "background", run: async ({ signal, launchAgent }) => drive(await openRun<Config>(kinex, STRATEGY, name), signal, launchAgent) }
+      return { kind: "background", run: async ({ signal, launchAgent }) => drive(await loadRun(kinex, name), signal, launchAgent) }
     },
   },
   choices: async root => ["start --plan", "continue", ...root ? (await versions(root)).map(version => `install ${version}`) : []],

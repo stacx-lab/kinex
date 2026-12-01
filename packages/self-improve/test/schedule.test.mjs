@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { stepLimits } from '../dist/strategies/code-as-skill/records.js'
+import { renderStatus, scan, stepLimits } from '../dist/strategies/code-as-skill/records.js'
 import { admit, next } from '../dist/strategies/code-as-skill/scheduler.js'
 import { Refused } from '../dist/common/schedule.js'
 import { claimFile, configFile, continuedFile, promptFile, resultFile, sessionFile } from '../dist/common/layout.js'
@@ -68,7 +68,7 @@ test('a candidate that fails the check gets repair turns that are shown what it 
 // counts as running until it is finished: a result, and a claim whose process is gone.
 async function scheduledRun(t, config) {
   const root = await directory(t)
-  const full = { selection: 'the tasks', robot: 'arm', rounds: 2, parallel: 2, trialsPerWave: 2, tasksPerRound: 2, trainSeeds: [1, 2], testSeeds: [8, 9], trialTimeoutS: 60, distillTimeoutS: 60, command: 'kinex-sim', ...config }
+  const full = { selection: 'the tasks', robot: 'arm', rounds: 2, parallel: 2, trialsPerTask: 2, newTasksPerRound: 2, trainSeeds: [1, 2], testSeeds: [8, 9], trialTimeoutS: 60, distillTimeoutS: 60, command: 'kinex-sim', ...config }
   await put(configFile(root), JSON.stringify(full))
   await createLibrary(root)
   return { root, config: full }
@@ -84,7 +84,7 @@ test('concurrent runs take the least occupied eligible GPU and reuse finished or
   await writeFile(path.join(bin, 'nvidia-smi'), '#!/bin/sh\nprintf "0, GPU-aaaa\\n1, GPU-bbbb\\n"\n', { mode: 0o755 })
   const command = `PATH=${bin} CUDA_VISIBLE_DEVICES=1,0 kinex-sim`
   const tasks = ['a', 'b', 'c', 'd']
-  const run = await scheduledRun(t, { command, tasks, tasksPerRound: 4, parallel: 4 })
+  const run = await scheduledRun(t, { command, tasks, newTasksPerRound: 4, parallel: 4 })
   const other = await scheduledRun(t, { command: `PATH=${bin} CUDA_VISIBLE_DEVICES=GPU-bbbb,GPU-aaaa kinex-sim`, tasks })
   const gpu = async job => JSON.parse(await readFile(path.join(job.directory, 'input.json'))).gpu
   const [a, b] = await Promise.all([admit(run, 'a'), admit(other, 'a')])
@@ -212,6 +212,26 @@ test('a trial of a row starts with what the one before it kept beyond its librar
   await assert.rejects(continueRow(root, 't009', last), /No trial t009 to continue/)
 })
 
+
+test('the unlock schedule skips empty rounds and keeps unfinished tasks after its last entry', async t => {
+  const run = await scheduledRun(t, { tasks: ['a', 'b', 'c', 'd'], rounds: 5, newTasksPerRound: [0, 1, 0, 2], trialsPerTask: 1 })
+  for (const [wave, tasks] of [[2, ['a']], [4, ['b', 'c']], [5, ['b', 'c']]]) {
+    const step = await next(run)
+    assert.deepEqual(step.inputs.map(input => [input.wave, input.task]), tasks.map(task => [wave, task]))
+    const first = await admit(run, tasks[0])
+    const status = renderStatus(run.root, run.config, await scan(run.root), () => true)
+    assert.match(status, /d: unopened/)
+    if (wave === 4) assert.match(status, /c: untried/)
+    await finish(first, judged(wave === 2))
+    for (const task of tasks.slice(1)) await finish(await admit(run, task), judged(false))
+    const distill = await admit(run)
+    await finish(distill, { status: 'done', version: 'L1' })
+    if (wave === 2) {
+      for (const seed of run.config.testSeeds) await finish(await admit(run, 'a'), judged(true))
+    }
+  }
+  assert.deepEqual(await next(run), { kind: 'end', reason: 'maximum rounds completed' })
+})
 
 test('each round publishes before testing, and only a full set of passing test seeds retires a task', async t => {
   const run = await scheduledRun(t, { tasks: ['a', 'b', 'c'] })

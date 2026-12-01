@@ -131,7 +131,7 @@ test('the state of a run is read from its job folders', async t => {
   await finishJob(second, { status: 'done', problems: [], version: 'L1' })
   status = await scan(root)
   assert.deepEqual(status.fresh, ['t002'])
-  const config = { tasks: ['sim/a', 'sim/b'], testSeeds: [99] }
+  const config = { tasks: ['sim/a', 'sim/b'], newTasksPerRound: 2, testSeeds: [99] }
   const text = renderStatus(root, config, status, id => id === 't003')
   assert.match(text, /Backtests passed: 0.2 tasks/)
   assert.match(text, /sim.b: pending backtest/)

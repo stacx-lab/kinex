@@ -7,7 +7,7 @@ import { writeTranscript } from "../../common/transcript.ts"
 import { distillationsDir, trialsDir, versionDir } from "./layout.ts"
 import { keep } from "./learned.ts"
 import { versions } from "./library.ts"
-import { RERUNS, type Config } from "./run.ts"
+import { RERUNS, unlockedCount, type Config } from "./run.ts"
 
 export interface TrialInput {
   /** The wave the trial belongs to; waves count from 1. */
@@ -15,7 +15,7 @@ export interface TrialInput {
   phase: "train" | "test"
   wave: number
   task: string; robot: string; library: string; seed?: number; timeoutS: number
-  /** The trial before this one in its task's row of the wave, whose kept files it starts with (Config.trialsPerWave). */
+  /** The trial before this one in its task's row of the wave, whose kept files it starts with (Config.trialsPerTask). */
   follows?: string
   /** Its place in that row, from 2; absent for a row's first trial. */
   row?: number
@@ -125,11 +125,12 @@ export function renderStatus(root: string, config: Config, status: Status, runni
   const solved = solvedTasks(status.trials, config.testSeeds)
   const lastRound = Math.max(0, ...status.trials.map(t => t.wave))
   const trained = new Set(status.trials.filter(t => t.wave === lastRound && t.phase === "train" && t.success).map(t => t.task))
-  const tasks = config.tasks.map(task => {
+  const unlocked = unlockedCount(config.newTasksPerRound, lastRound)
+  const tasks = config.tasks.map((task, index) => {
     const own = status.trials.filter(t => t.task === task)
     const backtests = own.filter(t => t.wave === lastRound && t.phase === "test")
     if (solved.has(task)) return `${task}: passed backtesting`
-    if (!own.length) return `${task}: ${config.tasks.indexOf(task) >= lastRound * config.tasksPerRound ? "unopened" : "untried"}`
+    if (!own.length) return `${task}: ${index >= unlocked ? "unopened" : "untried"}`
     if (backtests.some(t => t.status && !t.success)) return `${task}: backtest unsuccessful`
     return `${task}: ${trained.has(task) ? "pending backtest" : "unsolved"}`
   })
@@ -216,7 +217,7 @@ export async function collect(root: string, config: Config, input: DistillInput,
   simulator gave none. A sub-agent was told that the episode ends as soon as the simulator's check passes, so that one
   still running is not done, whatever its cameras show. The simulator does not announce its step limit: a sub-agent was
   told that there may be one, and the number only when an earlier trial of its task had been ended at it (prompt.md).
-${(config.trialsPerWave ?? 1) > 1 ? `- A wave gives a task still unsolved up to ${config.trialsPerWave} trials in a row, one after another until one succeeds. Each
+${(config.trialsPerTask ?? 1) > 1 ? `- A wave gives a task still unsolved up to ${config.trialsPerTask} trials in a row, one after another until one succeeds. Each
   after the first starts with what the one before it kept beyond the library (that trial's learned/), in a fresh
   conversation and a new episode, and was told so; INDEX.jsonl's \`follows\` names the trial it continued.
 ` : ""}- Every trial shipped one library version (INDEX.jsonl); L0 is the empty library.
