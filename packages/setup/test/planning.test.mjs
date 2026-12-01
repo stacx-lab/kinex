@@ -66,7 +66,7 @@ test('only task targets and ancestors advance; no global calibration gate', asyn
   assert.deepEqual(view.next, [])
   assert.equal(view.nodes.find(node => node.id === 'camera-geometry').relevance, 'deferred')
   await (await runtime.devices.load('sensor')).ready
-  assert.ok(!(await runtime.tools.call('device', { deviceID: 'sensor', action: 'read' }, { sessionID: 'task' })).isError)
+  assert.ok(!(await runtime.tools.call('device', { deviceID: 'sensor', action: 'status' }, { sessionID: 'task' })).isError)
   const result = await setup.tools.call('setup_plan', { action: 'read' }, { sessionID: 'task' })
   assert.deepEqual(JSON.parse(result.output).nodes, [])
   // The plan format stays out of the tool schema: a full read and validation errors supply it.

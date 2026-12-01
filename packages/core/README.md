@@ -46,11 +46,9 @@ finish({"sensor": sensor, "sample": sample, "frames": device("sensor").profile["
 These calls never load a device or advance time; interfaces resolve from installed
 definitions without ROS init.
 
-The model `device` tool accepts `{deviceID, action, args}`. Action is explicit.
-`devices` accepts `{calls: [...]}` and preauthorizes all valid calls before
-concurrent dispatch; results preserve order and per-entry failures. Image
-results attach PNG, JPEG, GIF or WebP files for the model. Python reaches devices only through
-`kinex.communication`.
+The model `device` tool accepts `{deviceID, action}` with action `load`, `unload`,
+`status` or `stop`; programs in exec read and command devices. Python reaches devices
+only through `kinex.communication`.
 
 For workflows a program imports `device` and `world`: a device's declared topics,
 services and actions as asyncio operations, and world time. Commands are standard ROS messages;

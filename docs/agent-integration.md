@@ -8,7 +8,7 @@ setup guidance only, and agents read device and operation descriptions from
 profiles; see [device contracts](devices.md#profiles).
 Workspace keep-out zones remain manifest data, outside robot context.
 
-`exec` is a core tool alongside direct device calls. It runs a complete program,
+`exec` is a core tool alongside the `device` lifecycle tool. It runs a complete program,
 given as source or as a file, in a fresh process, returning the printed output and
 either the JSON-ready result the program finished with or an error; an uncaught
 exception's traceback appears once, in the error. Its optional `description` is
@@ -20,11 +20,8 @@ The host's shell and file tools retain their own execution paths and permissions
 
 Tool results can carry image attachments as `{mime, data}` (base64) or
 `{mime, path}`. Hosts must forward both as image content in attachment order.
-Direct camera reads attach their PNG, JPEG, GIF or WebP image automatically; exec
-attaches only the images its program names in `finish(..., file=[...])`. A partially
-successful `devices` batch retains successful images and per-call errors, with the
-top-level error flag set only when every call failed. Hosts must inspect individual
-results without discarding the successful observations.
+exec attaches the PNG, JPEG, GIF or WebP images its program names in
+`finish(..., file=[...])`.
 
 ## Sessions and permissions
 

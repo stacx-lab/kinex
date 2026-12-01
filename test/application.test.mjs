@@ -1,4 +1,3 @@
-import {protocolCamera} from '../packages/core/test/fixtures/protocol.mjs'
 import { recordingDevices } from "../packages/core/test/fixtures/recording.mjs"
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -160,10 +159,10 @@ test('a command that outlives its session leaves no outcome and never touches it
   assert.deepEqual(notified, ['info: sensor: activating'])
 })
 
-for (const source of ['file', 'camera', 'exec']) test(`${source} images are stored as bytes and survive session resume`, async t => {
+for (const source of ['file', 'exec']) test(`${source} images are stored as bytes and survive session resume`, async t => {
   const cwd = await workspace(t)
   const fake = await fakeProvider(t, isolation.root)
-  let png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6rXcAAAAASUVORK5CYII=', 'base64')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6rXcAAAAASUVORK5CYII=', 'base64')
   const image = path.join(cwd, 'frame.png')
   const second = path.join(cwd, 'second.png')
   const secondPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=', 'base64')
@@ -175,18 +174,13 @@ for (const source of ['file', 'camera', 'exec']) test(`${source} images are stor
     await writeFile(path.join(cwd, '.kinex/tools/capture.ts'), `import { fileURLToPath } from 'node:url'
 export default { description: 'Capture test image', execute: async () => ({title:'frame',output:'frame',attachments:[{mime:'image/png',path:fileURLToPath(new URL('../../frame.png', import.meta.url))}]}) }`)
     fake.steps.push({ tool: 'capture' })
-  } else if (source === 'exec') {
+  } else {
     await seed(app.owner.runtime)
     await writeFile(image, png)
     await writeFile(second, secondPng)
     fake.steps.push({ tool: 'exec', args: {
       python: 'from kinex import finish\nfinish({"observed": True}, file=["second.png", "frame.png"])',
     } })
-  } else {
-    await seed(app.owner.runtime)
-  await protocolCamera(app.owner.runtime, cwd)
-    png = await readFile((await app.owner.runtime.devices.dispatch('camera', 'read')).filePath)
-    fake.steps.push({ tool: 'device', args: { deviceID: 'camera', action: 'read' } })
   }
   fake.steps.push({ text: 'seen' })
   await bind(app)
@@ -199,10 +193,9 @@ export default { description: 'Capture test image', execute: async () => ({title
     assert.deepEqual(imageURLs(fake.requests[1]), [secondPng, png].map(bytes => `data:image/png;base64,${bytes.toString('base64')}`))
     assert.match(JSON.stringify(fake.requests[1]), /observed/)
   }
-  if (source === 'camera') await assert.rejects(stat(path.join(cwd, '.kinex/devices/camera/out')), { code: 'ENOENT' })
   const session = app.host.session.sessionFile
   await app.dispose()
-  if (source !== 'camera') await writeFile(image, 'replaced')
+  await writeFile(image, 'replaced')
   if (source === 'exec') await rm(second)
   const resumed = await createApplication({ cwd, session, mode: 'auto' })
   t.after(() => resumed.dispose())

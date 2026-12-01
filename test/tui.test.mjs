@@ -83,7 +83,7 @@ for (const tuiMode of ['regular', 'fullscreen']) test(`real PTY ${tuiMode} keeps
   const settingsFile = path.join(isolation.root, 'config', 'agent', 'settings.json')
   await writeFile(settingsFile, JSON.stringify({ ...JSON.parse(await readFile(settingsFile, 'utf8')), tuiMode }))
   fake.steps.push(
-    { tool: 'device', args: { deviceID: 'sensor', action: 'read' } },
+    { tool: 'device', args: { deviceID: 'sensor', action: 'status' } },
     { tool: 'record', args: { action: 'start', devices: { telemetry: 2 }, instruction: 'PTY recording' } },
     { text: 'RECORDING_READY' },
   )
@@ -99,7 +99,7 @@ for (const tuiMode of ['regular', 'fullscreen']) test(`real PTY ${tuiMode} keeps
     ]) },
   })
   const text = stripTerminalSequences(stdout)
-  assert.match(text, /device read sensor/)
+  assert.match(text, /device status sensor/)
   assert.match(text, /record start telemetry=2Hz/)
   assert.match(text, /rec: pty-recording/)
   assert.ok(text.split(/\r?\n/).some(line => /time \d+s/.test(line) && line.includes('CH')), 'time must share the usage stats line')

@@ -77,7 +77,7 @@ test('a newly discovered core tool makes the entire mixed batch sequential', asy
     { name: 'bash', args: { command: 'sleep 0.15; echo READY > before.txt' } },
     { name: 'check' },
     { name: 'device', args: { deviceID: 'sensor', action: 'load' } },
-    { name: 'device', args: { deviceID: 'sensor', action: 'read' } },
+    { name: 'device', args: { deviceID: 'sensor', action: 'status' } },
   ] }, { text: 'done' })
   await app.host.session.prompt('run ordered work')
   assert.match(JSON.stringify(fake.requests[2].messages), /OBSERVED:READY/)

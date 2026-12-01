@@ -1,23 +1,29 @@
 import { z } from "zod"
 import { define } from "../tool.ts"
-import { renderReading } from "./shared.ts"
-import { callDevices, DeviceCallSchema } from "./calls.ts"
+import { noRobot, renderReading, unknownDevice } from "./shared.ts"
+import { ProfileStore } from "../../device/profile/store.ts"
+import { dispatchDevice } from "../../device/dispatch.ts"
+import { lifecycleAction } from "../../device/lifecycle.ts"
+import { stopDevice } from "../../device/stop.ts"
 import DESCRIPTION from "./device.txt"
-import { failureMetadata, renderFailure } from "../errors.ts"
 
 export const DeviceTool = define("device", {
   description: DESCRIPTION,
   recordingOrigin: "agent",
-  parameters: DeviceCallSchema.extend({
-    compact: z.boolean().default(false).describe("single-line JSON output — use in polling/sampling loops"),
+  parameters: z.strictObject({
+    deviceID: z.string().min(1),
+    action: z.enum(["load", "unload", "status", "stop"]),
   }),
-  execute: async (args, ctx) => {
-    const [result] = await callDevices([args], ctx)
-    if (!result?.ok) return { title: `device ${args.deviceID}`,
-      output: renderFailure({ error: result?.error ?? "device call failed", ...failureMetadata({ ...result }) }), isError: true }
-    const reading = { deviceID: args.deviceID,
-      data: result.attachments ? { deviceID: args.deviceID, ...result.data } : result.data, filePath: result.file }
-    const output = renderReading(reading, args.compact)
-    return { title: `${args.action} on ${args.deviceID}`, output, ...(result.attachments ? { attachments: result.attachments } : {}) }
+  execute: async ({ deviceID, action }, ctx) => {
+    if (!await ProfileStore.readManifest(ctx.directory)) return noRobot()
+    const device = await ProfileStore.readDevice(ctx.directory, deviceID)
+    if (!device) return unknownDevice(deviceID)
+    await ctx.ask({ permission: action === "status" ? "device_read" : "device_act", description: `${action} on ${device.name}` })
+    const reading = action === "load" || action === "unload"
+      ? await lifecycleAction(ctx.directory, device, action, ctx.abort)
+      : action === "stop"
+        ? await stopDevice(ctx.directory, device, ctx.abort)
+        : await dispatchDevice(ctx.directory, device, action, {}, undefined, ctx.abort)
+    return { title: `${action} on ${deviceID}`, output: renderReading(reading) }
   },
 })

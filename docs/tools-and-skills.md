@@ -14,8 +14,7 @@ built-ins complement the host's coding tools, such as shell and file editing.
 
 | Tool | Purpose |
 | --- | --- |
-| `device` | Call one device: read observations, submit commands, run inference, or load/unload it. |
-| `devices` | Call multiple devices concurrently, returning results in input order with per-call errors. |
+| `device` | Load, unload, stop or check the status of one device. Programs in `exec` read and command devices. |
 | `device_stop` | Stop a device or every loaded device with a stop operation, within declared stop scopes, and cancel running scripts that commanded a stopped device; no approval required. |
 | `profile_write` | Validate and save workspace/device facts. New devices remain unloaded. |
 | `record` | Start/stop observation capture, take snapshots and inspect recordings. Exposed to the model only when recording is enabled. |

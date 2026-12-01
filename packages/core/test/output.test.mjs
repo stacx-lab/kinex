@@ -28,7 +28,7 @@ test('optional cleanup is explicit, nonmutating and preserves meaningful falsy v
 test('device output keeps every reading field and appends the captured file', () => {
   const data = { header: { stamp: { sec: 1, nanosec: 0 } }, position: [0], velocity: [], effort: [] }
   assert.deepEqual(JSON.parse(renderReading({ data })), data)
-  assert.equal(renderReading({ data, filePath: '/tmp/frame.png' }, true), JSON.stringify({ ...data, file: '/tmp/frame.png' }))
+  assert.deepEqual(JSON.parse(renderReading({ data, filePath: '/tmp/frame.png' })), { ...data, file: '/tmp/frame.png' })
 })
 
 test('recording output cleans only optional empty annotations and bookkeeping', () => {

@@ -134,8 +134,7 @@ live in their own processes and are not affected.
 
 Each device also has a host process of its own, in Kinex Python or in the interpreter
 its profile names. It owns the device's nodes and answers the host's own calls: readiness,
-the device tool's reads, requests and commands, and `stop`, which therefore works
-whatever a program is doing.
+recording samples and `stop`, which therefore works whatever a program is doing.
 
 ## Devices in a program
 
@@ -335,8 +334,8 @@ world never advances the rest, and every task waiting on the world raises
 the wait reach the same tasks. The budget can include initialization, so it is not
 world time; Kinex reports it as supplied and never enforces it.
 
-The model sees these operations in the world's profile and may call them through the
-device tool as declared, such as `wait` with `{"seconds": 1.0}`. A world also
+The model sees these operations in the world's profile and calls them in programs,
+such as `await world.wait(1.0)`. A world also
 publishes its time on the domain's `/clock`, the ROS clock that device nodes, tf2
 history and recording follow; it is not an operation. A world has no reset: an
 episode starts with its world, and a clock that starts again, as a new simulator
