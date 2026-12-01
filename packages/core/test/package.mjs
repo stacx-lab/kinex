@@ -78,10 +78,8 @@ export async function checkCorePackage(directory, env, pack) {
       const listed = await runtime.tools.call('exec', { python: 'from kinex import device, finish; finish(device("world").describe())' }, {sessionID:'package'})
       assert.ok(!listed.isError, listed.output)
       assert.equal(JSON.parse(listed.output).result.description, 'World description')
-      const reading = await runtime.tools.call('device', { deviceID: 'world', action: 'read' }, {sessionID:'package'})
-      assert.ok(!reading.isError, reading.output)
-      const batch = await runtime.tools.call('devices', { calls: [{ deviceID: 'world', action: 'read' }] }, {sessionID:'package'})
-      assert.equal(JSON.parse(batch.output).results[0].ok, true)
+      const status = await runtime.tools.call('device', { deviceID: 'world', action: 'status' }, {sessionID:'package'})
+      assert.ok(!status.isError, status.output)
       await executeRoboticsCommand(runtime, 'unregister', 'world', context)
       await assert.rejects(stat('.kinex/devices/world'), {code:'ENOENT'})
       const python = (await runtime.context()).python.library

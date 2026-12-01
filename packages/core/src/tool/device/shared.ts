@@ -1,4 +1,3 @@
-import type { Device } from "../../device/profile/schema.ts"
 import type { DeviceReading } from "../../device/reading.ts"
 import type { Result } from "../tool.ts"
 import { formatJSON } from "../../util/json.ts"
@@ -19,14 +18,6 @@ export function unknownDevice(deviceID: string): Result {
   }
 }
 
-export function unloadedDevice(device: Device): Result {
-  return {
-    title: `device ${device.name} is unloaded`,
-    output: `device "${device.name}" is unloaded and must not be touched. Use the device tool with action="load" to activate it.`,
-    isError: true,
-  }
-}
-
-export function renderReading(reading: DeviceReading, compact = false): string {
-  return formatJSON({ ...reading.data, ...(reading.filePath ? { file: reading.filePath } : {}) }, compact)
+export function renderReading(reading: DeviceReading): string {
+  return formatJSON({ ...reading.data, ...(reading.filePath ? { file: reading.filePath } : {}) })
 }

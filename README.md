@@ -44,8 +44,9 @@ Kinex connects a coding agent to robots through three layers:
   <img src="assets/architecture-night.svg#gh-dark-mode-only" alt="Kinex architecture: the agent loads skills, runs graph programs through exec and calls devices directly; graph programs also operate devices, whose nodes exchange commands and feedback with hardware, simulators and model services." width="100%">
 </p>
 
-The agent loads skills as needed, then calls devices directly or runs Python
-programs through `exec`, and reads back their results and images. Kinex works
+The agent loads skills as needed, loads and stops devices directly and runs Python
+programs through `exec` that read and command them, and reads back their results
+and images. Kinex works
 with [simulators](#simulators) and [real robots](#real-world-robots), on its own
 or [inside Pi, Claude Code and Codex](#other-harnesses). See the
 [architecture guide](https://stacx-lab.github.io/kinex/docs/architecture/) and the

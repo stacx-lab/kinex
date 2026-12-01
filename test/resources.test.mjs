@@ -67,7 +67,7 @@ for (const mode of ['ask', 'auto']) {
       async execute(_id, _args, _signal, _update, ctx) {
         const result = await ctx.executeTool('write', { path: 'nested-written', content: 'NESTED_OK' })
         if (result.isError) return result
-        return await ctx.executeTool('device', { deviceID: 'missing', action: 'read' })
+        return await ctx.executeTool('device', { deviceID: 'missing', action: 'status' })
       }
     })`)
     const app = await createApplication({ cwd, model: 'fake/test', mode })
@@ -96,7 +96,7 @@ test('nested robotics calls retain recording attribution', async t => {
     name: 'nested_device', label: 'Nested device', description: 'Test nested robotics',
     parameters: { type: 'object', properties: {} },
     async execute(_id, _args, _signal, _update, ctx) {
-      return await ctx.executeTool('device', { deviceID: 'sensor', action: 'read' })
+      return await ctx.executeTool('device', { deviceID: 'sensor', action: 'status' })
     }
   })`)
   const app = await createApplication({ cwd, model: 'fake/test', mode: 'auto' })
@@ -107,7 +107,7 @@ test('nested robotics calls retain recording attribution', async t => {
   await recordingDevices(app.owner.runtime, cwd)
   await app.host.session.prompt('/record start telemetry=2')
   fake.steps.push({ tool: 'nested_device' }, { text: 'recorded' })
-  await app.host.session.prompt('Read sensor through a nested call')
+  await app.host.session.prompt('Check sensor through a nested call')
   await app.host.session.prompt('/record stop success checked')
   const dirs = await readdir(path.join(cwd, '.kinex/recordings'))
   const trace = JSON.parse(await readFile(path.join(cwd, '.kinex/recordings', dirs[0], 'trace.json'), 'utf8'))
@@ -119,7 +119,7 @@ test('nested robotics calls retain recording attribution', async t => {
   const id = result.nestedCalls.calls[0].id
   assert.ok(timeline.some(event => event.kind === 'tool.start' && event.callID === id))
   assert.ok(timeline.some(event => event.kind === 'tool.end' && event.callID === id))
-  assert.ok(events.some(event => event.callID === id && event.action === 'read'))
+  assert.ok(events.some(event => event.callID === id && event.action === 'status'))
   assert.match(JSON.stringify(trace), /recorded/)
 })
 

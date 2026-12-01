@@ -75,7 +75,7 @@ Keep task metadata and benchmark judges outside the agent device graph.
 
 Validate schema, imports and syntax before activation. Load through the host only
 within the authorized task scope, inspect readiness and verify the declared
-operations. Test input rejection, stop and teardown on the live interface; add or
+operations in exec. Test input rejection, stop and teardown on the live interface; add or
 run Python test suites only when necessary. Unload
 before editing node/runtime definitions, then validate and explicitly reload.
 

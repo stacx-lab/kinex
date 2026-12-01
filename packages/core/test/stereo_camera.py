@@ -100,7 +100,7 @@ class StereoFrames(unittest.IsolatedAsyncioTestCase):
 
 class DeviceCalls(unittest.IsolatedAsyncioTestCase):
     async def test_a_call_and_a_sample_take_the_operation_the_profile_declares(self):
-        """The device tool reads an operation by its profile's declaration; a sample, the first image output."""
+        """A host call reads an operation by its profile's declaration; a sample, the first image output."""
         msg = ModuleType("sensor_msgs.msg")
         msg.Image, msg.JointState = NS, type("JointState", (), {})
         ros = {"sensor_msgs": ModuleType("sensor_msgs"), "sensor_msgs.msg": msg}

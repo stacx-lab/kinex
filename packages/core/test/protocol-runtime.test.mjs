@@ -122,19 +122,19 @@ test('host startup, out-of-order results, cancellation and reload preserve opera
  assert.ok((await events(dir)).some(e=>e.action==='unload'))
 })
 
-test('batch preauthorization and validation precede dispatch',async t=>{
+test('the device tool manages lifecycle only, asking before it acts',async t=>{
  const {runtime,directory}=await fixture(t)
  const dir=await protocolDevice(runtime,directory,'sensor',{loaded:true})
  const before=(await events(dir)).length
- await assert.rejects(runtime.tools.call('devices',{calls:[{deviceID:'sensor',action:'read'},{deviceID:'sensor',action:'write'}]},
+ await assert.rejects(runtime.tools.call('device',{deviceID:'sensor',action:'stop'},
  {sessionID:'test',ask:async({permission})=>{if(permission==='device_act')throw new PermissionDeniedError(permission)}}),PermissionDeniedError)
+ for(const action of ['read','write']) {
+   const refused=await runtime.tools.call('device',{deviceID:'sensor',action},{sessionID:'test'})
+   assert.equal(refused.isError,true);assert.match(refused.output,/invalid arguments/)
+ }
  assert.equal((await events(dir)).length,before)
- const invalid=await runtime.tools.call('device',{deviceID:'sensor',action:'invented'},{sessionID:'test'})
- assert.equal(invalid.isError,true)
- assert.equal((await events(dir)).length,before)
- const batch=await runtime.tools.call('devices',{calls:[{deviceID:'sensor',action:'read'},{deviceID:'missing',action:'read'}]},{sessionID:'test'})
- const results=JSON.parse(batch.output).results
- assert.equal(results[0].ok,true);assert.equal(results[1].ok,false)
+ assert.equal(JSON.parse((await runtime.tools.call('device',{deviceID:'sensor',action:'status'},{sessionID:'test'})).output).ready,true)
+ assert.equal((await runtime.tools.call('device',{deviceID:'missing',action:'status'},{sessionID:'test'})).isError,true)
 })
 
 // io enrolls a device this way before its first command.
@@ -226,26 +226,6 @@ test('public sample and cleanup names remain ordinary declared operations',async
  const dir=await protocolDevice(runtime,directory,'sensor',{loaded:true,operations:{
    sample:outputOperation('sample'),cleanup:inputOperation('cleanup'),
  }})
- for(const action of ['sample','cleanup']) {
-   const result=await runtime.tools.call('device',{deviceID:'sensor',action},{sessionID:'test'})
-   assert.ok(!result.isError,result.output)
- }
+ for(const action of ['sample','cleanup']) await runtime.devices.dispatch('sensor',action)
  assert.deepEqual((await events(dir)).slice(-2).map(e=>e.action),['sample','cleanup'])
-})
-
-test('device reads attach PNG, JPEG, GIF and WebP captures in call order', async t => {
- const {runtime,directory}=await fixture(t)
- const images={png:'89504e470d0a1a0a',jpg:'ffd8ffe000104a46',gif:'474946383961',webp:'52494646000000005745425056503820'}
- for (const [format,bytes] of Object.entries(images)) {
-  const file=path.join(directory,`frame.${format}`)
-  await writeFile(file,Buffer.from(bytes,'hex'))
-  await protocolDevice(runtime,directory,format,{loaded:true,handler:`def dispatch(action, args, cancelled):\n    return {'file': ${JSON.stringify(file)}, 'ready': True}\n`})
- }
- await writeFile(path.join(directory,'notes.txt'),'not an image')
- await protocolDevice(runtime,directory,'text',{loaded:true,handler:`def dispatch(action, args, cancelled):\n    return {'file': ${JSON.stringify(path.join(directory,'notes.txt'))}, 'ready': True}\n`})
- const single=await runtime.tools.call('device',{deviceID:'jpg',action:'read'},{sessionID:'images'})
- assert.deepEqual(single.attachments,[{mime:'image/jpeg',path:path.join(directory,'frame.jpg')}])
- const batch=await runtime.tools.call('devices',{calls:['webp','gif','png','text'].map(deviceID=>({deviceID,action:'read'}))},{sessionID:'images'})
- assert.deepEqual(batch.attachments.map(attachment=>attachment.mime),['image/webp','image/gif','image/png'])
- assert.equal(JSON.parse(batch.output).results[3].file,path.join(directory,'notes.txt'))
 })

@@ -16,8 +16,7 @@ function summary(name: string, args: Record<string, unknown>): string[] {
   }
   if (name === "question") return [Array.isArray(args.questions) ? args.questions.map(question => string(object(question).header)).filter(Boolean).join(", ") : ""]
   if (name === "lib") return [string(args.path)]
-  if (name === "device") return [`${string(args.action) || "read"} ${string(args.deviceID)}`]
-  if (name === "devices") return [`${Array.isArray(args.calls) ? args.calls.length : 0} calls`]
+  if (name === "device") return [`${string(args.action)} ${string(args.deviceID)}`.trim()]
   if (name === "device_stop") return [string(args.deviceID) || "all"]
   if (name === "record") {
     // A device's rate, then each operation given its own: arm=10Hz camera.depth=2Hz.
@@ -133,14 +132,14 @@ function execResult(text: string, theme: Theme, expanded: boolean): string | und
 }
 
 /** What a finished call shows under its title: the exec envelope, JSON as code, or the text as it came. */
-function outcome(name: string, texts: string[], theme: Theme, options: { expanded: boolean, isError: boolean, compact?: boolean, durationMs?: number, lines?: number }): Component {
+function outcome(name: string, texts: string[], theme: Theme, options: { expanded: boolean, isError: boolean, durationMs?: number, lines?: number }): Component {
   const blocks = texts.map(block => {
     const exec = name === "exec" ? execResult(block, theme, options.expanded) : undefined
     if (exec !== undefined) return exec
     const text = clean(block)
     const value = parse(text)
     if (value === undefined) return theme.fg(options.isError ? "error" : "toolOutput", text)
-    const formatted = formatJSON(options.expanded ? value : brief(value), options.compact)
+    const formatted = formatJSON(options.expanded ? value : brief(value))
     return options.isError ? theme.fg("error", formatted) : json(formatted, theme)
   })
   const output = blocks.filter(block => stripTerminalSequences(block).trim()).join("\n")
@@ -163,7 +162,7 @@ export function toolRenderers(name: string): Pick<ToolDefinition, "renderCall" |
     },
     renderResult(result, options, theme, context) {
       return outcome(name, result.content.flatMap(block => block.type === "text" ? [block.text] : []), theme, {
-        expanded: options.expanded, isError: context.isError, compact: name === "device" && object(context.args).compact === true, durationMs: context.durationMs,
+        expanded: options.expanded, isError: context.isError, durationMs: context.durationMs,
       })
     },
   }

@@ -13,9 +13,8 @@ initTheme('dark', false)
 
 test('important tools show action and target, including streamed arguments and aliases', async () => {
   for (const [name, args, expected] of [
-    ['device', { deviceID: 'arm', action: 'write', args: { target: [1, 2] } }, 'device write arm'],
-    ['device', { deviceID: 'camera' }, 'device read camera'],
-    ['devices', { calls: [{ deviceID: 'arm' }, { deviceID: 'camera' }] }, 'devices 2 calls'],
+    ['device', { deviceID: 'arm', action: 'load' }, 'device load arm'],
+    ['device', { deviceID: 'camera' }, 'device camera'],
     ['record', { action: 'start', devices: { arm: 10, camera: 2 } }, 'record start arm=10Hz camera=2Hz'],
     ['record', { action: 'start', devices: { arm: 10, camera: { rate: 10, operations: { depth: 2 } }, wrist: { operations: { image: { rate: 5, format: 'bag' } } } } },
       'record start arm=10Hz camera=10Hz camera.depth=2Hz wrist.image=5Hz'],
@@ -26,7 +25,7 @@ test('important tools show action and target, including streamed arguments and a
     assert.doesNotThrow(() => plain(toolRenderers('record').renderCall(args, theme, context)))
   }
   assert.equal(plain(toolRenderers('unknown_custom_tool').renderCall({}, theme, context)), 'unknown_custom_tool')
-  for (const [name, args, subject] of [['exec', { file: 'scripts/inspect.py' }, 'scripts/inspect.py'], ['device', { deviceID: 'arm' }, 'read arm']]) {
+  for (const [name, args, subject] of [['exec', { file: 'scripts/inspect.py' }, 'scripts/inspect.py'], ['device', { deviceID: 'arm', action: 'status' }, 'status arm']]) {
     const colors = new Map()
     toolRenderers(name).renderCall(args, { ...theme, fg: (color, text) => { colors.set(text, color); return text } }, context)
     assert.equal(colors.get(subject), 'accent')
@@ -130,7 +129,7 @@ test('JSON is highlighted as code in results and expanded arguments, and failure
   }
   const exec = toolRenderers('exec').renderResult({ content: [{ type: 'text', text: JSON.stringify({ output: '', result: { name: 'arm', ready: true } }) }] }, { expanded: true }, theme, context)
   assert.ok(sequences(exec.render(100).join('\n')).size > 2)
-  assert.ok(sequences(toolRenderers('device').renderCall({ deviceID: 'arm', args: { target: [1, 2] } }, theme, { ...context, expanded: true }).render(100).join('\n')).size > 2)
+  assert.ok(sequences(toolRenderers('device').renderCall({ deviceID: 'arm', action: 'load' }, theme, { ...context, expanded: true }).render(100).join('\n')).size > 2)
   const colors = []
   toolRenderers('device').renderResult(result, { expanded: true }, { ...theme, fg: (color, text) => { colors.push(color); return text } }, { ...context, isError: true })
   assert.deepEqual(colors, ['error'])
@@ -174,7 +173,7 @@ test('a user command row shows the images its program attached where the termina
 test('all Kinex tools share JSON result formatting regardless of argument-summary support', () => {
   const value = { observation: { pose: { position: [1, 2, 3] } } }
   const expected = '{\n  "observation": {\n    "pose": {"position":[1,2,3]}\n  }\n}'
-  for (const name of ['devices', 'lib', 'workspace_tool']) {
+  for (const name of ['device', 'lib', 'workspace_tool']) {
     const result = { content: [{ type: 'text', text: JSON.stringify(value, null, 4) }] }
     assert.equal(plain(toolRenderers(name).renderResult(result, { expanded: true }, theme, context)).split('\n').map(line => line.trimEnd()).join('\n'), expected)
     assert.equal(plain(toolRenderers(name).renderResult({ content: [{ type: 'text', text: 'plain text result' }] }, { expanded: true }, theme, context)), 'plain text result')
@@ -183,10 +182,9 @@ test('all Kinex tools share JSON result formatting regardless of argument-summar
 
 test('tool expansion reveals arguments and results, while collapsed views bound visual lines', async t => {
   const renderers = toolRenderers('device')
-  const args = { action: 'write', deviceID: 'arm', args: { target: [0, 1, 2], duration_s: 1 } }
-  const expanded = plain(renderers.renderCall(args, theme, { ...context, expanded: true }))
-  assert.match(expanded, /"target": \[0,1,2\]/)
-  assert.match(expanded, /"duration_s": 1/)
+  const expanded = plain(renderers.renderCall({ action: 'load', deviceID: 'arm' }, theme, { ...context, expanded: true }))
+  assert.match(expanded, /"action": "load"/)
+  assert.match(expanded, /"deviceID": "arm"/)
   const narrow = renderers.renderCall({ deviceID: 'camera'.repeat(10) }, theme, context).render(20)
   assert.equal(narrow.length, 1)
   assert.ok(visibleWidth(narrow[0]) <= 20)
@@ -212,7 +210,6 @@ test('tool expansion reveals arguments and results, while collapsed views bound 
   assert.doesNotMatch(plain(renderers.renderResult(withImage, { expanded: true }, theme, { ...context, showImages: true })), /image\/png/)
   assert.equal(withImage.content.at(-1), image)
   assert.equal(plain(renderers.renderResult({ content: [{ type: 'text', text: '\x1b[2Jdriver error' }] }, { expanded: true }, theme, context)), 'driver error')
-  assert.equal(plain(renderers.renderResult({ content: [{ type: 'text', text: '{"state":{"position":[1,2]}}' }] }, { expanded: true }, theme, { ...context, args: { compact: true } })), '{"state":{"position":[1,2]}}')
 })
 
 test('recording shares the directory row and preserves every other upstream footer line', () => {
@@ -311,12 +308,9 @@ test('world time display removes float noise without changing tool data or joint
     budget: { used_s: 13788.800000000001, max_s: null }, positions: [.3359920570733036] }
   const result = { content: [{ type: 'text', text: JSON.stringify(value) }] }
   const before = structuredClone(result)
-  for (const compact of [false, true]) {
-    const component = toolRenderers('device').renderResult(result, { expanded: true }, theme,
-      { ...context, args: { compact } })
-    const displayed = component.render(1000).map(stripTerminalSequences).join('\n').trim()
-    assert.deepEqual(JSON.parse(displayed), { ...value, time_s: 13793.15, waited_s: 1,
-      budget: { used_s: 13788.8, max_s: null } })
-    assert.deepEqual(result, before)
-  }
+  const displayed = toolRenderers('device').renderResult(result, { expanded: true }, theme, context)
+    .render(1000).map(stripTerminalSequences).join('\n').trim()
+  assert.deepEqual(JSON.parse(displayed), { ...value, time_s: 13793.15, waited_s: 1,
+    budget: { used_s: 13788.8, max_s: null } })
+  assert.deepEqual(result, before)
 })
