@@ -25,16 +25,16 @@ export async function trialPython(workspace: string) {
   return PythonSettings.parse(deepMerge(global, own)["python"] ?? {})
 }
 
-// The shared environment is read-only in a worker's sandbox, so a job builds it
-// before its worker starts, taking turns with the other jobs: a ROS build is not
-// safe to run twice at once in one folder.
+// kinex-sim's workspaces use a ROS provider, whose build is not safe to run twice at
+// once in one folder and is read-only in a worker's sandbox: a job builds it before
+// its worker starts, taking turns with the other jobs.
 export async function preparePython(python: string, workspace: string, signal?: AbortSignal): Promise<unknown> {
   const settings = { python: await trialPython(workspace) }
   const release = await lock(python, { realpath: false, retries: { forever: true, maxTimeout: 2000 } })
   try {
     return await inScope(createScope({ settings }), async () => {
       const environment = await pythonEnvironment(workspace)
-      if (!environment.present) await pythonRuntime(workspace, undefined, signal)
+      if (environment.distro && !environment.present) await pythonRuntime(workspace, undefined, signal)
     })
   } finally { await release() }
 }
