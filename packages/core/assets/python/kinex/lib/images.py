@@ -2,8 +2,7 @@
 
 Images stay sensor_msgs/Image messages: pass one to finish(file=...) for the model to see
 it, or turn it into a NumPy array with image_array and parse it with NumPy or OpenCV
-(cv2), with camera_geometry mapping its pixels to rays. Reading a camera never advances
-world time.
+(cv2), with camera_geometry mapping its pixels to rays.
 """
 import numpy as np
 
