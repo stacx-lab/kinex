@@ -1,0 +1,19 @@
+# What reference/ holds
+
+- check: the gate. `reference/check` checks library/ the way the controller does before anything ships, and prints every problem; none means it may ship. It reads the library without loading or running it: it parses the Python in payload/, reports a skill or brief that names something a payload/lib/ module does not define, a module named like a builtin kinex.lib module, briefs over their length, task parts for tasks this campaign does not have, rows in memory/rows/ that are not JSON objects, and a memory/schedule.json that is not `{"next": [...], "hold": [...]}` of this campaign's tasks.
+- tasks.json: the campaign's task ids, which name the task parts payload/tasks/<task>/.
+- kinex-core.md: what a worker can do in its environment. It is a Kinex session in a robot workspace: the device tools, `exec` for Python programs, the `lib` tool that browses the function library, and the host's shell and file tools.
+- python-kinex/: the Python package a worker's code imports as `kinex`, the same source the worker runs. `__init__.py` documents what a program can use, `device.py` the object `device(name)` gives, `world.py` the `world` object's time and waits, `values.py` the forms values take, and `lib/` the builtin library modules, each a complete example of a library module. Code written for a worker can be run offline against a stub of this package.
+- workspace/: the robot workspace every worker starts in, as its `.kinex/` folder holds it: `workspace.yaml` and `devices/<device>/`, whose `profile.yaml` names the device's operations with their types and units. They are the same in every trial.
+
+How a worker runs code:
+
+- `exec` runs one complete Python program, given as source or as a file (saved programs go in `.kinex/programs/`). The program imports what it uses from `kinex`, runs its own `asyncio.run(main())` and ends with `finish(result, file=None)`: `result` is JSON data and `file` names the images to show. Without `finish` the result is null; an uncaught exception is the failure.
+- `.kinex/lib/` in a worker's workspace is a root of the `kinex.lib` package: `.kinex/lib/grasp.py` is imported as `from kinex.lib.grasp import pick` or called as `lib.grasp.pick(...)`, never as `import grasp`, which fails. Library functions take device names and reach a device with `device(name)`, imported from `kinex`. The `lib` tool shows a module's docstring and a function's signature and docstring: that is how a worker finds them.
+
+A library is installed into the worker's workspace as it is, so it uses Kinex's own formats:
+
+- A skill is `skills/<name>/SKILL.md`: a frontmatter block (`---`, then `name: <name>` and `description: <one line>`, then `---`) followed by the text. Both keys are required.
+- `lib/` is installed as `.kinex/lib/`, `programs/` as `.kinex/programs/`, `skills/` as `.kinex/skills/`; a task part's folders are installed over them for that task's trials.
+- `tools/` holds only `.ts` or `.js` files, each a tool definition for the host; Kinex has no Python tools. Python code belongs in `lib/`.
+- `brief.md` is plain text, appended to the worker's instructions.

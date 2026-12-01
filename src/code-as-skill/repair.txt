@@ -1,0 +1,5 @@
+The controller ran the gate on your library and it did not pass, so nothing has shipped yet: the trials are waiting for it. Gate output:
+
+[[PROBLEMS]]
+
+This turn is short: it ends at [[DEADLINE]]. Your library and notes/ are as you left them. Fix exactly what the gate names, run `reference/check` until it prints no problems, add one line to library/memory/CHANGES.md, and end the session. Do not redo the analysis.

@@ -1,0 +1,147 @@
+# Self-improvement: `kinex code-as-skill`
+
+`kinex code-as-skill run campaign.json` practises simulated tasks and distills
+what the attempts teach into a library of skills and `kinex.lib` code that later
+attempts start from. The command's process is the campaign's loop, rsi's H13
+controller in code, with no model in it. It starts two kinds of children, both
+stock headless Kinex sessions (`kinex run --yolo`) in a sandbox:
+
+```
+kinex code-as-skill run campaign.json   the driver
+ ├─ trial t0042       one task, up to N episodes in order, until the first success
+ └─ principal p0003   while no trial practises: distills the records into the next version
+      └─ helpers      pi-subagents `delegate`, loaded by the principal's workspace alone
+```
+
+No other Kinex session gains a tool, command or context from it.
+
+| Command | Effect |
+| --- | --- |
+| `kinex code-as-skill run <campaign.json>` | Run the campaign until it ends; run it again to continue it. |
+| `kinex code-as-skill status [folder]` | Tasks solved, episodes, cost, versions and principals. |
+| `kinex code-as-skill stop [folder] [--jobs]` | Stop the driver; with `--jobs`, its trials and principal too. |
+| `kinex code-as-skill check <library> [--tasks <json>] [--python <dir>]` | The gate, as the controller runs it. |
+
+## campaign.json
+
+A campaign is the folder of its `campaign.json`. Only `tasks`, `worker.model`
+and `principal.model` are required.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `tasks` | | kinex-sim task ids, all on one robot; batches open in this order |
+| `episodes.perTrial` | 3 | episodes a trial runs at most; it stops at its first success |
+| `episodes.seeds` | `[0]` | episode k starts from `seeds[k]`, cyclically |
+| `worker.model`, `.thinking`, `.timeoutS` | 3600 s | the workers' model and wall time per episode |
+| `principal.model`, `.thinking`, `.hours`, `.helpers` | 2.5 h, 8 | the principal's model, session length and helpers at once |
+| `sim.command` | `kinex-sim` | how kinex-sim is run: `NAME=value` words, then the program |
+| `sim.launch` | `[]` | more `kinex-sim launch` options, one word each |
+| `sim.gpus` | what nvidia-smi lists | CUDA devices the simulators share |
+| `sim.rampS` | 45 | seconds between trial starts |
+| `capacity` | one per GPU | trials at once |
+| `policy.maxAttempts` | 1 | trials per task under one version |
+| `policy.batches` | all at once | sizes of the first batches of tasks |
+| `policy.maxEpisodes`, `.maxVersions`, `.deadline` | none | budgets: past one, nothing new starts |
+| `policy.cycleS` | 30 | seconds between the loop's cycles |
+| `evaluation.tasks`, `.seeds` | none | tasks every version is also scored on, global library only |
+
+```json
+{"tasks": ["robodojo/stack-bowls", "robodojo/stack-blocks"],
+ "worker": {"model": "openai-codex/gpt-6.2-astra", "thinking": "high", "timeoutS": 1200},
+ "principal": {"model": "openai-codex/gpt-6.2-astra", "thinking": "xhigh", "hours": 2.5},
+ "episodes": {"perTrial": 2, "seeds": [0, 1]}, "sim": {"gpus": ["2", "3"]},
+ "policy": {"maxEpisodes": 300}, "evaluation": {"tasks": ["robodojo/stack-blocks-random"], "seeds": [91]}}
+```
+
+## The loop
+
+Each cycle reads the campaign folder, decides and starts jobs. A task is solved
+once any practice trial of it succeeded. With `policy.batches` first trials open
+in batches, in the order of `tasks` unless the principal wrote one in
+`memory/schedule.json` (`next`), each batch once the library was distilled since
+the last one opened; `hold` skips tasks the version that session wrote adds
+nothing for (each session writes its own schedule). Every open, unsolved task
+gets `maxAttempts` trials with the newest version, at most `capacity` at once,
+one start every `sim.rampS` seconds, each simulator on the least occupied GPU.
+
+A trial that leaves no verdict is not counted: its simulator or sandbox failed,
+or its worker's conversation ended on a failed model call, such as a rate limit,
+which says nothing of the task. Its task is tried again after a minute, then two,
+twice at most in one run of the driver; running the campaign again retries
+afresh, so a stop or an outage does not use a task up.
+
+When every open task has reported under the newest version and no practice
+trial runs or waits to start, a principal reads every scored trial. If its
+session ends normally and its library passes the gate, the library is published
+as the next version; a library the gate refuses gets two short repair turns in
+the same conversation, and a failed session is retried twice. With
+`evaluation`, every version is also scored once on those tasks with its global
+library only; this counts towards `maxEpisodes`, but never decides what is
+solved and never reaches a principal. Past `maxEpisodes`, `maxVersions` or
+`deadline` nothing new starts. The campaign ends when nothing runs and nothing
+more can start: every task solved, a budget or the deadline reached, or stalled.
+Running it again after raising a budget continues it.
+
+## Trials
+
+Episode k of a trial is a fresh `kinex-sim launch` (stepped, early-stopping, its
+own ROS domain) on its seed, exported into a fresh workspace, with a fresh
+conversation that starts once the simulator has begun the episode. The version's
+payload is installed as Kinex content (`.kinex/skills`, `lib`, `programs`,
+`tools`, the task's own part over them), what the previous episode left carries
+over, and the brief is appended to the prompt. A worker ends its reply with a
+`## For the library` memo. The trial's record holds each episode's transcript and
+verdict, the memos, and what the worker kept beyond what it was given.
+
+## Principals
+
+A principal works in its own folder: `runs/` (copies of the records, with
+`INDEX.jsonl`, `TASKS.md` and `PROTOCOL.md`), `reference/` (Kinex's reference,
+the `kinex` Python package, the robot workspace and `reference/check`, the
+gate), `library/` (the newest version: `payload/` ships, `memory/` is the
+principal's) and `notes/`. Its prompt is H13's distillation prior with Kinex's
+folder names; it is told to leave `runs/` and `reference/` as they are, which are
+its own copies.
+
+## The gate
+
+`kinex code-as-skill check <library>` reads the library without loading or
+running it. It reports, for the global payload and each task's part as a worker
+would see them: skill frontmatter and unique names (a task's skill may replace a
+global one), only `.ts`/`.js` in `tools/`, a `lib/` module named like a builtin
+`kinex.lib` module (setup's included), Python that does not parse, a skill or
+brief naming what its `lib/` module does not define, a brief over 15 lines (a
+task brief over 10), a task part or schedule entry for a task the campaign lacks
+(with `--tasks`), and rows in `memory/rows/` that are not JSON objects.
+Versions `V0`, `V1`, … are published by renaming a complete staging folder and
+never change.
+
+## Isolation
+
+Children run only in a sandbox built from an empty root: bubblewrap's, or a
+Docker container's where bubblewrap cannot run. A child sees the system, Node,
+Kinex, the campaign's shared Python environment (read-only) and Kinex's
+configuration, and writes its workspace and record. kinex-sim runs outside, in
+the trial's own process, so a worker can neither stop its simulator nor change
+its verdict; a trial's lease names its running episode, which the driver stops
+if the trial dies first.
+
+The sandbox does not isolate everything:
+
+- A child writes Kinex's agent folders, where it refreshes the credentials under
+  the lock every Kinex process shares; it can also change the settings,
+  extensions and skills there that later sessions load.
+- A child inherits the driver's environment, and can read the credentials it
+  uses.
+- A child shares the host's network, which DDS and the model API need: the
+  internet and other trials' ROS domains are reachable.
+
+Start a driver from a shell without secrets you would not give the model.
+
+## The campaign folder
+
+`state.json`, `driver.log`, `driver.pid`, `curve.jsonl` (episodes against tasks
+solved), `libraries/V<n>/`, `trials/t<n>/`, `principals/p<n>/` and the shared
+`python/`. Jobs are detached processes: a stopped driver leaves them running and
+adopts them when run again; `stop --jobs` ends them too, and a stopped job leaves
+no result. The driver removes the container of a job that was killed.
