@@ -2,7 +2,7 @@ The user asks for a code-as-skill run: $REQUEST
 
 Resolve their requested tasks in order with kinex-sim tasks list --json, using their simulator command and launch options. All tasks share one robot. Ask the user for every missing choice together: tasks, training seeds, separate test seeds, maximum parallel tasks, sequential trials per task per round, new tasks per round, maximum rounds, and whether the distiller continues its conversation.
 
-Use a positive integer for a fixed number of new tasks per round, or a list of nonnegative counts in round order. A zero or an omitted trailing round unlocks no new tasks. Previously unlocked tasks that still need a passing backtest remain eligible.
+Use a positive integer for a fixed number of new tasks per round, or a list of nonnegative counts in round order. A zero unlocks no new tasks in that round. The first round after the list ends unlocks every remaining task. Previously unlocked tasks that still need a passing backtest remain eligible.
 
 Before writing the plan, establish which GPUs the simulator may use (one device, a comma-separated pool, or inherit the launch environment), and which kinex-sim --config to use (a named configuration, or the simulator default). Ask for whichever is missing with the other questions and wait for the answer. Count explicit defaults and settings already supplied in the simulator command or launch arguments as answers.
 

@@ -213,14 +213,14 @@ test('a trial of a row starts with what the one before it kept beyond its librar
 })
 
 
-test('the unlock schedule skips empty rounds and keeps unfinished tasks after its last entry', async t => {
-  const run = await scheduledRun(t, { tasks: ['a', 'b', 'c', 'd'], rounds: 5, newTasksPerRound: [0, 1, 0, 2], trialsPerTask: 1 })
-  for (const [wave, tasks] of [[2, ['a']], [4, ['b', 'c']], [5, ['b', 'c']]]) {
+test('the first round after the unlock list includes all remaining and unfinished tasks', async t => {
+  const run = await scheduledRun(t, { tasks: ['a', 'b', 'c', 'd', 'e'], parallel: 4, rounds: 5, newTasksPerRound: [0, 1, 0, 2], trialsPerTask: 1 })
+  for (const [wave, tasks] of [[2, ['a']], [4, ['b', 'c']], [5, ['b', 'c', 'd', 'e']]]) {
     const step = await next(run)
     assert.deepEqual(step.inputs.map(input => [input.wave, input.task]), tasks.map(task => [wave, task]))
     const first = await admit(run, tasks[0])
     const status = renderStatus(run.root, run.config, await scan(run.root), () => true)
-    assert.match(status, /d: unopened/)
+    assert.match(status, wave === 5 ? /d: untried/ : /d: unopened/)
     if (wave === 4) assert.match(status, /c: untried/)
     await finish(first, judged(wave === 2))
     for (const task of tasks.slice(1)) await finish(await admit(run, task), judged(false))
@@ -231,6 +231,14 @@ test('the unlock schedule skips empty rounds and keeps unfinished tasks after it
     }
   }
   assert.deepEqual(await next(run), { kind: 'end', reason: 'maximum rounds completed' })
+})
+
+test('a final zero delays unlocking until the next round within the round limit', async t => {
+  const config = { tasks: ['a', 'b'], newTasksPerRound: [0] }
+  const capped = await scheduledRun(t, { ...config, rounds: 1 })
+  assert.deepEqual(await next(capped), { kind: 'end', reason: 'maximum rounds completed' })
+  const run = await scheduledRun(t, { ...config, rounds: 2 })
+  assert.deepEqual((await next(run)).inputs.map(t => [t.wave, t.task]), [[2, 'a'], [2, 'b']])
 })
 
 test('each round publishes before testing, and only a full set of passing test seeds retires a task', async t => {

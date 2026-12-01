@@ -7,7 +7,7 @@ import { writeTranscript } from "../../common/transcript.ts"
 import { distillationsDir, trialsDir, versionDir } from "./layout.ts"
 import { keep } from "./learned.ts"
 import { versions } from "./library.ts"
-import { RERUNS, unlockedCount, type Config } from "./run.ts"
+import { RERUNS, unlockedTasks, type Config } from "./run.ts"
 
 export interface TrialInput {
   /** The wave the trial belongs to; waves count from 1. */
@@ -125,7 +125,7 @@ export function renderStatus(root: string, config: Config, status: Status, runni
   const solved = solvedTasks(status.trials, config.testSeeds)
   const lastRound = Math.max(0, ...status.trials.map(t => t.wave))
   const trained = new Set(status.trials.filter(t => t.wave === lastRound && t.phase === "train" && t.success).map(t => t.task))
-  const unlocked = unlockedCount(config.newTasksPerRound, lastRound)
+  const unlocked = unlockedTasks(config, lastRound).length
   const tasks = config.tasks.map((task, index) => {
     const own = status.trials.filter(t => t.task === task)
     const backtests = own.filter(t => t.wave === lastRound && t.phase === "test")

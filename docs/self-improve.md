@@ -35,7 +35,7 @@ See the [plan format and commands](../packages/self-improve/README.md).
 ## Practice, distillation and backtesting
 
 `newTasksPerRound` unlocks tasks in plan order. A number applies to every round. A list gives
-one count per round, with zero new tasks after its last entry. Each round includes every previously unlocked task
+one count per round. The first round after its last entry unlocks all remaining tasks. Each round includes every previously unlocked task
 that has yet to pass backtesting. At most `parallel` tasks run at once. Within a task the worker
 tries up to `trialsPerTask` episodes in sequence. Each judged practice attempt advances that task's
 training seed cyclically. Each starts a fresh conversation and inherits the preceding attempt's

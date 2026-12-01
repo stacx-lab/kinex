@@ -33,8 +33,10 @@ const currentRun = ({ root, config }: Run): Run => ({ root, config: renameLegacy
 export const loadRun = (kinex: string, name?: string) => openRun<Config>(kinex, STRATEGY, name).then(currentRun)
 export const loadRunAt = (root: string) => openRunAt<Config>(root).then(currentRun)
 
-export function unlockedCount(schedule: Config["newTasksPerRound"], round: number): number {
-  return Array.isArray(schedule) ? schedule.slice(0, round).reduce((total, count) => total + count, 0) : round * schedule
+export function unlockedTasks({ tasks, newTasksPerRound }: Config, round: number): string[] {
+  if (typeof newTasksPerRound === "number") return tasks.slice(0, round * newTasksPerRound)
+  if (round > newTasksPerRound.length) return tasks
+  return tasks.slice(0, newTasksPerRound.slice(0, round).reduce((total, count) => total + count, 0))
 }
 
 export async function createRun(kinex: string, config: Config): Promise<Run> {

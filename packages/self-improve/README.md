@@ -8,7 +8,7 @@ same driver. To start directly from a saved file use `/code-as-skill start --pla
 
 ```json
 {
-  "tasks": ["robocasa/close-cabinet", "robocasa/close-drawer"],
+  "tasks": ["robocasa/close-cabinet", "robocasa/close-drawer", "robocasa/open-drawer"],
   "trainSeeds": [11, 12],
   "testSeeds": [91, 92],
   "parallel": 2,
@@ -23,7 +23,7 @@ All fields above are required. Task IDs come from `kinex-sim tasks list --json` 
 use one robot. Training and test seed groups are nonempty and disjoint. Tasks unlock in
 the listed order. Set `newTasksPerRound` to a positive integer for a fixed count or a list of
 nonnegative counts starting with round 1. In the example, rounds 1 and 3 each unlock one task.
-Rounds 2 and 4 unlock none. Previously unlocked tasks remain eligible until they pass backtesting.
+Round 2 unlocks none. Round 4 unlocks all remaining tasks. Previously unlocked tasks remain eligible until they pass backtesting.
 Each task gets up to `trialsPerTask` practice episodes that round. `parallel` limits concurrent tasks in practice and backtesting.
 A passing backtest needs every test seed to succeed using the same round's distilled library.
 In the TUI the main session distills each round, with helpers shown beside the workers in Pi’s

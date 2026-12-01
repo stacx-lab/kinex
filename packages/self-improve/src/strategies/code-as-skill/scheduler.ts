@@ -6,7 +6,7 @@ import { Refused, alone, live as liveIn } from "../../common/schedule.ts"
 import { openDistillation } from "./distill.ts"
 import { distillationsDir, trialsDir, wavesDir } from "./layout.ts"
 import { scan, solvedTasks, stepLimits, type Status, type TrialInput, type TrialView } from "./records.ts"
-import { RERUNS, RETRIES, unlockedCount, type Config, type Run } from "./run.ts"
+import { RERUNS, RETRIES, unlockedTasks, type Config, type Run } from "./run.ts"
 
 export const jobFolders = (root: string) => [trialsDir(root), distillationsDir(root)]
 export const live = (root: string) => liveIn(jobFolders(root))
@@ -74,18 +74,12 @@ async function decide(run: Run): Promise<Step> {
     }
     if (solved.size === config.tasks.length) return { kind: "end", reason: "every task passed backtesting" }
   }
-  const schedule = config.newTasksPerRound
-  const previous = wave ? wave.wave : 0
-  let unlocked = unlockedCount(schedule, previous)
-  for (let number = previous + 1; number <= config.rounds; number++) {
-    unlocked += typeof schedule === "number" ? schedule : schedule[number - 1] ?? 0
-    const tasks = config.tasks.slice(0, unlocked).filter(task => !solved.has(task))
-    if (tasks.length) {
-      const opening = { wave: number, tasks, library: status.versions.at(-1)! }
-      await writeJson(path.join(folder, `w${String(number).padStart(3, "0")}.json`), opening)
-      return decide(run)
-    }
-    if (Array.isArray(schedule) && number >= schedule.length) return { kind: "end", reason: "no more tasks scheduled" }
+  for (let number = wave ? wave.wave + 1 : 1; number <= config.rounds; number++) {
+    const tasks = unlockedTasks(config, number).filter(task => !solved.has(task))
+    if (!tasks.length) continue
+    const opening = { wave: number, tasks, library: status.versions.at(-1)! }
+    await writeJson(path.join(folder, `w${String(number).padStart(3, "0")}.json`), opening)
+    return decide(run)
   }
   return { kind: "end", reason: "maximum rounds completed" }
 }
