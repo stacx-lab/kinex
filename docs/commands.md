@@ -134,8 +134,9 @@ kinex -p --record "left_arm=10 head_camera=2" \
   "Inspect the RoboTwin scene and describe the block and target pad."
 ```
 
-`kinex code-as-skill run` is a self-improvement campaign's loop; `status`, `stop`
-and `check` inspect it, stop it and gate a library. See
+`kinex code-as-skill run` is a self-improvement campaign's loop, kept in the
+workspace's `.kinex/code-as-skill/`; `status`, `stop`, `install` and `check` inspect
+it, stop it, install a library version into the workspace and gate a library. See
 [self-improvement](code-as-skill.md).
 
 See [device contracts](devices.md), [recording](agent-integration.md#recording) and

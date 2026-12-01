@@ -1,0 +1,53 @@
+"""The one place a campaign starts a model: a stock headless `kinex run` in a sandbox,
+recorded in its own folder (prompt.md, session.jsonl, output.log). A worker starts no
+sub-agents. A principal's helpers keep their sessions beside its own, so a principal may
+write its whole record folder."""
+import os
+import time
+from dataclasses import dataclass
+
+from jobs import run_group, sessions
+from sandbox import KINEX, NODE, containers_of, remove_containers, sandboxed
+
+
+@dataclass
+class Exit:
+    status: str  # done, timeout or error
+    code: int | None
+    wall_s: int
+
+
+def run_session(role, agent, cwd, record, prompt, deadline, sandbox, python, resume=False):
+    """Runs the child to its end or its deadline; a child stopped with its job raises Stopped, since it ended nothing.
+    `cwd` is the only folder it writes besides its record; `python` the campaign's shared environment, which it reads."""
+    record.mkdir(parents=True, exist_ok=True)
+    session = record / "session.jsonl"
+    if not resume:
+        (record / "prompt.md").write_text(prompt)
+        session.write_text("")
+    argv = [NODE, KINEX, "run", "--yolo", "--model", agent.model, *(["--thinking", agent.thinking] if agent.thinking else []),
+            "--session", session, "--", prompt]
+    # ROS_HOME and ROS_LOG_DIR name host folders the sandbox lacks: without them ROS logs in the sandbox's ~/.ros.
+    # A child is a session of its own, not a sub-agent of whatever started the driver; a principal's helpers start none.
+    env = {name: value for name, value in os.environ.items() if name not in ("ROS_HOME", "ROS_LOG_DIR") and not name.startswith("PI_SUBAGENT")}
+    env["PI_SUBAGENT_MAX_DEPTH"] = "1" if role == "principal" else "0"
+    # A container is named after this job's process, so that the driver can remove it if the job is killed.
+    name = f"{containers_of(os.getpid())}{time.time_ns() // 1_000_000}" if sandbox == "docker" else None
+    own = [cwd, record if role == "principal" else session]
+    started = time.time()
+    with open(record / "output.log", "ab") as log:
+        try:
+            code = run_group(sandboxed(sandbox, argv, cwd, own, python, name, env), deadline, cwd=cwd, env=env, stdout=log, stderr=log)
+        finally:
+            if name:
+                remove_containers(name)
+    return Exit("timeout" if code is None else "done" if code == 0 else "error", code, round(time.time() - started))
+
+
+def model_error(record):
+    """The error a child's conversation ended on when its last model call failed, a rate limit say; Pi has retried it already."""
+    replies = [entry["message"] for entry in sessions(record / "session.jsonl")
+               if entry.get("type") == "message" and (entry.get("message") or {}).get("role") == "assistant"]
+    if not replies or replies[-1].get("stopReason") != "error":
+        return None
+    return replies[-1].get("errorMessage") or "the model call failed"

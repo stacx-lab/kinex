@@ -15,17 +15,29 @@ kinex code-as-skill run campaign.json   the driver
 
 No other Kinex session gains a tool, command or context from it.
 
+The command is a Python program, `src/code-as-skill/campaign.py` with its sibling
+modules and prompts (Python 3.10 or later, standard library only). `kinex
+code-as-skill` becomes the `python3` on `PATH`, and its children run Kinex on the
+Node that `kinex` ran on; edits to it need no build. Building the
+Kinex Python environment that trials share is core's work, so it stays in Kinex:
+before each worker starts, the trial runs `kinex code-as-skill prepare-python
+<workspace>`.
+
 | Command | Effect |
 | --- | --- |
 | `kinex code-as-skill run <campaign.json>` | Run the campaign until it ends; run it again to continue it. |
-| `kinex code-as-skill status [folder]` | Tasks solved, episodes, cost, versions and principals. |
-| `kinex code-as-skill stop [folder] [--jobs]` | Stop the driver; with `--jobs`, its trials and principal too. |
+| `kinex code-as-skill status` | Tasks solved, episodes, cost, versions and principals. |
+| `kinex code-as-skill stop [--jobs]` | Stop the driver; with `--jobs`, its trials and principal too. |
+| `kinex code-as-skill install <version> [--task <id>]` | Install a version into the workspace, as a trial ships it. |
 | `kinex code-as-skill check <library> [--tasks <json>] [--python <dir>]` | The gate, as the controller runs it. |
 
 ## campaign.json
 
-A campaign is the folder of its `campaign.json`. Only `tasks`, `worker.model`
-and `principal.model` are required.
+A campaign belongs to the Kinex workspace it runs in: the nearest folder with a
+`.kinex`, as Kinex finds it, else the current one. Every command acts on that
+workspace's campaign. `run` keeps a copy of the `campaign.json` it was given, so
+running again with an edited one changes the campaign. Only `tasks`,
+`worker.model` and `principal.model` are required.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -55,7 +67,7 @@ and `principal.model` are required.
 
 ## The loop
 
-Each cycle reads the campaign folder, decides and starts jobs. A task is solved
+Each cycle reads the campaign's files, decides and starts jobs. A task is solved
 once any practice trial of it succeeded. With `policy.batches` first trials open
 in batches, in the order of `tasks` unless the principal wrote one in
 `memory/schedule.json` (`next`), each batch once the library was distilled since
@@ -120,7 +132,7 @@ never change.
 
 Children run only in a sandbox built from an empty root: bubblewrap's, or a
 Docker container's where bubblewrap cannot run. A child sees the system, Node,
-Kinex, the campaign's shared Python environment (read-only) and Kinex's
+Python, Kinex, the campaign's shared Python environment (read-only) and Kinex's
 configuration, and writes its workspace and record. kinex-sim runs outside, in
 the trial's own process, so a worker can neither stop its simulator nor change
 its verdict; a trial's lease names its running episode, which the driver stops
@@ -138,10 +150,25 @@ The sandbox does not isolate everything:
 
 Start a driver from a shell without secrets you would not give the model.
 
-## The campaign folder
+## Installing a version
 
-`state.json`, `driver.log`, `driver.pid`, `curve.jsonl` (episodes against tasks
-solved), `libraries/V<n>/`, `trials/t<n>/`, `principals/p<n>/` and the shared
-`python/`. Jobs are detached processes: a stopped driver leaves them running and
+`kinex code-as-skill install V<n>` copies the version's `payload/` `skills/`,
+`lib/`, `programs/` and `tools/` into the workspace's `.kinex/`, the way a trial
+receives them. With `--task <id>`, it also copies that task's own part over them;
+without it, only the global payload is installed, as in an evaluation. Files of the
+same name are replaced, and files that an earlier install left are kept. Kinex does
+not load a brief. Workers had the brief in their prompt, so `install` prints it.
+
+## The campaign's files
+
+Everything is in the workspace's `.kinex/code-as-skill/`:
+- `campaign.json` (as the last `run` started) and `state.json`;
+- `driver.log`;
+- `driver.pid`, which the running driver holds locked;
+- `curve.jsonl` (episodes against tasks solved);
+- `libraries/V<n>/`, `trials/t<n>/`, `principals/p<n>/`;
+- the shared `python/`.
+
+Jobs are detached processes: a stopped driver leaves them running and
 adopts them when run again; `stop --jobs` ends them too, and a stopped job leaves
 no result. The driver removes the container of a job that was killed.

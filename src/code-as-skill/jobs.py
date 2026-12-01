@@ -1,0 +1,226 @@
+"""A campaign keeps everything in its workspace's .kinex/code-as-skill/:
+  campaign.json (as its last run started)  state.json  driver.log  driver.pid (its one driver)  curve.jsonl
+  libraries/V<n>/   published versions, never edited
+  trials/t<n>/      input.json claim.json result.json job.log, e<k>/ per episode, record/
+  principals/p<n>/  input.json claim.json result.json job.log, workspace/, record/
+  python/           the Kinex Python environment every child shares
+
+A job is one detached process doing one trial or one principal session in a folder of
+its own: the driver writes input.json and starts it, claim.json names its process, and
+result.json, written once, marks it finished. A job without a result whose process is
+gone was abandoned. Jobs outlive the driver and share state with it only through files:
+a JSON file is either absent or complete, and a folder is reserved by creating it."""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+CAMPAIGN = Path(__file__).with_name("campaign.py")
+
+
+def campaign_layout(folder):
+    root = Path(folder).resolve()
+    return SimpleNamespace(dir=root, config=root / "campaign.json", state=root / "state.json", log=root / "driver.log",
+                           curve=root / "curve.jsonl", pid=root / "driver.pid", libraries=root / "libraries",
+                           trials=root / "trials", principals=root / "principals", python=root / "python")
+
+
+def now(at=None):
+    """`at` (now when None) as Kinex stamps time: 2026-12-01T07:00:26.123Z."""
+    return datetime.fromtimestamp(time.time() if at is None else at, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def seconds(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+
+def entries(folder):
+    return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+
+def read_json(file):
+    return json.loads(Path(file).read_text()) if os.path.exists(file) else None
+
+
+def write_json(file, value):
+    file = Path(file)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    temporary = file.with_name(f"{file.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+    temporary.replace(file)
+
+
+def last_line(file):
+    return (Path(file).read_text().strip().split("\n") if os.path.exists(file) else [""])[-1]
+
+
+def copy(source, target, ignore=None):
+    """Copies a file or a folder, over what `target` holds; links stay links."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_dir() and not source.is_symlink():
+        shutil.copytree(source, target, symlinks=True, ignore=ignore, dirs_exist_ok=True)
+    else:
+        shutil.copy2(source, target, follow_symlinks=False)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except ProcessLookupError:
+        return False
+    return True
+
+
+# Stopping. The driver and each job stop on SIGTERM or SIGINT: a job kills the process
+# groups it runs (its session, Kinex's Python preparation) and raises Stopped where it
+# next looks, so that a stopped job ends what it started and leaves no result.
+STOP = threading.Event()
+_groups = set()
+
+
+class Stopped(BaseException):
+    """The job was stopped."""
+
+
+def on_stop():
+    """A first SIGTERM or SIGINT stops this process in order; a second one ends it at once."""
+    def stop(*_):
+        STOP.set()
+        for number in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(number, signal.SIG_DFL)
+        for group in list(_groups):
+            _kill(group, signal.SIGTERM)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, stop)
+
+
+def raise_if_stopped():
+    if STOP.is_set():
+        raise Stopped
+
+
+def _kill(group, number):
+    try:
+        os.killpg(group, number)
+    except ProcessLookupError:
+        pass
+
+
+def run_group(argv, deadline=None, **options):
+    """Runs `argv` in a process group of its own; returns its exit code, or None when it ran past `deadline`."""
+    raise_if_stopped()
+    child = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, **options)
+    _groups.add(child.pid)
+    try:
+        code = child.wait(None if deadline is None else max(0, deadline - time.time()))
+    except subprocess.TimeoutExpired:
+        code = None
+    finally:
+        if child.poll() is None or STOP.is_set():
+            _kill(child.pid, signal.SIGTERM)
+            try:
+                child.wait(1)
+            except subprocess.TimeoutExpired:
+                _kill(child.pid, signal.SIGKILL)
+                child.wait()
+        _groups.discard(child.pid)
+    raise_if_stopped()
+    return code
+
+
+@dataclass
+class Job:
+    id: str
+    dir: Path
+    input: dict
+    claim: dict | None
+    result: dict | None
+    state: str  # running, finished or abandoned
+
+
+# The jobs this driver started: they are reaped, or a finished one would look alive.
+_started = []
+
+
+def jobs_in(folder):
+    _started[:] = [child for child in _started if child.poll() is None]
+    jobs = []
+    for id in entries(folder):
+        dir = Path(folder) / id
+        input = read_json(dir / "input.json")
+        if input is None:
+            continue
+        claim, result = read_json(dir / "claim.json"), read_json(dir / "result.json")
+        jobs.append(Job(id, dir, input, claim, result, "finished" if result else "running" if claim and alive(claim["pid"]) else "abandoned"))
+    return jobs
+
+
+def reserve(folder, prefix):
+    """Reserves `<prefix><n>` in `folder` by creating it, so two openers never share an id."""
+    folder.mkdir(parents=True, exist_ok=True)
+    number = len(entries(folder)) + 1
+    while True:
+        try:
+            (folder / f"{prefix}{number:04d}").mkdir()
+            return folder / f"{prefix}{number:04d}"
+        except FileExistsError:
+            number += 1
+
+
+def start_job(folder, prefix, input):
+    """Opens a job folder and starts its process (campaign.py job) in a session of its own."""
+    dir = reserve(folder, prefix)
+    write_json(dir / "input.json", input)
+    with open(dir / "job.log", "a") as log:
+        child = subprocess.Popen([sys.executable, CAMPAIGN, "job", dir], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    _started.append(child)
+    write_json(dir / "claim.json", {"pid": child.pid, "startedAt": now()})
+    return dir
+
+
+def stop_job(job):
+    """Asks a running job to stop: its process ends its session and stops its simulator itself."""
+    if job.state != "running" or not job.claim:
+        return False
+    os.kill(job.claim["pid"], signal.SIGTERM)
+    return True
+
+
+def sessions(file):
+    """The entries of a Kinex session file; a line a session killed at its deadline left half-written is skipped."""
+    for line in Path(file).read_text().split("\n") if os.path.exists(file) else []:
+        try:
+            yield json.loads(line)
+        except ValueError:
+            pass
+
+
+def usage(dir):
+    """Tokens and cost as Kinex recorded them in the job's sessions: its own and, for a principal, its helpers'."""
+    total = {"input": 0, "output": 0, "cost": 0}
+    for root, folders, files in os.walk(dir):
+        folders[:] = [folder for folder in folders if folder != "workspace"]
+        for entry in sessions(os.path.join(root, "session.jsonl")) if "session.jsonl" in files else []:
+            message = entry.get("message") or {}
+            if entry.get("type") != "message" or message.get("role") != "assistant":
+                continue
+            spent = message.get("usage") or {}
+            total["input"] += spent.get("input", 0) + spent.get("cacheRead", 0)
+            total["output"] += spent.get("output", 0)
+            total["cost"] += (spent.get("cost") or {}).get("total", 0)
+    return total
+
+
+def finish_job(dir, result):
+    write_json(dir / "result.json", {**result, "usage": usage(dir), "endedAt": now()})

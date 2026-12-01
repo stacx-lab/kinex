@@ -8,9 +8,6 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { fakeProvider, isolate } from './helpers.mjs'
-import { Campaign } from '../dist/code-as-skill/config.js'
-import { seedsFor } from '../dist/code-as-skill/controller.js'
-import { check } from '../dist/code-as-skill/library.js'
 
 const exec = promisify(execFile)
 const entry = fileURLToPath(new URL('../bin/kinex.mjs', import.meta.url))
@@ -18,12 +15,16 @@ const kinexSim = fileURLToPath(new URL('./fixtures/kinex-sim.mjs', import.meta.u
 const isolation = await isolate()
 after(isolation.cleanup)
 process.env.PI_SUBAGENTS_TEMP_ROOT = path.join(isolation.root, 'subagents')
+// The campaign's own modules, run as Python: what the expression prints as JSON.
+const python = async expression => JSON.parse((await exec('python3', ['-c', `import json, config, controller, sandbox\nprint(json.dumps(${expression}))`],
+  { env: { ...process.env, PYTHONPATH: fileURLToPath(new URL('../src/code-as-skill', import.meta.url)) } })).stdout)
 
 // Children run only in a sandbox. Where neither bubblewrap nor Docker can start one here, they run under a stand-in
-// bubblewrap that does not isolate them; the check runs in a process of its own, which caches its answer.
-const sandboxed = await exec(process.execPath, ['--input-type=module', '-e', `await (await import(${JSON.stringify(new URL('../dist/code-as-skill/sandbox.js', import.meta.url).href)})).sandboxOf()`]).then(() => true, () => false)
+// bubblewrap that does not isolate them.
+const sandboxed = await python('sandbox.sandbox_of(None)').then(() => true, () => false)
 if (!sandboxed) process.env.PATH = [fileURLToPath(new URL('./fixtures/sandbox', import.meta.url)), process.env.PATH].join(path.delimiter)
 
+const KEPT = '.kinex/code-as-skill'
 const SKILL = '---\nname: press\ndescription: How to press and open things\n---\nPush until it clicks.\n'
 const PRINCIPAL = 'You turn the records of earlier trials'
 const WORKER = 'Work only in this directory'
@@ -59,7 +60,7 @@ async function campaignDir(t, campaign) {
 }
 
 const driver = (dir, ...args) => {
-  const child = spawn(process.execPath, [entry, 'code-as-skill', 'run', path.join(dir, 'campaign.json'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(process.execPath, [entry, 'code-as-skill', 'run', 'campaign.json', ...args], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })
@@ -68,17 +69,18 @@ const driver = (dir, ...args) => {
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
 const jobs = async folder => Promise.all((await readdir(folder)).sort().map(async id => ({ id, input: await json(path.join(folder, id, 'input.json')), result: existsSync(path.join(folder, id, 'result.json')) ? await json(path.join(folder, id, 'result.json')) : undefined })))
 
-test('campaign.json takes H13 defaults and refuses what it does not know', () => {
-  const parsed = Campaign.parse({ tasks: ['a/b'], worker: { model: 'm' }, principal: { model: 'm' } })
-  assert.deepEqual([parsed.episodes.perTrial, parsed.episodes.seeds, parsed.policy.maxAttempts, parsed.principal.hours, parsed.sim.command], [3, [0], 1, 2.5, 'kinex-sim'])
-  assert.throws(() => Campaign.parse({ tasks: ['a/b'], worker: { model: 'm' }, principal: { model: 'm' }, rounds: 3 }))
-  assert.throws(() => Campaign.parse({ tasks: [], worker: { model: 'm' }, principal: { model: 'm' } }))
+const minimal = "'tasks': ['a/b'], 'worker': {'model': 'm'}, 'principal': {'model': 'm'}"
+test('campaign.json takes H13 defaults and refuses what it does not know', async () => {
+  assert.deepEqual(await python(`(lambda c: [c.episodes.perTrial, c.episodes.seeds, c.policy.maxAttempts, c.principal.hours, c.sim.command, c.evaluation])(config.parse({${minimal}}))`),
+    [3, [0], 1, 2.5, 'kinex-sim', null])
+  await assert.rejects(python(`config.parse({${minimal}, 'rounds': 3})`), /rounds: unknown field/)
+  await assert.rejects(python(`config.parse({'tasks': [], 'worker': {'model': 'm'}, 'principal': {'model': 'm'}})`), /tasks: must be a non-empty list/)
+  await assert.rejects(python(`config.parse({${minimal}, 'episodes': {'perTrial': 0}, 'policy': {'deadline': 'soon'}})`), /episodes\.perTrial: must be a positive integer\npolicy\.deadline/)
 })
 
-test('episode k of every trial starts from seeds[k], cyclically', () => {
-  const campaign = Campaign.parse({ tasks: ['a/b'], worker: { model: 'm' }, principal: { model: 'm' }, episodes: { perTrial: 3, seeds: [5, 6] } })
-  assert.deepEqual(seedsFor(campaign), [5, 6, 5])
-  assert.deepEqual(seedsFor(campaign, [9]), [9, 9, 9])
+test('episode k of every trial starts from seeds[k], cyclically', async () => {
+  const campaign = `config.parse({${minimal}, 'episodes': {'perTrial': 3, 'seeds': [5, 6]}})`
+  assert.deepEqual(await python(`[controller.seeds_for(${campaign}), controller.seeds_for(${campaign}, [9])]`), [[5, 6, 5], [9, 9, 9]])
 })
 
 test('the gate refuses what would not load or would cost every trial, and passes a sound library', async t => {
@@ -91,7 +93,10 @@ test('the gate refuses what would not load or would cost every trial, and passes
   // A task's own skill replaces the global one of the same name for that task's workers.
   await put('payload/tasks/sim/press-button/skills/press/SKILL.md', SKILL)
   await put('memory/rows/p0001.jsonl', '{"ok": true}\n')
-  assert.deepEqual(await check(library, { tasks: ['sim/press-button'] }), [])
+  const tasks = path.join(library, 'tasks.json')
+  await writeFile(tasks, JSON.stringify(['sim/press-button']))
+  const check = () => exec(process.execPath, [entry, 'code-as-skill', 'check', library, '--tasks', tasks]).then(({ stdout }) => stdout, error => error.stdout)
+  assert.equal(await check(), 'No problems: the library may ship.\n')
   await put('payload/brief.md', 'Use kinex.lib.grip.open.\n' + 'line\n'.repeat(15))
   await put('payload/tasks/sim/unknown/brief.md', 'x\n')
   await put('payload/lib/images.py', 'def f(:\n')
@@ -99,7 +104,7 @@ test('the gate refuses what would not load or would cost every trial, and passes
   await put('payload/skills/nameless/SKILL.md', '---\ndescription: no name\n---\n')
   await put('memory/rows/p0002.jsonl', '[1]\n')
   await put('memory/schedule.json', '{"next": ["sim/unknown"]}')
-  const problems = (await check(library, { tasks: ['sim/press-button'] })).join('\n')
+  const problems = await check()
   for (const expected of [/payload\/brief\.md: 16 lines, at most 15/, /sim\/unknown is not a task of this campaign/, /images\.py: replaces the builtin/, /images\.py: does not compile/,
     /tools\/helper\.py: tools\/ holds only \.ts and \.js/, /nameless\/SKILL\.md: frontmatter needs name and description/, /names grip\.open, which payload\/lib\/grip\.py does not define/, /p0002\.jsonl:1: not a JSON object/, /memory\/schedule\.json: sim\/unknown is not a task of this campaign/])
     assert.match(problems, expected)
@@ -128,7 +133,7 @@ test('a campaign runs as a command: trials, a principal, the next version, until
   const stopped = await first.exited
   assert.equal(stopped.code, 0, stopped.output)
   assert.match(stopped.output, /driver stopped; its jobs go on/)
-  const running = (await jobs(path.join(dir, 'trials'))).filter(job => !job.result)
+  const running = (await jobs(path.join(dir, KEPT, 'trials'))).filter(job => !job.result)
   assert.ok(running.length >= 1)
   // Run again: it adopts the trials still running and goes on to the end.
   const second = driver(dir)
@@ -137,23 +142,23 @@ test('a campaign runs as a command: trials, a principal, the next version, until
   assert.equal(code, 0, output)
   assert.match(output, /every task solved: 2\/2 tasks after 6 episodes, 1 distilled versions/)
 
-  assert.deepEqual((await readdir(path.join(dir, 'libraries'))).filter(name => !name.startsWith('.')), ['V0', 'V1'])
-  assert.equal(await readFile(path.join(dir, 'libraries/V1/payload/skills/press/SKILL.md'), 'utf8'), SKILL)
-  assert.equal((await json(path.join(dir, 'libraries/V1/manifest.json'))).origin, 'p0001')
-  const trials = await jobs(path.join(dir, 'trials'))
+  assert.deepEqual((await readdir(path.join(dir, KEPT, 'libraries'))).filter(name => !name.startsWith('.')), ['V0', 'V1'])
+  assert.equal(await readFile(path.join(dir, KEPT, 'libraries/V1/payload/skills/press/SKILL.md'), 'utf8'), SKILL)
+  assert.equal((await json(path.join(dir, KEPT, 'libraries/V1/manifest.json'))).origin, 'p0001')
+  const trials = await jobs(path.join(dir, KEPT, 'trials'))
   const v0 = trials.filter(trial => trial.input.label === 'V0')
   const v1 = trials.filter(trial => trial.input.label === 'V1')
   assert.deepEqual(v0.map(trial => [trial.result.scored, trial.result.success, trial.result.episodes.length]), [[true, false, 2], [true, false, 2]])
   assert.deepEqual(v0.map(trial => trial.input.seeds), [[3, 4], [3, 4]])
   assert.deepEqual(v1.map(trial => [trial.result.success, trial.result.episodes.length, trial.input.attempt]).sort(), [[true, 1, 2], [true, 1, 2]])
   // The second episode of a trial was told the first did not succeed, and kept what the first left.
-  const prompt2 = await readFile(path.join(dir, 'trials', v0[0].id, 'e2/prompt.md'), 'utf8')
+  const prompt2 = await readFile(path.join(dir, KEPT, 'trials', v0[0].id, 'e2/prompt.md'), 'utf8')
   assert.match(prompt2, /Episode 1 of this trial did not succeed/)
   assert.match(prompt2, /episode 2 of at most 2/)
-  assert.match(await readFile(path.join(dir, 'trials', v0[0].id, 'record/memo.md'), 'utf8'), /## For the library/)
-  assert.ok(existsSync(path.join(dir, 'trials', v0[0].id, 'e1/history.md')))
+  assert.match(await readFile(path.join(dir, KEPT, 'trials', v0[0].id, 'record/memo.md'), 'utf8'), /## For the library/)
+  assert.ok(existsSync(path.join(dir, KEPT, 'trials', v0[0].id, 'e1/history.md')))
   // The principal's workspace: the corpus, the reference with its gate, and pi-subagents loaded there alone.
-  const workspace = path.join(dir, 'principals/p0001/workspace')
+  const workspace = path.join(dir, KEPT, 'principals/p0001/workspace')
   const index = (await readFile(path.join(workspace, 'runs/INDEX.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual(index.map(line => [line.version, line.success, line.episodes.length, line.new]), [['V0', false, 2, true], ['V0', false, 2, true]])
   assert.match(await readFile(path.join(workspace, 'runs/TASKS.md'), 'utf8'), /## sim\/press-button \[UNSOLVED\]\ngoal: press the button/)
@@ -161,16 +166,21 @@ test('a campaign runs as a command: trials, a principal, the next version, until
   assert.ok(!existsSync(path.join(workspace, 'runs', v0[0].id, 'e1/workspace')))
   assert.match((await json(path.join(workspace, '.kinex/agent/settings.json'))).packages[0], /node_modules\/pi-subagents$/)
   assert.ok(existsSync(path.join(workspace, 'reference/check')))
-  assert.equal((await json(path.join(dir, 'principals/p0001/result.json'))).version, 'V1')
+  assert.equal((await json(path.join(dir, KEPT, 'principals/p0001/result.json'))).version, 'V1')
   // The principal ran the gate itself, as a command in its sandbox.
-  assert.match(await readFile(path.join(dir, 'principals/p0001/record/session.jsonl'), 'utf8'), /No problems: the library may ship/)
+  assert.match(await readFile(path.join(dir, KEPT, 'principals/p0001/record/session.jsonl'), 'utf8'), /No problems: the library may ship/)
   // Only workers and the principal ever asked the model: the loop is code.
   assert.ok(fake.requests.every(request => JSON.stringify(request.messages).includes(WORKER) || JSON.stringify(request.messages).includes(PRINCIPAL)))
-  const { stdout } = await exec(process.execPath, [entry, 'code-as-skill', 'status', dir])
+  const { stdout } = await exec(process.execPath, [entry, 'code-as-skill', 'status'], { cwd: dir })
   assert.match(stdout, /Solved 2\/2 tasks after 6 episodes/)
   assert.match(stdout, /p0001 from V0: published V1/)
-  const curve = (await readFile(path.join(dir, 'curve.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  const curve = (await readFile(path.join(dir, KEPT, 'curve.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual([curve.at(-1).episodes, curve.at(-1).solved], [6, 2])
+  // A version installs into the workspace's .kinex as a trial ships it, from any folder of the workspace.
+  assert.match((await exec(process.execPath, [entry, 'code-as-skill', 'install', 'V1'], { cwd: path.join(dir, 'sim-state') })).stdout, /Installed V1 into /)
+  assert.equal(await readFile(path.join(dir, '.kinex/skills/press/SKILL.md'), 'utf8'), SKILL)
+  await assert.rejects(exec(process.execPath, [entry, 'code-as-skill', 'install', 'V9'], { cwd: dir }), /No library V9; this workspace has V0, V1/)
+  await assert.rejects(exec(process.execPath, [entry, 'code-as-skill', 'install', 'V1', '--task', 'sim/press-button'], { cwd: dir }), /V1 has no part for sim\/press-button/)
 })
 
 test('batches open in order, a library the gate refuses is repaired in the same conversation, and each version is evaluated', { timeout: 300000 }, async t => {
@@ -188,14 +198,14 @@ test('batches open in order, a library the gate refuses is repaired in the same 
   assert.match(output, /batch 1 opened with V0: sim\/open-door\n/)
   assert.match(output, /batch 2 opened with V1: sim\/press-button\n/)
   assert.match(output, /every task solved: 2\/2 tasks/)
-  assert.equal((await json(path.join(dir, 'principals/p0001/result.json'))).version, 'V1')
-  assert.match(await readFile(path.join(dir, 'principals/p0001/record/session.jsonl'), 'utf8'), /did not pass/)
+  assert.equal((await json(path.join(dir, KEPT, 'principals/p0001/result.json'))).version, 'V1')
+  assert.match(await readFile(path.join(dir, KEPT, 'principals/p0001/record/session.jsonl'), 'utf8'), /did not pass/)
   // Each version was scored on the evaluation task with its global library alone; no principal read those trials.
-  const evaluated = (await jobs(path.join(dir, 'trials'))).filter(trial => trial.input.label.startsWith('eval-'))
+  const evaluated = (await jobs(path.join(dir, KEPT, 'trials'))).filter(trial => trial.input.label.startsWith('eval-'))
   assert.deepEqual(evaluated.map(trial => [trial.input.label, trial.input.seeds, trial.result.success]), [['eval-V0', [7], false], ['eval-V1', [7], true]])
-  const read = (await json(path.join(dir, 'principals/p0001/input.json'))).trials
+  const read = (await json(path.join(dir, KEPT, 'principals/p0001/input.json'))).trials
   assert.ok(read.length && read.every(id => !evaluated.some(trial => trial.id === id)))
-  const { stdout } = await exec(process.execPath, [entry, 'code-as-skill', 'status', dir])
+  const { stdout } = await exec(process.execPath, [entry, 'code-as-skill', 'status'], { cwd: dir })
   assert.match(stdout, /eval-V1: 1\/1 successes/)
 })
 
@@ -214,10 +224,10 @@ test('stop --jobs stops the driver and its trials: a stopped trial leaves no res
   const dir = await campaignDir(t, { tasks: ['sim/press-button'], episodes: { perTrial: 1 }, policy: { maxEpisodes: 1 } })
   const running = driver(dir)
   await Promise.race([working.promise, running.exited.then(({ output }) => { throw new Error(`no worker started:\n${output}`) })])
-  const { stdout } = await exec(process.execPath, [entry, 'code-as-skill', 'stop', dir, '--jobs'])
+  const { stdout } = await exec(process.execPath, [entry, 'code-as-skill', 'stop', '--jobs'], { cwd: dir })
   assert.match(stdout, /Stopped the driver \d+\. Stopped t0001\./)
   await running.exited
-  const trial = path.join(dir, 'trials/t0001')
+  const trial = path.join(dir, KEPT, 'trials/t0001')
   for (let i = 0; i < 100 && existsSync(path.join(trial, 'simulator.json')); i++) await new Promise(resolve => setTimeout(resolve, 100))
   assert.ok(!existsSync(path.join(trial, 'result.json')))
   assert.ok(!existsSync(path.join(trial, 'simulator.json')))
@@ -241,11 +251,11 @@ test('an episode whose model calls fail is not judged: the trial is retried afte
   const dir = await campaignDir(t, { tasks: ['sim/press-button'], episodes: { perTrial: 1 }, policy: { maxEpisodes: 1, cycleS: 1 } })
   const { code, output } = await driver(dir).exited
   assert.equal(code, 0, output)
-  const [first, second] = await jobs(path.join(dir, 'trials'))
+  const [first, second] = await jobs(path.join(dir, KEPT, 'trials'))
   assert.deepEqual([first.result.scored, second.result.scored], [false, true])
   assert.match(first.result.episodes[0].error, /^the model call failed: /)
   // It was tried again a minute after, and the campaign ended on the one episode that counts.
-  const { startedAt } = await json(path.join(dir, 'trials', second.id, 'claim.json'))
+  const { startedAt } = await json(path.join(dir, KEPT, 'trials', second.id, 'claim.json'))
   assert.ok(Date.parse(startedAt) - Date.parse(first.result.endedAt) >= 60_000)
   assert.match(output, /episode budget reached: 0\/1 tasks after 1 episodes/)
 })
