@@ -277,5 +277,32 @@ class CartesianTests(unittest.TestCase):
                 cartesian(self.arm, self.start, self.goal, **options)
 
 
+class PostureChangeTests(unittest.TestCase):
+    """A posture change found by the lib IK names its posture and cost only in the message."""
+
+    def test_the_message_times_the_move_as_a_trajectory_would_and_details_cannot_reach_it(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from kinex.common import kinematics, timing
+        from kinex.lib.kinematics import IKError, JointModel
+
+        fixtures = Path(__file__).parent / "fixtures" / "ik"
+        model = JointModel(json.loads((fixtures / "x5.json").read_text()), fixtures)
+        case = next(case for case in json.loads((fixtures / "x5-traces.json").read_text())["cases"]
+                    if case["local"] == "posture_change")
+        with patch.object(kinematics, "monotonic", return_value=0), self.assertRaises(IKError) as caught:
+            model.ik(case["goal"], case["seed"], budget={"global_attempts": 12})
+        details, message = caught.exception.details, str(caught.exception)
+        self.assertEqual(details["reason"], "posture_change")
+        self.assertFalse({"posture", "travel_rad", "duration_s", "trajectory"} & details.keys())
+        named = dict((name, float(value)) for name, value in
+                     (item.split() for item in message.split("not returned: ")[1].split(". ")[0].split(", ")))
+        posture = [named[name] for name in model.names]
+        seconds = float(message.split("for about ")[1].split(" s ")[0])
+        self.assertAlmostEqual(seconds, trajectory(model.joints, case["seed"], posture, 0.01).duration_s, places=1)
+        self.assertAlmostEqual(timing.move_s(model.joints, case["seed"], posture),
+                               trajectory(model.joints, case["seed"], posture, 1e-3).duration_s)
+
+
 if __name__ == "__main__":
     unittest.main()

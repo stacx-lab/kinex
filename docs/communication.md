@@ -413,13 +413,16 @@ URDF limits, verifies its result with FK and returns the positions as an array; 
 entry. A controller with native kinematics may declare `fk` or `ik` as ordinary
 optional operations.
 
-IK searches near the seed, so by default it never answers with a distant posture. When that
+IK searches near the seed, so it never answers with a distant posture. When that
 search fails, a bounded probe from seeds spread over the joint ranges (and the
 declared home) explains why in `kinex.lib.kinematics.IKError`, a `ValueError`:
-`details["reason"]` is `posture_change` (reachable only from a distant posture,
-`details["travel_rad"]` giving each joint's travel), `out_of_reach` or `not_found`.
-The error never carries that posture: `allow_posture_change=True` returns it, and a
-program plans the joint move to it deliberately. `free_axis` leaves rotation about a link-frame axis free, such as a
+`details["reason"]` is `posture_change` (reachable only from a distant posture),
+`out_of_reach` or `not_found`. A posture change swings the whole arm through the
+workspace, which can drop or throw a held object, sweep objects off the table and use
+much of the time budget, so the agent should prefer an approach that stays near the
+current posture. Only the error message names the distant posture and the duration of
+a move there at the default planning limits; the details carry neither, so a program
+cannot move there without the agent deciding to. `free_axis` leaves rotation about a link-frame axis free, such as a
 gripper's approach axis, and `position_only` ignores rotation.
 `lib.motion.cartesian(model, start, poses, period_s)` plans straight tool paths for
 approaching, retracting and lifting: local IK solves each waypoint from the previous one,

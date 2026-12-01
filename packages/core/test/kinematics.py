@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import random
+import re
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,6 +23,12 @@ RECOVERY = next(case for case in CORPUS["cases"] if case["id"] == "global93")
 # Reachable only from a distant posture (2.9 rad on one joint).
 POSTURE_CHANGE = "global14"
 TIGHT = {"position_tolerance_m": 1e-6, "rotation_tolerance_rad": 1e-6}
+
+
+def named_posture(message, names, seed):
+    """The distant posture a posture_change message names; joints it does not name keep the seed."""
+    named = dict(re.findall(r"(\S+) (-?\d+\.\d+)", message.split("Distant posture, not returned: ")[1].split(". ")[0]))
+    return [float(named[name]) if name in named else value for name, value in zip(names, seed)]
 
 
 class SearchTests(unittest.TestCase):
@@ -81,25 +88,24 @@ class SearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "IK search exhausted"):
             PANDA.ik(case["goal"], case["seed"])
 
-    def test_a_failure_reports_the_posture_change_and_returns_it_only_when_allowed(self):
+    def test_a_failure_names_the_posture_change_only_in_its_message(self):
         case = next(case for case in CORPUS["cases"] if case["id"] == POSTURE_CHANGE)
         budget = {"global_attempts": 8}
         with self.assertRaises(kinematics.IKError) as caught:
             PANDA.ik(case["goal"], case["seed"], budget=budget)
-        details = caught.exception.details
+        details, message = caught.exception.details, str(caught.exception)
         self.assertEqual(details["reason"], "posture_change")
-        self.assertNotIn("alternative_joints", details)
-        self.assertRegex(str(caught.exception),
-                         r"IK search exhausted .*reachable only by a posture change.*allow_posture_change=True")
-        # The probe is deterministic: the allowed search returns the posture the failure reported.
-        alternative = PANDA.ik(case["goal"], case["seed"], budget=budget, allow_posture_change=True)
-        for name, start, value in zip(PANDA.names, case["seed"], alternative):
-            self.assertAlmostEqual(details["travel_rad"][name], value - start)
-        error = pose_error(case["goal"], PANDA.fk(alternative))
-        self.assertLessEqual(error["position_m"], kinematics.DEFAULTS["position_tolerance_m"])
-        self.assertLessEqual(error["rotation_rad"], kinematics.DEFAULTS["rotation_tolerance_rad"])
-        with self.assertRaisesRegex(ValueError, "unknown IK options: search"):
-            PANDA.ik(case["goal"], case["seed"], search="global", budget=budget)
+        for key in ("posture", "travel_rad", "alternative_joints", "duration_s", "trajectory"):
+            self.assertNotIn(key, details)
+        self.assertRegex(message, r"IK search exhausted .*reachable only by a posture change .*Prefer an approach "
+                                  r"that stays near the current posture.*swings the whole arm .* for about \d+\.\d s .*"
+                                  r"Distant posture, not returned: .*Consider it only when no nearby approach exists")
+        # The named posture reaches the goal, to the message's precision.
+        posture = named_posture(message, PANDA.names, case["seed"])
+        self.assertLessEqual(pose_error(case["goal"], PANDA.fk(posture))["position_m"], 5e-3)
+        for options in ({"search": "global"}, {"allow_posture_change": True}):
+            with self.assertRaisesRegex(ValueError, "unknown IK options"):
+                PANDA.ik(case["goal"], case["seed"], budget=budget, **options)
 
     def test_a_target_beyond_reach_is_reported_as_out_of_reach(self):
         far = PANDA.fk([0] * 7)
@@ -246,7 +252,7 @@ class TraceTests(unittest.TestCase):
         try:
             result = self.model.ik(case["goal"], case["seed"], budget=self.budget, **options)
         except kinematics.IKError as error:
-            return error.details["reason"], error.details
+            return error.details["reason"], str(error)
         return "solved", result
 
     def test_the_search_reports_posture_changes_that_reach_the_goal(self):
@@ -255,10 +261,12 @@ class TraceTests(unittest.TestCase):
                 reason, result = self.outcome(case)
                 self.assertEqual(reason, case["local"])
                 if reason == "posture_change":
-                    travel = max(abs(v) for v in result["travel_rad"].values())
+                    posture = named_posture(result, self.model.names, case["seed"])
+                    travel = max(abs(a - b) for a, b in zip(posture, case["seed"]))
                     self.assertAlmostEqual(travel, case["max_travel_rad"], places=2)
                     self.assertGreater(travel, 2.5)  # far beyond the nearby retries' reach
-                    result = self.model.ik(case["goal"], case["seed"], budget=self.budget, allow_posture_change=True)
+                    self.assertLessEqual(pose_error(case["goal"], self.model.fk(posture))["position_m"], 5e-3)
+                    continue
                 error = pose_error(case["goal"], self.model.fk(result))
                 self.assertLessEqual(error["position_m"], kinematics.DEFAULTS["position_tolerance_m"])
                 self.assertLessEqual(error["rotation_rad"], kinematics.DEFAULTS["rotation_tolerance_rad"])
