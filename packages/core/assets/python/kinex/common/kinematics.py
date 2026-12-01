@@ -3,7 +3,7 @@ standard library only.
 
 The search stays near the seed, so a solution never asks for a distant posture. When it
 fails, a bounded probe from seeds spread over the joint ranges says why: the target is
-reachable only by a posture change (that posture is returned only when allowed), or no
+reachable only by a posture change (named only in the error message, never returned), or no
 solution was found."""
 
 import hashlib
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from time import monotonic
 
 from kinex.common.geometry import apply_rt, compose_rt, flat, invert_rt, mat_to_quat, number, quat_to_mat, vector, xyzq_to_rt
+from kinex.common.timing import move_s
 from kinex.common.urdf import displacement, joint_target
 
 # Solver policy; the tolerances bound the verified FK residual of an accepted solution.
@@ -27,7 +28,7 @@ OUT_OF_REACH_M = .01
 class IKError(ValueError):
     """No solution near the seed. details: reason (posture_change, out_of_reach or not_found),
     the closest pose's position_error_m and rotation_error_rad and its best_joints by name, the
-    search statistics, and for posture_change each joint's travel_rad to the distant posture."""
+    search statistics. A posture_change message names the distant posture; its details do not."""
 
     def __init__(self, message, details):
         super().__init__(message)
@@ -238,11 +239,17 @@ def explain(error, found, progress, joints, original):
     if details.get("best_joints") is not None:
         details["best_joints"] = dict(zip(names, details["best_joints"]))
     if found is not None:
+        # Only the message names the distant posture: a program cannot move there without the agent deciding to.
         travel = {name: q - start for name, q, start in zip(names, found, original)}
         largest = sorted(travel.items(), key=lambda item: -abs(item[1]))[:3]
-        details.update(reason="posture_change", travel_rad=travel)
-        message += ("; reachable only by a posture change (" + ", ".join(f"{name} {delta:+.2f} rad" for name, delta in largest)
-                    + "); allow_posture_change=True returns it, for a separate joint move")
+        details["reason"] = "posture_change"
+        message += ("; reachable only by a posture change (" + ", ".join(f"{name} {delta:+.2f}" for name, delta in largest)
+                    + " rad). Prefer an approach that stays near the current posture: another yaw or roll, a free_axis or "
+                    f"another grasp. A posture change swings the whole arm through the workspace for about "
+                    f"{move_s(joints, original, found):.1f} s at the default planning limits: it can drop or throw a held "
+                    "object, sweep objects off the table and use much of the time budget. Distant posture, not returned: "
+                    + ", ".join(f"{name} {q:.3f}" for name, q in zip(names, found))
+                    + ". Consider it only when no nearby approach exists, with nothing held and a clear path.")
         return IKError(message, details)
     closest = [(details.get("position_error_m"), details.get("rotation_error_rad"))]
     closest.append((progress.position_error_m, progress.rotation_error_rad))
@@ -338,7 +345,7 @@ class Chain:
 
         The search stays near the seed. When it fails, a probe from extra_seeds (positions by
         name, such as a declared home) and seeds spread over the joint ranges explains the
-        failure as an IKError, or with allow_posture_change returns the distant posture it found.
+        failure as an IKError, whose message names any distant posture the probe found.
         free_axis or position_only relax the goal (goal_options)."""
         if not self.joints or any(joint["mimic"] for joint in self.joints):
             raise ValueError("IK requires a link reached through independent movable joints")
@@ -363,9 +370,8 @@ class Chain:
         except IKError as error:
             extra = [[values[joint["name"]] for joint in self.joints] for values in extra_seeds
                      if all(joint["name"] in values for joint in self.joints)]
-            solved, progress = probe(self.joints, options, [target], original, extra, attempt, verify)
-            if solved is None or not options.get("allow_posture_change"):
-                raise explain(error, solved, progress, self.joints, list(joint_target(original, self.joints))) from None
+            found, progress = probe(self.joints, options, [target], original, extra, attempt, verify)
+            raise explain(error, found, progress, self.joints, list(joint_target(original, self.joints))) from None
         return {joint["name"]: value for joint, value in zip(self.joints, solved)}
 
 
