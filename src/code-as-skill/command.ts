@@ -80,7 +80,7 @@ async function run(layout: CampaignLayout): Promise<void> {
     if (unknown.length) throw new Error(`kinex-sim has no task ${unknown.join(", ")}`)
     if (new Set(campaign.tasks.map(task => catalog.get(task))).size > 1) throw new Error("A campaign's tasks must use one robot")
     const sandbox = await sandboxOf(layout.python)
-    const gpus = await gpuPool(campaign.sim.command, campaign.sim.gpus)
+    const gpus = await gpuPool(campaign.sim.gpus)
     if (!(await versions(layout.libraries)).length) await publish(layout.libraries, undefined, "empty")
     const state = await readJson<State>(layout.state) ?? { opened: [], batch: 0 }
     const jobs = [...await jobsIn(layout.trials), ...await jobsIn(layout.principals)]

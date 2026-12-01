@@ -18,7 +18,7 @@ export const Campaign = z.strictObject({
     command: z.string().default("kinex-sim"),
     /** More `kinex-sim launch` options, one word each. */
     launch: z.array(z.string()).default([]),
-    /** CUDA devices the simulators share; default: those nvidia-smi lists. */
+    /** CUDA devices the simulators share; default: every GPU nvidia-smi lists. */
     gpus: z.array(z.string()).optional(),
     /** Seconds between trial starts: Isaac Sim's start is long and contended. */
     rampS: z.number().nonnegative().default(45),

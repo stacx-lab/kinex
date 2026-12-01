@@ -48,11 +48,9 @@ export async function listTasks(command: string): Promise<Map<string, string>> {
   return new Map(ids.map(id => [id, robots[id] ?? ""]))
 }
 
-/** The CUDA devices simulators share: the campaign's, those kinex-sim's command is limited to, or what nvidia-smi lists. */
-export async function gpuPool(command: string, gpus?: string[]): Promise<string[]> {
+/** The CUDA devices simulators share: the campaign's own list, else every GPU nvidia-smi lists. */
+export async function gpuPool(gpus?: string[]): Promise<string[]> {
   if (gpus) return gpus
-  const mask = { ...process.env, ...commandLine(command).env }.CUDA_VISIBLE_DEVICES
-  if (mask !== undefined) return mask.split(",").map(device => device.trim()).filter(device => device && device !== "-1")
   // A host without nvidia-smi has no GPU to share.
   const { stdout } = await exec("nvidia-smi", ["--query-gpu=index", "--format=csv,noheader"]).catch(() => ({ stdout: "" }))
   return stdout.split("\n").map(line => line.trim()).filter(line => /^\d+$/.test(line))
