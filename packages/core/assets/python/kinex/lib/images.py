@@ -1,7 +1,9 @@
 """Current camera frames, camera geometry, pixel arrays and image files.
 
-Images stay sensor_msgs/Image messages; pass one to finish(file=...) for the model to
-see it. Reading a camera never advances world time.
+Images stay sensor_msgs/Image messages: pass one to finish(file=...) for the model to see
+it, or turn it into a NumPy array with image_array and parse it with NumPy or OpenCV
+(cv2), with camera_geometry mapping its pixels to rays. Reading a camera never advances
+world time.
 """
 import numpy as np
 
