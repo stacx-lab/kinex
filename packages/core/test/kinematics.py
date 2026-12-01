@@ -81,24 +81,23 @@ class SearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "IK search exhausted"):
             PANDA.ik(case["goal"], case["seed"])
 
-    def test_a_failure_reports_the_posture_change_and_never_returns_it(self):
+    def test_a_failure_reports_the_posture_change_and_returns_it_only_when_allowed(self):
         case = next(case for case in CORPUS["cases"] if case["id"] == POSTURE_CHANGE)
         budget = {"global_attempts": 8}
         with self.assertRaises(kinematics.IKError) as caught:
             PANDA.ik(case["goal"], case["seed"], budget=budget)
         details = caught.exception.details
         self.assertEqual(details["reason"], "posture_change")
-        self.assertRegex(str(caught.exception), r"IK search exhausted .*reachable only by a posture change")
-        alternative = [details["alternative_joints"][name] for name in PANDA.names]
-        for name, start in zip(PANDA.names, case["seed"]):
-            self.assertAlmostEqual(details["travel_rad"][name], details["alternative_joints"][name] - start)
+        self.assertNotIn("alternative_joints", details)
+        self.assertRegex(str(caught.exception),
+                         r"IK search exhausted .*reachable only by a posture change.*allow_posture_change=True")
+        # The probe is deterministic: the allowed search returns the posture the failure reported.
+        alternative = PANDA.ik(case["goal"], case["seed"], budget=budget, allow_posture_change=True)
+        for name, start, value in zip(PANDA.names, case["seed"], alternative):
+            self.assertAlmostEqual(details["travel_rad"][name], value - start)
         error = pose_error(case["goal"], PANDA.fk(alternative))
         self.assertLessEqual(error["position_m"], kinematics.DEFAULTS["position_tolerance_m"])
         self.assertLessEqual(error["rotation_rad"], kinematics.DEFAULTS["rotation_tolerance_rad"])
-        # The probe is deterministic, and no option makes IK return the posture it reported.
-        with self.assertRaises(kinematics.IKError) as again:
-            PANDA.ik(case["goal"], case["seed"], budget=budget)
-        self.assertEqual(again.exception.details["alternative_joints"], details["alternative_joints"])
         with self.assertRaisesRegex(ValueError, "unknown IK options: search"):
             PANDA.ik(case["goal"], case["seed"], search="global", budget=budget)
 
@@ -259,7 +258,7 @@ class TraceTests(unittest.TestCase):
                     travel = max(abs(v) for v in result["travel_rad"].values())
                     self.assertAlmostEqual(travel, case["max_travel_rad"], places=2)
                     self.assertGreater(travel, 2.5)  # far beyond the nearby retries' reach
-                    result = [result["alternative_joints"][name] for name in self.model.names]
+                    result = self.model.ik(case["goal"], case["seed"], budget=self.budget, allow_posture_change=True)
                 error = pose_error(case["goal"], self.model.fk(result))
                 self.assertLessEqual(error["position_m"], kinematics.DEFAULTS["position_tolerance_m"])
                 self.assertLessEqual(error["rotation_rad"], kinematics.DEFAULTS["rotation_tolerance_rad"])

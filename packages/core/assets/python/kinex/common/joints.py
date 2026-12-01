@@ -49,10 +49,10 @@ class JointModel:
 
         Joints off the link's path keep their seed values. options override the
         solver tolerances, damping, max_iterations and search budget, and take
-        free_axis and position_only. A failed search raises IKError saying why; the
-        declared home also seeds its probe.
+        free_axis, position_only and allow_posture_change. A failed search raises IKError
+        saying why; the declared home also seeds its probe.
         """
-        unknown = options.keys() - {*DEFAULTS, "budget", *GOALS}
+        unknown = options.keys() - {*DEFAULTS, "budget", "allow_posture_change", *GOALS}
         if unknown:
             raise ValueError(f"unknown IK options: {', '.join(sorted(unknown))}")
         values = dict(zip(self.names, project_seed(seed, self.joints)))

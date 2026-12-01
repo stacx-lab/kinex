@@ -106,7 +106,7 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
     pose or several in <device>/base, in any form. The link moves in straight lines with slerped
     rotation, waypoints at most max_step_m and max_step_rad apart, each solved by local IK from
     the previous one; ik_options (free_axis, position_only, tolerances, budget) pass through. A
-    waypoint with no nearby solution raises the IK's IKError with its index as details.waypoint;
+    waypoint with no nearby solution raises the IK's IKError with its index as details["waypoint"];
     one that moves any joint more than max_joint_step_rad, a branch change, raises IKError with
     reason "discontinuity". Returns Trajectory(actions, duration_s) as trajectory() does, timed by
     the same limits along the joint path.
