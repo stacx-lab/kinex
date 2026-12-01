@@ -3,7 +3,7 @@ import { hostname } from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { alive, type Job } from "./job.ts"
-import { machineDir, readJson, resultFile, writeJson } from "./layout.ts"
+import { machineDir, readJson, resultFile, simulatorFile, writeJson } from "./layout.ts"
 import { locked } from "./lock.ts"
 import { commandLine } from "./sim.ts"
 
@@ -45,7 +45,7 @@ export async function admitGpu(command: string, open: (gpu?: Gpu) => Promise<Job
     const active: Claim[] = []
     const counts = new Map<string, number>()
     for (const claim of await readJson<Claim[]>(file) ?? []) {
-      if (!await alive(claim.directory) || await readJson(resultFile(claim.directory))) continue
+      if (!await readJson(simulatorFile(claim.directory)) && (!await alive(claim.directory) || await readJson(resultFile(claim.directory)))) continue
       active.push(claim)
       counts.set(claim.key, (counts.get(claim.key) ?? 0) + 1)
     }

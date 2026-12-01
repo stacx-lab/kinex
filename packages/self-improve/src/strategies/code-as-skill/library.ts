@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { cp, mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 import { ConfigPaths } from "@kinex/core/config/paths"
@@ -36,23 +36,23 @@ export async function versions(root: string): Promise<string[]> {
   return (await entries(librariesDir(root))).filter(name => /^L\d+$/.test(name)).sort((a, b) => number(a) - number(b))
 }
 
-export async function newestVersion(root: string): Promise<string> {
-  const newest = (await versions(root)).at(-1)
-  if (!newest) throw new Error(`No library version in ${librariesDir(root)}`)
-  return newest
-}
-
-async function write(root: string, source: string | undefined, manifest: { parent?: string; source?: string }): Promise<string> {
-  const version = `L${(await versions(root)).reduce((highest, name) => Math.max(highest, number(name)), -1) + 1}`
-  const staging = path.join(librariesDir(root), `.${version}-${process.pid}`)
-  await rm(staging, { recursive: true, force: true })
-  for (const part of PARTS) await mkdir(path.join(payloadDir(staging), part), { recursive: true })
-  await mkdir(memoryDir(staging))
-  if (source) for (const part of [payloadDir, memoryDir]) if (await exists(part(source))) await cp(part(source), part(staging), { recursive: true })
-  await writeJson(path.join(staging, "manifest.json"), { version, ...manifest, createdAt: new Date().toISOString() })
-  // The rename is the publication: trials opened afterwards use this version.
-  await rename(staging, versionDir(root, version))
-  return version
+async function write(root: string, source: string | undefined, manifest: { parent?: string; source?: string }, signal?: AbortSignal): Promise<string> {
+  const last = (await versions(root)).at(-1)
+  const version = last ? `L${number(last) + 1}` : "L0"
+  await mkdir(librariesDir(root), { recursive: true })
+  const staging = await mkdtemp(path.join(librariesDir(root), `.${version}-`))
+  try {
+    for (const part of PARTS) await mkdir(path.join(payloadDir(staging), part), { recursive: true })
+    await mkdir(memoryDir(staging))
+    if (source) for (const part of [payloadDir, memoryDir]) if (await exists(part(source))) await cp(part(source), part(staging), { recursive: true })
+    await writeJson(path.join(staging, "manifest.json"), { version, ...manifest, createdAt: new Date().toISOString() })
+    signal?.throwIfAborted()
+    await rename(staging, versionDir(root, version))
+    return version
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true })
+    throw error
+  }
 }
 
 export const createLibrary = (root: string) => write(root, undefined, {})
@@ -185,9 +185,9 @@ export async function check(library: string, python?: string): Promise<string[]>
 }
 
 /** Candidate to version: nothing is published unless the check passes. */
-export async function publish(root: string, candidate: string, manifest: { parent: string; source: string }, python?: string) {
+export async function publish(root: string, candidate: string, manifest: { parent: string; source: string }, python?: string, signal?: AbortSignal) {
   const problems = await check(candidate, python)
-  return problems.length ? { problems } : { problems, version: await write(root, candidate, manifest) }
+  return problems.length ? { problems } : { problems, version: await write(root, candidate, manifest, signal) }
 }
 
 /**

@@ -8,7 +8,7 @@ How the system works:
   - library/payload/programs/<name>.py becomes a program the sub-agent runs by file with exec.
   - library/payload/brief.md is given verbatim to every sub-agent before its first request.
 - library/memory/ is your memory: it never ships, and the next session starts from the whole of library/ as you leave it. notes/ is scratch for this session only.
-- reference/ and records/ are read-only. reference/INDEX.md lists what reference/ holds. The gate that decides whether a library may ship is the tool skill_check.
+- reference/ and records/ are read-only. reference/INDEX.md lists what reference/ holds. skill_publish validates and submits the library.
 - This session ([[SESSION]]) ends at [[DEADLINE]] (about [[HOURS]] h from now).
 - Call subagent with agent `delegate`, async true, and a self-contained task. Each helper starts fresh, shares this workspace, and writes its findings in notes/. Run up to [[HELPERS]] at once. Use bg_wait to join them and read their findings before publishing.
 

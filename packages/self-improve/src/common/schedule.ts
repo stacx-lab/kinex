@@ -1,13 +1,11 @@
 import path from "node:path"
 import { alive, unfinished } from "./job.ts"
 import { claimFile, lockDir, readJson } from "./layout.ts"
-import { locked, running } from "./lock.ts"
+import { locked } from "./lock.ts"
 
-export interface Scheduled { strategy: string; root: string }
-
-let scheduled: Scheduled | undefined
+let scheduled: { root: string } | undefined
 export const current = () => scheduled
-export const schedule = (next: Scheduled | undefined) => { scheduled = next }
+export const schedule = (next: typeof scheduled) => { scheduled = next }
 
 /** Why a job a call asked for is not done; the session that asked is told, and asks what to start next. */
 export class Refused extends Error {}
@@ -27,8 +25,11 @@ export async function stopJobs(folders: readonly string[]): Promise<string[]> {
   const stopped: string[] = []
   for (const directory of await unfinished(folders)) {
     const claimed = await readJson<{ pid?: number }>(claimFile(directory)).catch(() => undefined)
-    if (typeof claimed?.pid !== "number" || !running(claimed.pid)) continue
-    process.kill(claimed.pid, "SIGTERM")
+    if (!claimed?.pid || claimed.pid <= 0) continue
+    try { process.kill(claimed.pid, "SIGTERM") } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") continue
+      throw error
+    }
     stopped.push(path.basename(directory))
   }
   return stopped

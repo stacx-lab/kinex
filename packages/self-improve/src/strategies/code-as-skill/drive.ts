@@ -5,6 +5,8 @@ import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { JOB_SLACK_S, jobEntry, writeScheduler } from "../../common/agents.ts"
 import { current, schedule } from "../../common/schedule.ts"
+import { recoverSimulators } from "../../common/sim.ts"
+import { trialsDir } from "./layout.ts"
 import { locked } from "../../common/lock.ts"
 import { renderStatus, scan, type TrialInput } from "./records.ts"
 import { DISTILL, STRATEGY, TRIAL } from "./names.ts"
@@ -34,7 +36,6 @@ async function start(run: Run, job: TrialInput | number, signal: AbortSignal, la
 }
 
 export async function drive(run: Run, signal?: AbortSignal, launchAgent?: AgentLauncher): Promise<string> {
-  const scheduled = { strategy: STRATEGY, root: run.root }
   const stop = new AbortController()
   const interrupt = () => stop.abort()
   process.once("SIGINT", interrupt)
@@ -43,8 +44,9 @@ export async function drive(run: Run, signal?: AbortSignal, launchAgent?: AgentL
   let foreground: Promise<void> | undefined
   try {
     return await locked(path.join(run.root, ".driver"), async () => {
-      schedule(scheduled)
+      schedule(run)
       await rm(path.join(run.root, "stopped.json"), { force: true })
+      await recoverSimulators(trialsDir(run.root), run.config.command)
       await writeScheduler(run.root)
       const started = new Set<string | undefined>()
       let wake = new AbortController()
@@ -74,7 +76,7 @@ export async function drive(run: Run, signal?: AbortSignal, launchAgent?: AgentL
     }, abort)
   } finally {
     await foreground
-    if (current() === scheduled) schedule(undefined)
+    if (current() === run) schedule(undefined)
     process.off("SIGINT", interrupt)
     process.off("SIGTERM", interrupt)
   }

@@ -42,8 +42,8 @@ training seed cyclically. Each starts a fresh conversation and inherits the prec
 kept files within the same round. Practice success ends the row and queues the task for backtesting.
 At admission, each training or test trial reserves the GPU with the fewest live Kinex trials
 among the allowed devices. Concurrent runs on the same host sharing the Kinex data directory
-count toward that total. Ties follow the pool order. Completed and abandoned trials release
-their slots. The trial input and `/code-as-skill status` report the GPU. A single-device mask
+count toward that total. Ties follow the pool order. A trial releases its slot after its simulator stops, even if Pi kills the worker.
+The trial keeps the simulator run ID until cleanup succeeds. Stopping or continuing a run retries cleanup for abandoned simulators. The trial input and `/code-as-skill status` report the GPU. A single-device mask
 pins the run. On a host without a mask or discoverable NVIDIA GPUs, trials use the simulator
 environment unchanged.
 
@@ -120,7 +120,7 @@ the system, Node, Kinex, the shared Python environment and Kinex's configuration
 The workspace the run belongs to, kinex-sim's command, files and processes, other
 jobs, what the run has made and every verdict have no name inside, so a worker
 can neither stop its simulator nor change its outcome: `kinex-sim launch`,
-`setup`, `stop` and `judge` all run outside, in the job's own process. A
+`setup`, `stop` and `judge` all run outside the sandbox. A
 distiller's workspace has a Kinex folder of its own, so Kinex never takes the one
 above it. A child shares the host's network, which DDS to a worker's simulator
 and the model's API need, so other ROS domains and the internet stay reachable.

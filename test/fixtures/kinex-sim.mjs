@@ -6,6 +6,7 @@
 // simulator's step limit instead of being stopped. The verdict names the launch's seed.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 const state = process.env.FAKE_KINEX_SIM_STATE
 const args = process.argv.slice(2)
 const value = name => args[args.indexOf(name) + 1]
@@ -26,6 +27,7 @@ else if (args[0] === 'launch' && existsSync(path.join(state, 'fail-launch'))) {
   const id = 'run' + domain
   writeFileSync(path.join(state, id + '.log'), '')
   writeFileSync(path.join(state, id + '.json'), JSON.stringify({ id, task: args[1], gpu: process.env.CUDA_VISIBLE_DEVICES, egl: process.env.MUJOCO_EGL_DEVICE_ID, domain, seed: args.includes('--seed') ? Number(value('--seed')) : 0 }))
+  while (existsSync(path.join(state, 'hold-launch'))) await delay(20)
   print({ id, domain_id: domain, log: path.join(state, id + '.log') })
 } else if (args[0] === 'describe') {
   const name = read('run' + value('--domain-id') + '.json').task.split('/')[1]
@@ -36,8 +38,8 @@ else if (args[0] === 'launch' && existsSync(path.join(state, 'fail-launch'))) {
   print({ task: args[1], loaded: false })
 } else if (args[0] === 'stop') {
   const run = read(args[1] + '.json')
-  const workspace = readFileSync(path.join(state, 'domain' + run.domain), 'utf8')
-  const success = existsSync(path.join(workspace, '.kinex/skills/press/SKILL.md'))
+  const domain = path.join(state, 'domain' + run.domain)
+  const success = existsSync(domain) && existsSync(path.join(readFileSync(domain, 'utf8'), '.kinex/skills/press/SKILL.md'))
   const reason = success ? 'success' : existsSync(path.join(state, 'limit')) ? 'timeout' : 'stopped'
   writeFileSync(path.join(state, args[1] + '.result'), JSON.stringify({ task: run.task, seed: run.seed, step: 40, time_s: 2, success, reason }))
   print({ id: args[1], state: 'stopped' })

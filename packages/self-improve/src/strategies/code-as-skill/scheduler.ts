@@ -13,7 +13,7 @@ export const live = (root: string) => liveIn(jobFolders(root))
 interface Wave { wave: number; tasks: string[]; library: string }
 export type Step =
   | { kind: "trials"; inputs: TrialInput[] }
-  | { kind: "distill"; wave: number }
+  | { kind: "distill"; wave: number; status: Status }
   | { kind: "wait" }
   | { kind: "end"; reason: string; failed?: boolean }
 
@@ -70,7 +70,7 @@ async function decide(run: Run): Promise<Step> {
     if (!version) {
       if (!own.some(ran)) return { kind: "end", failed: true, reason: "no practice trial ran" }
       if (distills.length > RETRIES) return { kind: "end", failed: true, reason: `round ${wave.wave} could not publish a library` }
-      return { kind: "distill", wave: wave.wave }
+      return { kind: "distill", wave: wave.wave, status }
     }
     if (solved.size === config.tasks.length) return { kind: "end", reason: "every task passed backtesting" }
   }
@@ -88,7 +88,7 @@ export const next = (run: Run) => alone(run.root, () => decide(run))
 
 export const admit = (run: Run, task?: string) => alone(run.root, async () => {
   const step = await decide(run)
-  if (!task && step.kind === "distill") return openDistillation(run, await scan(run.root), step.wave)
+  if (!task && step.kind === "distill") return openDistillation(run, step.status, step.wave)
   const input = step.kind === "trials" && step.inputs.find(input => input.task === task)
   if (input) return admitGpu(run.config.command, gpu => openJob(trialsDir(run.root), "t", { ...input, gpu }))
   throw new Refused("Job already claimed or finished")

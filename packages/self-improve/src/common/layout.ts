@@ -41,6 +41,7 @@ export const lockDir = (root: string) => path.join(root, ".lock")
 // Every job folder has the same entries, whichever kind it is.
 export const inputFile = (job: string) => path.join(job, "input.json")
 export const claimFile = (job: string) => path.join(job, "claim.json")
+export const simulatorFile = (job: string) => path.join(job, "simulator.json")
 export const workspaceDir = (job: string) => path.join(job, "workspace")
 export const recordDir = (job: string) => path.join(job, "record")
 export const resultFile = (job: string) => path.join(recordDir(job), "result.json")

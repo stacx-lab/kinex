@@ -46,8 +46,9 @@ export async function continueRow(root: string, from: string, workspace: string)
 export async function runTrial(run: Run, job: Job, input: TrialInput, signal: AbortSignal): Promise<Result> {
   const python = pythonDir(homeOf(run.root))
   const confinement = { sandbox: await sandboxOf({ image: run.config.image, python }), image: run.config.image, python }
-  const sim = await openSim(run.config.command, { ...input, launch: run.config.launch, record: job.record }, job.workspace)
-  const session = await (async () => {
+  const sim = await openSim(run.config.command, { ...input, launch: run.config.launch, record: job.record }, job.workspace, signal)
+  let session
+  try {
     await install(versionDir(run.root, input.library), job.workspace)
     if (input.follows) await continueRow(run.root, input.follows, job.workspace)
     await sharePython(python, job.workspace)
@@ -57,9 +58,10 @@ export async function runTrial(run: Run, job: Job, input: TrialInput, signal: Ab
     await spaced(run.config.startGapS ?? START_GAP_S, signal)
     const row = input.follows ? `\n\n${ROW.trim().replaceAll("$ROW", String(input.row ?? 2))}` : ""
     const prompt = `${sim.instruction.text}\n\n${WORKER.trim().replaceAll("$TIMEOUT", String(input.timeoutS)).replaceAll("$LIMIT", () => limitNote(input.limit))}${row}`
-    return runSession(ROLE, job.workspace, job.record, prompt, Date.now() + input.timeoutS * 1000, { ...confinement, signal })
-  })().catch(async (error: unknown) => { await sim.close().catch(() => {}); throw error })
-  const verdict = await sim.close()
+    session = await runSession(ROLE, job.workspace, job.record, prompt, Date.now() + input.timeoutS * 1000, { ...confinement, signal })
+  } finally { await sim.stop() }
+  signal.throwIfAborted()
+  const verdict = await sim.judge()
   const outcome = { ...judged(session, verdict), instruction: sim.instruction.text, instructionSource: sim.instruction.source, ...verdict }
   // A record that cannot be written must not cost the trial its verdict: the distillation writes it again.
   const unwritten = await writeRecord(run.root, { id: job.id, ...input, ...outcome }).then(() => undefined, (error: unknown) => error instanceof Error ? error.message : String(error))

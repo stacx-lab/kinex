@@ -6,7 +6,7 @@ import { finishJob, openJob, type Job, type Result } from "../../common/job.ts"
 import { modelFlags } from "../../common/kinex.ts"
 import { continuedFile, homeOf, parseLine, promptFile, pythonDir, readJson, recordDir, sessionFile, workspaceDir, writeJson } from "../../common/layout.ts"
 import { distillationsDir, trialsDir, versionDir } from "./layout.ts"
-import { check, newestVersion, publish } from "./library.ts"
+import { publish } from "./library.ts"
 import { collect, type DistillInput, type DistillationView, type Status } from "./records.ts"
 import { REPAIRS, REPAIR_S, type Run } from "./run.ts"
 import { PUBLISH } from "./names.ts"
@@ -45,9 +45,6 @@ async function rigOf(root: string, trials: readonly string[]): Promise<string | 
   return undefined
 }
 
-/** A distillation as its turns see it; `python` is the trials' environment, which the check compiles code with. */
-export interface Distillation { job: Job; input: DistillInput; prompt: string; deadline: number; python: string }
-
 /**
  * The distillation whose conversation the next one continues: the latest whose session ended normally, when it left
  * one. None when the run starts every distiller anew (Config.distillerSessions), or before the first.
@@ -63,7 +60,7 @@ export async function continuedFrom(run: Run, distillations: readonly Distillati
 /** Opens the distillation of every finished trial, from the newest library. */
 export async function openDistillation(run: Run, status: Status, wave: number): Promise<Job> {
   const continues = await continuedFrom(run, status.distillations)
-  const input: DistillInput = { wave, base: await newestVersion(run.root), trials: status.trials.filter(trial => trial.phase === "train" && trial.status).map(trial => trial.id), fresh: status.fresh, timeoutS: run.config.distillTimeoutS,
+  const input: DistillInput = { wave, base: status.versions.at(-1)!, trials: status.trials.filter(trial => trial.phase === "train" && trial.status).map(trial => trial.id), fresh: status.fresh, timeoutS: run.config.distillTimeoutS,
     ...(continues ? { continues } : {}) }
   return openJob(distillationsDir(run.root), "d", input)
 }
@@ -80,7 +77,7 @@ async function subagentSettings(workspace: string, helpers: number, timeoutS: nu
 }
 
 /** The folder a distiller works in and the prompt it is given: every finished trial's record, the reference, and the newest library as its candidate. */
-export async function prepareDistillation(run: Run, job: Job, input: DistillInput): Promise<Distillation> {
+async function prepareDistillation(run: Run, job: Job, input: DistillInput) {
   const trials = await collect(run.root, run.config, input, path.join(job.workspace, "records"))
   await reference(path.join(job.workspace, "reference"), await rigOf(run.root, input.trials))
   await mkdir(path.join(job.workspace, "notes"))
@@ -90,9 +87,7 @@ export async function prepareDistillation(run: Run, job: Job, input: DistillInpu
   await cp(versionDir(run.root, input.base), candidateDir(job.workspace), { recursive: true })
   const deadline = Date.now() + input.timeoutS * 1000
   const goals = new Map(trials.map(trial => [trial.task, trial.instruction ?? ""]))
-  // A task no batch has opened yet has no trial: the distiller is asked to order those.
-  const unopened = (run.config.tasks ?? []).filter(task => !goals.has(task))
-  for (const task of unopened) goals.set(task, "(not opened yet)")
+  for (const task of run.config.tasks) if (!goals.has(task)) goals.set(task, "(not opened yet)")
   const fill: Record<string, string> = {
     WORKER_MODEL: "Kinex, the agent and model you are", WORKER_TIMEOUT: String(run.config.trialTimeoutS), SESSION: job.id,
     DEADLINE: new Date(deadline).toISOString(), HOURS: (input.timeoutS / 3600).toFixed(1),
@@ -102,7 +97,7 @@ export async function prepareDistillation(run: Run, job: Job, input: DistillInpu
   const own = `${FRAME}\n${RULES}`.replaceAll(/\[\[(\w+)\]\]/g, (_, name: string) => fill[name] ?? "").replaceAll(/\n{3,}/g, "\n\n")
   // A distiller that continues an earlier conversation is told first that this is a new distillation in a folder of its own.
   const prompt = input.continues ? `${CONTINUE.trim()}\n\n${own}` : own
-  return { job, input, prompt, deadline, python: pythonDir(homeOf(run.root)) }
+  return { prompt, deadline }
 }
 
 type Exit = Pick<SessionExit, "status"> & { error?: string }
@@ -113,24 +108,19 @@ type Exit = Pick<SessionExit, "status"> & { error?: string }
  * with a fault is mended by the session that wrote it, not dropped for the
  * version before (rsi's gate repair). Returns how the last turn ended.
  */
-export async function distillTurns(distillation: Distillation, turn: (prompt: string, deadline: number) => Promise<Exit>): Promise<Exit & { repairs: number }> {
+export async function distillTurns(distillation: { prompt: string; deadline: number }, turn: (prompt: string, deadline: number) => Promise<Exit>,
+  submit: () => ReturnType<typeof publish>) {
   let exit = await turn(distillation.prompt, distillation.deadline)
   let repairs = 0
-  for (; exit.status === "done" && repairs < REPAIRS; repairs++) {
-    const problems = await check(candidateDir(distillation.job.workspace), distillation.python)
-    if (!problems.length) break
-    // Sub-agents of a repair turn end with it.
-    distillation.deadline = Date.now() + REPAIR_S * 1000
-    const fill: Record<string, string> = { PROBLEMS: problems.join("\n"), DEADLINE: new Date(distillation.deadline).toISOString() }
-    exit = await turn(REPAIR.trim().replaceAll(/\[\[(\w+)\]\]/g, (_, name: string) => fill[name] ?? ""), distillation.deadline)
+  while (exit.status === "done") {
+    const outcome = await submit()
+    if (!outcome.problems.length || repairs === REPAIRS) return { ...exit, repairs, ...outcome }
+    const deadline = Date.now() + REPAIR_S * 1000
+    const fill: Record<string, string> = { PROBLEMS: outcome.problems.join("\n"), DEADLINE: new Date(deadline).toISOString() }
+    repairs++
+    exit = await turn(REPAIR.trim().replaceAll(/\[\[(\w+)\]\]/g, (_, name: string) => fill[name] ?? ""), deadline)
   }
   return { ...exit, repairs }
-}
-
-/** Candidate to version, when the distiller's session ended normally and the check passes; an unfinished one may leave a half-written library. */
-export async function finishDistillation(run: Run, { job, input, python }: Distillation, session: Pick<SessionExit, "status" | "wallS"> & { error?: string; repairs?: number }): Promise<Result> {
-  const outcome = session.status === "done" ? await publish(run.root, candidateDir(job.workspace), { parent: input.base, source: job.id }, python) : {}
-  return finishJob(job, { ...session, ...outcome })
 }
 
 /**
@@ -168,7 +158,7 @@ function foregroundTurn(turn: ForegroundTurn, signal: AbortSignal): Promise<Exit
 
 export async function runDistillation(run: Run, job: Job, input: DistillInput, signal: AbortSignal): Promise<Result> {
   const distillation = await prepareDistillation(run, job, input)
-  const { python } = distillation
+  const python = pythonDir(homeOf(run.root))
   const confinement = { sandbox: await sandboxOf({ image: run.config.image, python }), image: run.config.image, python }
   const started = Date.now()
   if (input.continues) await continueSession(run.root, input.continues, job, distillation.prompt)
@@ -192,7 +182,7 @@ export async function runDistillation(run: Run, job: Job, input: DistillInput, s
     }
     return exit.status === "error" ? { status: "error", error: `the distiller exited ${exit.exitCode}; see output.log` } : { status: exit.status }
   }
-  const exit = await distillTurns(distillation, turn)
-  signal.throwIfAborted()
-  return finishDistillation(run, distillation, { ...exit, wallS: Math.round((Date.now() - started) / 1000) })
+  const exit = await distillTurns(distillation, turn, () =>
+    publish(run.root, candidateDir(job.workspace), { parent: input.base, source: job.id }, python, signal))
+  return finishJob(job, { ...exit, wallS: Math.round((Date.now() - started) / 1000) })
 }

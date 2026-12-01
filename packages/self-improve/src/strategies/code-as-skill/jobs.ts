@@ -1,21 +1,21 @@
 import { finishJob, type Result } from "../../common/job.ts"
 import { inputFile, readJson, recordDir } from "../../common/layout.ts"
 import { Refused } from "../../common/schedule.ts"
-import type { JobCall, JobKind } from "../../common/strategy.ts"
 import { runDistillation } from "./distill.ts"
 import { DISTILL, TRIAL } from "./names.ts"
 import { describeDistillation, describeTrial, type DistillInput, type TrialInput } from "./records.ts"
-import { loadRunAt, REPAIRS, REPAIR_S } from "./run.ts"
+import { REPAIRS, REPAIR_S, type Run } from "./run.ts"
 import { admit } from "./scheduler.ts"
 import { runTrial } from "./trial.ts"
+
+interface JobCall { run: Run; task?: string; signal: AbortSignal; within(seconds: number): void }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 // A job ends itself at its run's limit for it, counted from when the scheduler admitted it.
 // A trial that fails still leaves a result, so it counts as finished: it did not run, and its task is tried again.
-async function trial({ root, task, signal, within }: JobCall): Promise<string> {
+async function trial({ run, task, signal, within }: JobCall): Promise<string> {
   if (!task) throw new Refused("The call names no task")
-  const run = await loadRunAt(root)
   const job = await admit(run, task)
   within(run.config.trialTimeoutS)
   const input = await readJson<TrialInput>(inputFile(job.directory))
@@ -23,8 +23,7 @@ async function trial({ root, task, signal, within }: JobCall): Promise<string> {
   return `${describeTrial({ id: job.id, ...input!, ...result }, false)}\nIts record: ${recordDir(job.directory)} (summary.md first).`
 }
 
-async function distill({ root, signal, within }: JobCall): Promise<string> {
-  const run = await loadRunAt(root)
+async function distill({ run, signal, within }: JobCall): Promise<string> {
   const job = await admit(run)
   within(run.config.distillTimeoutS + REPAIRS * REPAIR_S)
   const input = await readJson<DistillInput>(inputFile(job.directory))
@@ -32,7 +31,7 @@ async function distill({ root, signal, within }: JobCall): Promise<string> {
   return `${describeDistillation({ id: job.id, ...input!, ...result }, false)}\nIts record: ${recordDir(job.directory)}.`
 }
 
-export const jobs: Record<string, JobKind> = {
+export const jobs: Record<string, { what: string; run(call: JobCall): Promise<string> }> = {
   [TRIAL]: { what: "trial", run: trial },
   [DISTILL]: { what: "distillation", run: distill },
 }

@@ -45,22 +45,28 @@ test('a candidate that fails the check gets repair turns that are shown what it 
   const root = await directory(t)
   const workspace = path.join(root, 'workspace')
   const brief = path.join(workspace, 'library/payload/brief.md')
-  const distillation = { job: { id: 'd001', directory: root, workspace, record: path.join(root, 'record') }, input: {}, prompt: 'DISTILL', deadline: Date.now() + 60000 }
+  const distillation = { prompt: 'DISTILL', deadline: Date.now() + 60000 }
+  const submit = () => publish(root, path.join(workspace, 'library'), { parent: 'L0', source: 'd001' })
+  await createLibrary(root)
   const prompts = []
   // The first turn leaves a brief that is too long, the first repair still does, the second mends it.
-  const turn = async prompt => { prompts.push(prompt); await put(brief, prompts.length < 3 ? 'x'.repeat(2001) : 'Short.\n'); return { status: 'done' } }
-  assert.deepEqual(await distillTurns(distillation, turn), { status: 'done', repairs: 2 })
+  const turn = async (prompt, deadline) => {
+    if (prompts.length) assert.ok(deadline > Date.now() + 1700 * 1000, 'a repair turn has half an hour')
+    prompts.push(prompt)
+    await put(brief, prompts.length < 3 ? 'x'.repeat(2001) : 'Short.\n')
+    return { status: 'done' }
+  }
+  assert.deepEqual(await distillTurns(distillation, turn, submit), { status: 'done', repairs: 2, problems: [], version: 'L1' })
   assert.equal(prompts[0], 'DISTILL')
-  assert.match(prompts[1], /^The library you left did not pass skill_check[^]*\n\npayload\/brief\.md: 1 lines and 2001 characters, at most 15 lines and 2000 characters\n\nThis turn is short: it ends at 20\d\d-[^]*Do not redo the analysis\.$/)
-  assert.ok(distillation.deadline > Date.now() + 1700 * 1000, 'a repair turn has half an hour')
+  assert.match(prompts[1], /^The driver found these problems[^]*\n\npayload\/brief\.md: 1 lines and 2001 characters, at most 15 lines and 2000 characters\n\nThis turn is short: it ends at 20\d\d-[^]*Do not redo the analysis\.$/)
 
   await t.test('two repairs are the most, and a turn that did not end is not repaired', async () => {
     const stubborn = []
-    assert.deepEqual(await distillTurns({ ...distillation }, async prompt => { stubborn.push(prompt); await put(brief, 'x'.repeat(2001)); return { status: 'done' } }), { status: 'done', repairs: 2 })
+    assert.deepEqual(await distillTurns({ ...distillation }, async prompt => { stubborn.push(prompt); await put(brief, 'x'.repeat(2001)); return { status: 'done' } }, submit), { status: 'done', repairs: 2, problems: ['payload/brief.md: 1 lines and 2001 characters, at most 15 lines and 2000 characters'] })
     assert.equal(stubborn.length, 3)
-    assert.deepEqual(await distillTurns({ ...distillation }, async () => ({ status: 'timeout' })), { status: 'timeout', repairs: 0 })
+    assert.deepEqual(await distillTurns({ ...distillation }, async () => ({ status: 'timeout' }), () => assert.fail('published on timeout')), { status: 'timeout', repairs: 0 })
     await put(brief, 'Short.\n')
-    assert.deepEqual(await distillTurns({ ...distillation }, async () => ({ status: 'done' })), { status: 'done', repairs: 0 })
+    assert.deepEqual(await distillTurns({ ...distillation }, async () => ({ status: 'done' }), submit), { status: 'done', repairs: 0, problems: [], version: 'L2' })
   })
 })
 
@@ -91,10 +97,16 @@ test('concurrent runs take the least occupied eligible GPU and reuse finished or
   const first = await gpu(a)
   const second = await gpu(b)
   assert.notEqual(first.egl, second.egl)
-  assert.equal((await gpu(await admit(run, 'b'))).device, '1', 'ties follow the plan')
+  const onFirst = await admit(run, 'b')
+  assert.equal((await gpu(onFirst)).device, '1', 'ties follow the plan')
   await put(resultFile(a.directory), JSON.stringify(judged(true)))
   await put(claimFile(b.directory), JSON.stringify({ pid: 2 ** 22 + 1 }))
-  assert.equal((await gpu(await admit(run, 'c'))).device, '0', 'only the live trial on GPU 1 counts')
+  await put(claimFile(onFirst.directory), JSON.stringify({ pid: 2 ** 22 + 1 }))
+  const receipt = path.join(onFirst.directory, 'simulator.json')
+  await put(receipt, JSON.stringify({ pid: process.pid, id: 'stopping' }))
+  assert.equal((await gpu(await admit(run, 'c'))).device, '0', 'the abandoned worker still has a simulator on GPU 1')
+  await rm(receipt)
+  assert.equal((await gpu(await admit(run, 'd'))).device, '1', 'cleanup released GPU 1')
 })
 
 test('GPU discovery, inherited masks and explicit device pins reach the admitted trial', async t => {

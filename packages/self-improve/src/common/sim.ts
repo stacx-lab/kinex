@@ -1,5 +1,12 @@
-import { execFile, spawn } from "node:child_process"
+import { execFile, fork } from "node:child_process"
+import { once } from "node:events"
+import { rm } from "node:fs/promises"
+import { setTimeout as delay } from "node:timers/promises"
+import path from "node:path"
+import { text } from "node:stream/consumers"
 import { promisify } from "node:util"
+import { entries, readJson, simulatorFile } from "./layout.ts"
+import { running } from "./lock.ts"
 import type { Gpu } from "./gpu.ts"
 
 // The simulator seam: list tasks, open one episode of a task for a workspace,
@@ -9,7 +16,7 @@ export interface Task { id: string; robot: string }
 export interface Verdict { success: boolean; steps?: number; worldS?: number; reason?: string; cause?: string; seed?: number }
 /** What a worker is told to do, and where it was found: the simulator's own words, or the task's name when it gave none. */
 export interface Instruction { text: string; source: "simulator" | "task name" }
-export interface Sim { run: string; instruction: Instruction; close(): Promise<Verdict> }
+export interface Sim { instruction: Instruction; stop(): Promise<void>; judge(): Promise<Verdict> }
 
 const exec = promisify(execFile)
 
@@ -61,7 +68,7 @@ function shared(options: readonly string[]): string[] {
 
 type SimCommand = ReturnType<typeof commandLine>
 
-async function kinexSim({ file, first, env }: SimCommand, args: string[]): Promise<Record<string, unknown>> {
+export async function kinexSim({ file, first, env }: SimCommand, args: string[]): Promise<Record<string, unknown>> {
   const { stdout, failure } = await exec(file, [...first, ...args, "--json"], { maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } })
     .then(result => ({ stdout: result.stdout, failure: undefined }),
       (error: Error & { stdout?: string; stderr?: string }) => ({ stdout: error.stdout ?? "", failure: error }))
@@ -78,21 +85,22 @@ export async function listTasks(command: string): Promise<Task[]> {
   return (catalog.ids ?? []).map(id => ({ id, robot: catalog.robots?.[id] ?? "" }))
 }
 
-// kinex-sim starts simulators detached, so one this process opened is stopped
-// when the process exits before its trial closed it. Exit is the process's, so
-// this list is too; the listener comes with the first simulator, and loading
-// Kinex registers none.
-const open = new Map<string, SimCommand>()
-const exit = { watched: false }
-function stopAtExit(run: string, command: SimCommand) {
-  open.set(run, command)
-  if (exit.watched) return
-  exit.watched = true
-  process.once("exit", () => {
-    for (const [id, { file, first, env }] of open) {
-      spawn(file, [...first, "stop", id], { detached: true, stdio: "ignore", env: { ...process.env, ...env } }).unref()
+// A failed stop leaves its ID for the next stop or continue. Only stop runs launched by these trials.
+export async function recoverSimulators(trials: string, command: string, waitForStop = false) {
+  await Promise.all((await entries(trials)).map(async trial => {
+    const file = simulatorFile(path.join(trials, trial))
+    for (;;) {
+      const lease = await readJson<{ pid: number; id?: string }>(file)
+      if (!lease) return
+      if (!running(lease.pid)) {
+        if (lease.id) await kinexSim(commandLine(command), ["stop", lease.id])
+        await rm(file, { force: true })
+        return
+      }
+      if (!waitForStop) return
+      await delay(100)
     }
-  })
+  }))
 }
 
 // What a worker is told to do is the task description of the launched episode, which
@@ -110,7 +118,7 @@ export function instruction(description: Record<string, unknown> | undefined, ta
 }
 
 /** Launches one stepped episode on a ROS domain of its own and exports that episode's workspace onto that domain. */
-export async function openSim(line: string, input: { task: string; gpu?: Gpu; seed?: number; launch?: readonly string[]; record?: string }, workspace: string): Promise<Sim> {
+export async function openSim(line: string, input: { task: string; gpu?: Gpu; seed?: number; launch?: readonly string[]; record?: string }, workspace: string, signal: AbortSignal): Promise<Sim> {
   const command = commandLine(line)
   if (input.gpu) {
     command.env.CUDA_VISIBLE_DEVICES = input.gpu.device
@@ -119,23 +127,31 @@ export async function openSim(line: string, input: { task: string; gpu?: Gpu; se
   const seed = input.seed === undefined ? [] : ["--seed", String(input.seed)]
   // The options are the same for every trial of the run; {record} in one is the trial's own record folder.
   const options = launchOptions(input.launch).map(option => input.record ? option.replaceAll("{record}", input.record) : option)
-  const record = await kinexSim(command, ["launch", input.task, "--execution-mode", "stepped", "--early-stop", "--detach", ...seed, ...options])
-  const run = String(record.id)
-  stopAtExit(run, command)
-  const close = async (): Promise<Verdict> => {
-    // The outcome of an episode that has not ended is recorded when its run stops.
-    await kinexSim(command, ["stop", run]).finally(() => open.delete(run))
-    const judged = await kinexSim(command, ["judge", run]) as { episodes?: Judged[] }
-    const outcome = judged.episodes?.at(-1)
-    if (!outcome) throw new Error(`kinex-sim judged no episode for run ${run}`)
-    return verdict(outcome)
-  }
+  signal.throwIfAborted()
+  const owner = fork(new URL("./sim-owner.ts", import.meta.url), [
+    command.file, JSON.stringify(command.first), simulatorFile(path.dirname(workspace)),
+    "launch", input.task, "--execution-mode", "stepped", "--early-stop", "--detach", ...seed, ...options,
+  ], { execArgv: [], detached: true, env: { ...process.env, ...command.env }, stdio: ["ignore", "ignore", "pipe", "ipc"] })
+  const errors = text(owner.stderr!)
+  const stopped = once(owner, "exit").then(async ([code]) => {
+    if (code !== 0) throw new Error((await errors).trim() || `Simulator owner exited with code ${code}`)
+  })
+  const release = () => { if (owner.connected) owner.disconnect() }
+  const stop = () => { signal.removeEventListener("abort", release); release(); return stopped }
+  signal.addEventListener("abort", release, { once: true })
   try {
+    const [record] = await Promise.race([once(owner, "message"), stopped.then(() => { throw new Error("Simulator launch ended before ready") })])
+    signal.throwIfAborted()
     await kinexSim(command, ["setup", input.task, ...seed, ...shared(options), "--directory", workspace, "--domain-id", String(record.domain_id)])
     const description = await kinexSim(command, ["describe", "--domain-id", String(record.domain_id)]).catch(() => undefined)
-    return { run, instruction: instruction(description, input.task), close }
+    return { instruction: instruction(description, input.task), stop, async judge() {
+      const judged = await kinexSim(command, ["judge", record.id]) as { episodes?: Judged[] }
+      const outcome = judged.episodes?.at(-1)
+      if (!outcome) throw new Error(`kinex-sim judged no episode for run ${record.id}`)
+      return verdict(outcome)
+    } }
   } catch (error) {
-    await close().catch(() => {})
+    await stop()
     throw error
   }
 }

@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createScope, inScope } from '@kinex/core/scope'
-import { check, createLibrary, install, installedBrief, newestVersion, publish, versions } from '../dist/strategies/code-as-skill/library.js'
+import { check, createLibrary, install, installedBrief, publish, versions } from '../dist/strategies/code-as-skill/library.js'
 import { collect, renderStatus, scan, writeRecord } from '../dist/strategies/code-as-skill/records.js'
 import { writeTranscript } from '../dist/common/transcript.js'
 import { openJob, finishJob } from '../dist/common/job.js'
@@ -91,8 +91,9 @@ test('the check reports what Kinex could not load, and only a clean candidate is
   assert.deepEqual(await inScope(createScope({ builtinLibRoots: [composed] }), () => check(candidate)),
     ['payload/lib/calibration.py: replaces the builtin kinex.lib module of the same name for every worker; rename it'])
   await rm(path.join(candidate, 'payload/lib/calibration.py'))
+  await assert.rejects(publish(root, candidate, { parent: 'L0', source: 'd001' }, undefined, AbortSignal.abort()), { name: 'AbortError' })
+  assert.deepEqual(await readdir(path.join(root, 'libraries')), ['L0'])
   assert.deepEqual(await publish(root, candidate, { parent: 'L0', source: 'd001' }), { problems: [], version: 'L1' })
-  assert.equal(await newestVersion(root), 'L1')
   assert.equal(await readFile(path.join(root, 'libraries/L1/memory/EVIDENCE.md'), 'utf8'), 'kept\n')
   assert.deepEqual((await readdir(path.join(root, 'libraries'))).sort(), ['L0', 'L1'])
 

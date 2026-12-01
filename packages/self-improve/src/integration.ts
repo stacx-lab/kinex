@@ -1,99 +1,54 @@
-import type { CommandContext, CommandResult, Def, KinexRuntime } from "@kinex/core"
+import type { KinexRuntime } from "@kinex/core"
 import { ConfigPaths } from "@kinex/core/config/paths"
 import type { KinexContribution } from "@kinex/core/integration"
 import { toModelSchema } from "@kinex/core/tool/registry"
 import { currentRole } from "./common/roles.ts"
-import { openRun } from "./common/run.ts"
-import path from "node:path"
-import { writeJson } from "./common/layout.ts"
-import { alone, current, schedule, stopJobs } from "./common/schedule.ts"
-import type { Strategy } from "./common/strategy.ts"
-import { STRATEGIES, strategyNamed } from "./strategies/index.ts"
+import { execute, usage } from "./strategies/code-as-skill/index.ts"
+import { installedBrief, versions } from "./strategies/code-as-skill/library.ts"
+import { CHECK, PUBLISH, STRATEGY } from "./strategies/code-as-skill/names.ts"
+import { loadRun } from "./strategies/code-as-skill/run.ts"
+import { tools } from "./strategies/code-as-skill/tools.ts"
 
-export const selfImproveToolNames: readonly string[] = STRATEGIES.flatMap(strategy => strategy.toolNames)
-
-/** The tools of this process's session: those of a child's role, or those of the strategy whose run the user's Kinex plans or schedules. */
-function tools(): Def[] {
+export const selfImproveToolNames = [CHECK, PUBLISH]
+const roleTools = () => {
   const role = currentRole()
-  if (role) return strategyNamed(role.strategy)?.tools(role.name) ?? []
-  return []
+  return role?.strategy === STRATEGY ? tools(role.name) : []
 }
 
-const output = (text: string): CommandResult => ({ kind: "output", text })
-
 export function selfImproveContribution(runtime: KinexRuntime): KinexContribution {
-  // The context sections this session was given, so that it is also told when one is removed.
-  const given = new Set<string>()
-  // Runs belong to the workspace they were planned in: this one's Kinex folder holds them.
+  let hadBrief = false
   const kinex = () => ConfigPaths.projectDir(runtime.directory)
-
-  async function execute(strategy: Strategy, args: string, context: CommandContext): Promise<CommandResult> {
-    context.signal?.throwIfAborted()
-    const { name } = strategy
-    if (currentRole()) throw new Error(`/${name} is not available inside a self-improvement session`)
-    const usage = `Usage: /${name} ${strategy.arguments}`
-    const [first, ...rest] = args.trim().split(/\s+/).filter(Boolean)
-    if (first === "status") {
-      if (rest.length > 1) throw new Error(usage)
-      return output(await strategy.status((await openRun(await kinex(), name, rest[0])).root))
-    }
-    const own = first === undefined ? undefined : strategy.subcommands?.[first]
-    if (own) {
-      const result = await own(rest, { directory: runtime.directory, kinex: await kinex(), signal: context.signal })
-      return typeof result === "string" ? output(result) : result
-    }
-    if (first === "stop") {
-      if (rest.length) throw new Error(usage)
-      const planned = current()?.strategy === name ? current() : undefined
-      // After Kinex was started again no run is scheduled here, and the newest may still have jobs running.
-      const cancelled = context.cancelBackground?.()
-      const root = planned?.root ?? (cancelled ? undefined : (await openRun(await kinex(), name).catch(() => undefined))?.root)
-      const stopped = root ? await alone(root, async () => {
-        await writeJson(path.join(root, "stopped.json"), true)
-        return stopJobs(strategy.jobFolders(root))
-      }) : []
-      if (planned) schedule(undefined)
-      if (!root) return output(cancelled ? `Cancelled ${name}.` : `No ${name} run is scheduled in this Kinex.`)
-      return output(`Stopped the ${name} run ${root}${stopped.length ? `: ${stopped.join(", ")} ended and count as abandoned` : ""}. Resume with /${name} continue.`)
-    }
-    const scheduled = current()
-    if (scheduled?.root) throw new Error(`The ${scheduled.strategy} run ${scheduled.root} is already scheduled in this Kinex; /${scheduled.strategy} stop ends it`)
-    if (first === undefined) throw new Error(usage)
-    return strategy.plan(args.trim(), runtime.directory, await kinex())
-  }
-
-  // What completes after a command: its subcommands, and what the strategy adds for the workspace's newest run.
-  async function choices(strategy: Strategy): Promise<string[]> {
-    if (currentRole()) return []
-    const run = await openRun(await kinex(), strategy.name).catch(() => undefined)
-    return ["status", "stop", ...await strategy.choices?.(run?.root) ?? []]
-  }
-
   return {
     id: "self-improve",
     tools: {
-      list: () => runtime.operation(async () => ({ tools: tools().map(toModelSchema), problems: [] as string[] })),
+      list: () => runtime.operation(async () => ({ tools: roleTools().map(toModelSchema), problems: [] as string[] })),
       call(name, input, call) {
-        const def = tools().find(tool => tool.id === name)
+        const def = roleTools().find(tool => tool.id === name)
         if (!def) throw new Error(`unknown self-improve tool "${name}"`)
         return runtime.tools.execute(def, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, ask: call.ask, questions: call.questions })
       },
     },
-    // A strategy's context sections, such as an installed brief, are sent before the
-    // first request, again only when they change and after compaction, never as part
-    // of the stable prompt. One that is gone is sent empty once.
     context: () => runtime.operation(async () => {
+      const brief = await installedBrief(runtime.directory)
       const sections: Record<string, string> = {}
-      for (const strategy of STRATEGIES) for (const [section, text] of Object.entries(await strategy.context?.(runtime.directory) ?? {})) {
-        if (text || given.has(section)) sections[section] = text
-        if (text) given.add(section)
-      }
+      if (brief || hadBrief) sections.brief = brief
+      hadBrief = Boolean(brief)
       return { instructions: "", sections }
     }),
-    commands: STRATEGIES.map(strategy => ({
-      name: strategy.name, description: strategy.description, arguments: strategy.arguments, kind: "workflow" as const,
-      choices: () => choices(strategy),
-      execute: (args: string, context: CommandContext) => runtime.operation(() => execute(strategy, args, context), context.signal),
-    })),
+    commands: [{
+      name: STRATEGY, description: "Practise simulated tasks and distill a library of skills and code", arguments: usage, kind: "workflow",
+      async choices() {
+        if (currentRole()) return []
+        const run = await loadRun(await kinex()).catch(() => undefined)
+        return ["status", "stop", "start --plan", "continue", ...run ? (await versions(run.root)).map(version => `install ${version}`) : []]
+      },
+      execute: (args, context) => runtime.operation(async () => {
+        if (currentRole()) throw new Error(`/${STRATEGY} is not available inside a self-improvement session`)
+        return execute(args, runtime.directory, await kinex(), context)
+      }, context.signal),
+    }, {
+      name: "code-as-policy", description: "Practise one simulated task over seeds and layouts (not implemented yet)", arguments: "<task to practise>", kind: "workflow",
+      async execute() { throw new Error("/code-as-policy is not implemented yet") },
+    }],
   }
 }

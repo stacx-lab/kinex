@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { machineDir } from "./layout.ts"
 import { locked } from "./lock.ts"
 import type { SessionExit } from "./session.ts"
@@ -18,7 +19,7 @@ export async function spaced(gapS: number, signal?: AbortSignal): Promise<void> 
     await writeFile(last, String(turn))
     return turn
   }, signal)
-  await new Promise(resolve => setTimeout(resolve, Math.max(0, mine - Date.now())))
+  await delay(Math.max(0, mine - Date.now()), undefined, { signal })
 }
 
 // Whether an episode ran is the simulator's to say, not the worker's exit code: a
