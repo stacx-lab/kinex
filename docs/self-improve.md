@@ -20,7 +20,7 @@ commands, a run's files and its settings; this page keeps the contracts.
 Describe the tasks, training seeds, test seeds, maximum parallel tasks, trials per task per round,
 new tasks per round, maximum rounds and distiller conversation policy. Kinex resolves the task IDs
 with the simulator catalog and asks for missing choices together before writing plan.json. This
-includes the simulator GPU (a selected device or the inherited environment) and the device
+includes the simulator GPU pool (selected devices or the inherited environment) and the device
 configuration (a named `--config` or the simulator default). Review the
 file when prompted. Kinex starts the driver when you approve the saved plan. In the TUI the driver
 runs in the background. Pi’s native Async agents widget automatically lists each practice worker (`kinex-worker`),
@@ -39,6 +39,13 @@ that has yet to pass backtesting. At most `parallel` tasks run at once. Within a
 tries up to `trialsPerWave` episodes in sequence. Each judged practice attempt advances that task's
 training seed cyclically. Each starts a fresh conversation and inherits the preceding attempt's
 kept files within the same round. Practice success ends the row and queues the task for backtesting.
+At admission, each training or test trial reserves the GPU with the fewest live Kinex trials
+among the allowed devices. Concurrent runs on the same host sharing the Kinex data directory
+count toward that total. Ties follow the pool order. Completed and abandoned trials release
+their slots. The trial input and `/code-as-skill status` report the GPU. A single-device mask
+pins the run. On a host without a mask or discoverable NVIDIA GPUs, trials use the simulator
+environment unchanged.
+
 A trial launches a stepped, early-stopping episode on its own ROS domain. In the TUI, the driver starts each trial through the main Pi session’s
 `external-cli` subagent runner. The worker runs Kinex inside the trial sandbox with the trial’s
 model settings, loads the devices, and obeys `trialTimeoutS`. The outer Pi timeout includes time

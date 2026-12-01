@@ -1,4 +1,5 @@
 import path from "node:path"
+import { admitGpu } from "../../common/gpu.ts"
 import { openJob } from "../../common/job.ts"
 import { entries, readJson, writeJson } from "../../common/layout.ts"
 import { Refused, alone, live as liveIn } from "../../common/schedule.ts"
@@ -87,6 +88,6 @@ export const admit = (run: Run, task?: string) => alone(run.root, async () => {
   const step = await decide(run)
   if (!task && step.kind === "distill") return openDistillation(run, await scan(run.root), step.wave)
   const input = step.kind === "trials" && step.inputs.find(input => input.task === task)
-  if (input) return openJob(trialsDir(run.root), "t", input)
+  if (input) return admitGpu(run.config.command, gpu => openJob(trialsDir(run.root), "t", { ...input, gpu }))
   throw new Refused("Job already claimed or finished")
 })

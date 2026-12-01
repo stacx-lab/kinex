@@ -1,5 +1,6 @@
 import { cp, mkdir, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
+import type { Gpu } from "../../common/gpu.ts"
 import { jobViews } from "../../common/job.ts"
 import { readJson, recordDir, sessionFile, workspaceDir, writeJson } from "../../common/layout.ts"
 import { writeTranscript } from "../../common/transcript.ts"
@@ -10,6 +11,7 @@ import { RERUNS, type Config } from "./run.ts"
 
 export interface TrialInput {
   /** The wave the trial belongs to; waves count from 1. */
+  gpu?: Gpu
   phase: "train" | "test"
   wave: number
   task: string; robot: string; library: string; seed?: number; timeoutS: number
@@ -106,7 +108,7 @@ const outcome = (view: { status?: string }, running: boolean) => view.status ?? 
 
 export function describeTrial(trial: TrialView, running: boolean): string {
   const verdict = trial.status === undefined || trial.status === "error" ? outcome(trial, running) : `${trial.success ? "success" : "failure"}${trial.status === "timeout" ? " (timeout)" : ""}`
-  return [trial.id, trial.task, trial.phase, `seed ${trial.seed}`, trial.library, trial.follows ? `after ${trial.follows}` : undefined, verdict, trial.reason, trial.cause, trial.steps === undefined ? undefined : `${trial.steps} steps`,
+  return [trial.id, trial.task, trial.phase, `seed ${trial.seed}`, trial.gpu && `GPU ${trial.gpu.device}`, trial.library, trial.follows ? `after ${trial.follows}` : undefined, verdict, trial.reason, trial.cause, trial.steps === undefined ? undefined : `${trial.steps} steps`,
     trial.wallS === undefined ? undefined : `${trial.wallS} s`, trial.usage ? dollars([trial]) : undefined, trial.error, trial.note].filter(Boolean).join(", ")
 }
 

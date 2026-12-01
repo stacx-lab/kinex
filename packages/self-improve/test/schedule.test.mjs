@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,6 +11,10 @@ import { commandLine, instruction, launchOptions } from '../dist/common/sim.js'
 import { continueSession, continuedFrom, distillTurns } from '../dist/strategies/code-as-skill/distill.js'
 import { usage } from '../dist/common/job.js'
 import { createLibrary, publish } from '../dist/strategies/code-as-skill/library.js'
+
+const data = await mkdtemp(path.join(tmpdir(), 'kinex-gpu-claims-'))
+process.env.KINEX_DATA_DIR = data
+after(() => rm(data, { recursive: true, force: true }))
 
 async function directory(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'kinex-self-improve-'))
@@ -74,6 +78,50 @@ const finish = async (job, result) => {
   await put(resultFile(job.directory), JSON.stringify(result))
 }
 const judged = success => ({ status: 'done', success, steps: 40 })
+
+test('concurrent runs take the least occupied eligible GPU and reuse finished or abandoned slots', async t => {
+  const bin = await directory(t)
+  await writeFile(path.join(bin, 'nvidia-smi'), '#!/bin/sh\nprintf "0, GPU-aaaa\\n1, GPU-bbbb\\n"\n', { mode: 0o755 })
+  const command = `PATH=${bin} CUDA_VISIBLE_DEVICES=1,0 kinex-sim`
+  const tasks = ['a', 'b', 'c', 'd']
+  const run = await scheduledRun(t, { command, tasks, tasksPerRound: 4, parallel: 4 })
+  const other = await scheduledRun(t, { command: `PATH=${bin} CUDA_VISIBLE_DEVICES=GPU-bbbb,GPU-aaaa kinex-sim`, tasks })
+  const gpu = async job => JSON.parse(await readFile(path.join(job.directory, 'input.json'))).gpu
+  const [a, b] = await Promise.all([admit(run, 'a'), admit(other, 'a')])
+  const first = await gpu(a)
+  const second = await gpu(b)
+  assert.notEqual(first.egl, second.egl)
+  assert.equal((await gpu(await admit(run, 'b'))).device, '1', 'ties follow the plan')
+  await put(resultFile(a.directory), JSON.stringify(judged(true)))
+  await put(claimFile(b.directory), JSON.stringify({ pid: 2 ** 22 + 1 }))
+  assert.equal((await gpu(await admit(run, 'c'))).device, '0', 'only the live trial on GPU 1 counts')
+})
+
+test('GPU discovery, inherited masks and explicit device pins reach the admitted trial', async t => {
+  const bin = await directory(t)
+  await writeFile(path.join(bin, 'nvidia-smi'), '#!/bin/sh\nprintf "2, GPU-aaaa\\n4, GPU-bbbb\\n"\n', { mode: 0o755 })
+  const inherited = process.env.CUDA_VISIBLE_DEVICES
+  const renderer = process.env.MUJOCO_EGL_DEVICE_ID
+  t.after(() => {
+    if (inherited === undefined) delete process.env.CUDA_VISIBLE_DEVICES
+    else process.env.CUDA_VISIBLE_DEVICES = inherited
+    if (renderer === undefined) delete process.env.MUJOCO_EGL_DEVICE_ID
+    else process.env.MUJOCO_EGL_DEVICE_ID = renderer
+  })
+  delete process.env.CUDA_VISIBLE_DEVICES
+  delete process.env.MUJOCO_EGL_DEVICE_ID
+  const gpu = async (settings = '') => {
+    const run = await scheduledRun(t, { tasks: ['a'], command: `PATH=${bin} ${settings} kinex-sim` })
+    const job = await admit(run, 'a')
+    return JSON.parse(await readFile(path.join(job.directory, 'input.json'))).gpu
+  }
+  assert.deepEqual(await gpu(), { device: '2', egl: '2' })
+  assert.deepEqual(await gpu(), { device: '4', egl: '4' })
+  process.env.CUDA_VISIBLE_DEVICES = 'GPU-bbbb'
+  assert.deepEqual(await gpu(), { device: 'GPU-bbbb', egl: '4' })
+  assert.deepEqual(await gpu('CUDA_VISIBLE_DEVICES=2,4 MUJOCO_EGL_DEVICE_ID=4'), { device: '4', egl: '4' })
+  assert.equal(await gpu('CUDA_VISIBLE_DEVICES='), undefined)
+})
 
 test('a plan says how kinex-sim is run: the command with its environment, and launch options that leave the method alone', () => {
   assert.deepEqual(commandLine('kinex-sim'), { file: 'kinex-sim', first: [], env: {} })

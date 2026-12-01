@@ -31,7 +31,10 @@ candidate is ready for backtesting. Use `"fresh"` for separate distiller convers
 
 Optional fields include `command` (default `kinex-sim` on PATH), `launch` (extra arguments,
 one array item per word), `trialTimeoutS` (3600), `distillTimeoutS` (7200) and `helpers` (10).
-A simulator command can begin with environment assignments such as `CUDA_VISIBLE_DEVICES=1`.
+For example, `"command": "CUDA_VISIBLE_DEVICES=1,3 kinex-sim"` lets training and backtests
+share GPUs 1 and 3. Each new trial takes the GPU with the fewest active Kinex trials. Ties
+follow the order in the mask. Without an explicit mask, Kinex uses the inherited
+`CUDA_VISIBLE_DEVICES`, or discovers the GPUs with `nvidia-smi` if the variable is unset. An explicit `MUJOCO_EGL_DEVICE_ID` keeps the renderer pinned.
 Workers and distillers need bubblewrap or Docker.
 
 | Command | Effect |

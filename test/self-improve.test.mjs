@@ -48,14 +48,14 @@ test('/code-as-skill start schedules a run by code from a plan file the user wro
     }
     return { text: 'UNEXPECTED_SESSION' }
   }
-  const { FAKE_KINEX_SIM_STATE: _state, ...env } = process.env
+  const { FAKE_KINEX_SIM_STATE: _state, MUJOCO_EGL_DEVICE_ID: _egl, ...env } = process.env
   const invoke = (cwd, ...args) => {
     const pending = exec(process.execPath, [entry, 'run', '--auto', ...args], { cwd, env, timeout: 280000 })
     pending.child.stdin.end()
     return pending
   }
   const cwd = await workspace(t)
-  const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, tasksPerRound: 2, trialsPerWave: 1, trainSeeds: [3], testSeeds: [7, 9], distillerSessions: "fresh", command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
+  const plan = { tasks: ['sim/press-button', 'sim/open-door'], rounds: 2, parallel: 2, tasksPerRound: 2, trialsPerWave: 1, trainSeeds: [3], testSeeds: [7, 9], distillerSessions: "fresh", command: `CUDA_VISIBLE_DEVICES=1,0 FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, distillTimeoutS: 600 }
   await writeFile(path.join(cwd, 'plan.json'), JSON.stringify(plan))
   const drive = invoke(cwd, '/code-as-skill start --plan plan.json')
   await Promise.race([firstWorker.promise, drive.then(() => { throw new Error('No worker started') })])
@@ -90,6 +90,15 @@ test('/code-as-skill start schedules a run by code from a plan file the user wro
   assert.equal(workers.size, trials.length)
   assert.equal(fake.requests.filter(request => said(request).includes('Work only in this directory') && !said(request).includes(DISTILL)).length, trials.length)
   const inputs = await Promise.all(trials.map(id => json(`trials/${id}/input.json`)))
+  const launches = (await readdir(state)).filter(file => /^run\d+\.json$/.test(file))
+  assert.equal(launches.length, inputs.length)
+  for (const file of launches) {
+    const { domain, task, seed, gpu, egl } = JSON.parse(await readFile(path.join(state, file)))
+    const workspace = await readFile(path.join(state, 'domain' + domain), 'utf8')
+    const input = await json(`trials/${path.basename(path.dirname(workspace))}/input.json`)
+    assert.deepEqual([task, seed, gpu, egl], [input.task, input.seed, input.gpu.device, input.gpu.egl])
+  }
+  assert.deepEqual(inputs.slice(0, 2).map(t => t.gpu.device).sort(), ['0', '1'])
   assert.deepEqual(inputs.filter(t => t.phase === 'test').map(t => t.seed).sort(), [7, 7, 9, 9])
   assert.ok(inputs.filter(t => t.phase === 'test').every(t => !t.follows && t.library === 'L2'))
   assert.deepEqual((await json('distillations/d001/record/result.json')).version, 'L1')

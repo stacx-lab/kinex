@@ -25,7 +25,7 @@ else if (args[0] === 'launch' && existsSync(path.join(state, 'fail-launch'))) {
   }
   const id = 'run' + domain
   writeFileSync(path.join(state, id + '.log'), '')
-  writeFileSync(path.join(state, id + '.json'), JSON.stringify({ id, task: args[1], domain, seed: args.includes('--seed') ? Number(value('--seed')) : 0 }))
+  writeFileSync(path.join(state, id + '.json'), JSON.stringify({ id, task: args[1], gpu: process.env.CUDA_VISIBLE_DEVICES, egl: process.env.MUJOCO_EGL_DEVICE_ID, domain, seed: args.includes('--seed') ? Number(value('--seed')) : 0 }))
   print({ id, domain_id: domain, log: path.join(state, id + '.log') })
 } else if (args[0] === 'describe') {
   const name = read('run' + value('--domain-id') + '.json').task.split('/')[1]

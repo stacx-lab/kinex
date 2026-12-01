@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process"
 import { promisify } from "node:util"
+import type { Gpu } from "./gpu.ts"
 
 // The simulator seam: list tasks, open one episode of a task for a workspace,
 // close it and read the simulator's own verdict. kinex-sim is called as the
@@ -58,8 +59,9 @@ function shared(options: readonly string[]): string[] {
   return options.flatMap((option, index) => !named(option, SHARED) ? [] : option.includes("=") ? [option] : [option, ...options.slice(index + 1, index + 2)])
 }
 
-async function kinexSim(command: string, args: string[]): Promise<Record<string, unknown>> {
-  const { file, first, env } = commandLine(command)
+type SimCommand = ReturnType<typeof commandLine>
+
+async function kinexSim({ file, first, env }: SimCommand, args: string[]): Promise<Record<string, unknown>> {
   const { stdout, failure } = await exec(file, [...first, ...args, "--json"], { maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } })
     .then(result => ({ stdout: result.stdout, failure: undefined }),
       (error: Error & { stdout?: string; stderr?: string }) => ({ stdout: error.stdout ?? "", failure: error }))
@@ -72,7 +74,7 @@ async function kinexSim(command: string, args: string[]): Promise<Record<string,
 
 /** kinex-sim's catalog: every task, with the robot it is done with. */
 export async function listTasks(command: string): Promise<Task[]> {
-  const catalog = await kinexSim(command, ["tasks", "list"]) as { ids?: string[]; robots?: Record<string, string> }
+  const catalog = await kinexSim(commandLine(command), ["tasks", "list"]) as { ids?: string[]; robots?: Record<string, string> }
   return (catalog.ids ?? []).map(id => ({ id, robot: catalog.robots?.[id] ?? "" }))
 }
 
@@ -80,15 +82,14 @@ export async function listTasks(command: string): Promise<Task[]> {
 // when the process exits before its trial closed it. Exit is the process's, so
 // this list is too; the listener comes with the first simulator, and loading
 // Kinex registers none.
-const open = new Map<string, string>()
+const open = new Map<string, SimCommand>()
 const exit = { watched: false }
-function stopAtExit(run: string, command: string) {
+function stopAtExit(run: string, command: SimCommand) {
   open.set(run, command)
   if (exit.watched) return
   exit.watched = true
   process.once("exit", () => {
-    for (const [id, stop] of open) {
-      const { file, first, env } = commandLine(stop)
+    for (const [id, { file, first, env }] of open) {
       spawn(file, [...first, "stop", id], { detached: true, stdio: "ignore", env: { ...process.env, ...env } }).unref()
     }
   })
@@ -109,8 +110,12 @@ export function instruction(description: Record<string, unknown> | undefined, ta
 }
 
 /** Launches one stepped episode on a ROS domain of its own and exports that episode's workspace onto that domain. */
-export async function openSim(command: string, input: { task: string; seed?: number; launch?: readonly string[]; record?: string }, workspace: string): Promise<Sim> {
-  // setup exports the workspace a launch of the same task and seed serves; without a seed both take the task's default.
+export async function openSim(line: string, input: { task: string; gpu?: Gpu; seed?: number; launch?: readonly string[]; record?: string }, workspace: string): Promise<Sim> {
+  const command = commandLine(line)
+  if (input.gpu) {
+    command.env.CUDA_VISIBLE_DEVICES = input.gpu.device
+    if (input.gpu.egl !== undefined) command.env.MUJOCO_EGL_DEVICE_ID = input.gpu.egl
+  }
   const seed = input.seed === undefined ? [] : ["--seed", String(input.seed)]
   // The options are the same for every trial of the run; {record} in one is the trial's own record folder.
   const options = launchOptions(input.launch).map(option => input.record ? option.replaceAll("{record}", input.record) : option)
