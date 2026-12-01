@@ -78,9 +78,13 @@ test('campaign.json takes H13 defaults and refuses what it does not know', async
   await assert.rejects(python(`config.parse({${minimal}, 'episodes': {'perTrial': 0}, 'policy': {'deadline': 'soon'}})`), /episodes\.perTrial: must be a positive integer\npolicy\.deadline/)
 })
 
-test('episode k of every trial starts from seeds[k], cyclically', async () => {
+test('a task takes its seeds in order, each trial from where its earlier trials stopped, cyclically', async () => {
   const campaign = `config.parse({${minimal}, 'episodes': {'perTrial': 3, 'seeds': [5, 6]}})`
-  assert.deepEqual(await python(`[controller.seeds_for(${campaign}), controller.seeds_for(${campaign}, [9])]`), [[5, 6, 5], [9, 9, 9]])
+  assert.deepEqual(await python(`[controller.seeds_for(${campaign}, 'a/b'), controller.seeds_for(${campaign}, 'a/b', 1), controller.seeds_for(${campaign}, 'a/b', seeds=[9])]`),
+    [[5, 6, 5], [6, 5, 6], [9, 9, 9]])
+  const own = `config.parse({${minimal}, 'episodes': {'perTrial': 2, 'seeds': {'a/b': [7, 8, 9]}}})`
+  assert.deepEqual(await python(`controller.seeds_for(${own}, 'a/b', 2)`), [9, 7])
+  await assert.rejects(python(`config.parse({${minimal}, 'episodes': {'seeds': {'c/d': [1]}}})`), /episodes\.seeds: no seeds for a\/b/)
 })
 
 test('the gate refuses what would not load or would cost every trial, and passes a sound library', async t => {

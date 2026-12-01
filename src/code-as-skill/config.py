@@ -32,7 +32,8 @@ POSITIVE = ("a positive number", lambda value: _number(value) and value > 0)
 TEXT = ("a string", lambda value: isinstance(value, str))
 TEXTS = ("a list of strings", _list(lambda value: isinstance(value, str)))
 TASKS = ("a non-empty list of task ids", _list(lambda value: isinstance(value, str) and value != "", 1))
-SEEDS = ("a non-empty list of integers", _list(_integer, 1))
+SEEDS = ("a non-empty list of integers, or an object giving one to each task",
+         lambda value: _list(_integer, 1)(value) or isinstance(value, dict) and all(map(_list(_integer, 1), value.values())))
 THINKING = ("one of off, minimal, low, medium, high, xhigh, max", lambda value: value in ("off", "minimal", "low", "medium", "high", "xhigh", "max"))
 
 
@@ -43,7 +44,8 @@ def _agent(**more):
 # Each field is (kind, default): a kind is (what it must be, test), or the schema of an object.
 CAMPAIGN = {
     "tasks": (TASKS, REQUIRED),  # kinex-sim task ids, all on one robot
-    "episodes": ({"perTrial": (COUNT, 3), "seeds": (SEEDS, [0])}, {}),  # episode k starts from seeds[k], cyclically
+    # A task's episodes take its seeds in order, each trial from where the task's earlier ones stopped, cyclically.
+    "episodes": ({"perTrial": (COUNT, 3), "seeds": (SEEDS, [0])}, {}),
     "worker": (_agent(timeoutS=(COUNT, 3600)), REQUIRED),
     "principal": (_agent(hours=(POSITIVE, 2.5), helpers=(COUNT, 8)), REQUIRED),
     "sim": ({
@@ -89,6 +91,11 @@ def parse(value):
     """The campaign with its defaults, as attributes; raises ValueError naming every problem."""
     problems = []
     campaign = _parse(value, CAMPAIGN, "", problems)
+    evaluation = not problems and campaign.evaluation
+    for where, seeds, tasks in [] if problems else [("episodes", campaign.episodes.seeds, campaign.tasks),
+                                                    ("evaluation", evaluation and evaluation.seeds, evaluation and evaluation.tasks)]:
+        if isinstance(seeds, dict):
+            problems += [f"{where}.seeds: no seeds for {task}" for task in tasks if task not in seeds]
     if problems:
         raise ValueError("\n".join(problems))
     return campaign

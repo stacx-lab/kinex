@@ -43,7 +43,7 @@ running again with an edited one changes the campaign. Only `tasks`,
 | --- | --- | --- |
 | `tasks` | | kinex-sim task ids, all on one robot; batches open in this order |
 | `episodes.perTrial` | 3 | episodes a trial runs at most; it stops at its first success |
-| `episodes.seeds` | `[0]` | episode k starts from `seeds[k]`, cyclically |
+| `episodes.seeds` | `[0]` | starting states, for every task or as `{task: [...]}`: a task's episodes take them in order, each trial from where its earlier trials stopped, cyclically |
 | `worker.model`, `.thinking`, `.timeoutS` | 3600 s | the workers' model and wall time per episode |
 | `principal.model`, `.thinking`, `.hours`, `.helpers` | 2.5 h, 8 | the principal's model, session length and helpers at once |
 | `sim.command` | `kinex-sim` | how kinex-sim is run: `NAME=value` words, then the program |

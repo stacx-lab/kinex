@@ -50,10 +50,12 @@ def published(principals):
     return [job for job in principals if job.result and job.result.get("version")]
 
 
-def seeds_for(campaign, seeds=None):
-    """The starting states of a trial's episodes: episode k starts from seeds[k], cyclically."""
+def seeds_for(campaign, task, start=0, seeds=None):
+    """The starting states of a trial's episodes: the task's seeds in order from `start`, the episodes its earlier
+    trials ran, cyclically; `seeds` is a list for every task or one per task."""
     seeds = seeds or campaign.episodes.seeds
-    return [seeds[k % len(seeds)] for k in range(campaign.episodes.perTrial)]
+    seeds = seeds[task] if isinstance(seeds, dict) else seeds
+    return [seeds[(start + k) % len(seeds)] for k in range(campaign.episodes.perTrial)]
 
 
 class Driver:
@@ -140,8 +142,11 @@ class Driver:
             counted = len([trial for trial in mine if running(trial) or scored(trial)])
             if any(map(success, mine)) or counted >= policy.maxAttempts or not due(task, version):
                 continue
-            before = len([trial for trial in practised if trial.input["task"] == task and (running(trial) or scored(trial))])
-            wants += [{"kind": "trial", "task": task, "label": version, "attempt": before + k - counted + 1, "seeds": seeds_for(campaign)}
+            before = [trial for trial in practised if trial.input["task"] == task and (running(trial) or scored(trial))]
+            # Seeds go on from those the task's earlier trials took: a scored one the episodes it ran, a running one all of its own.
+            start = sum(len(trial.result["episodes"]) if scored(trial) else len(trial.input["seeds"]) for trial in before)
+            wants += [{"kind": "trial", "task": task, "label": version, "attempt": len(before) + k - counted + 1,
+                       "seeds": seeds_for(campaign, task, start + (k - counted) * campaign.episodes.perTrial)}
                       for k in range(counted, policy.maxAttempts)]
         wants.sort(key=lambda want: want["attempt"])
         # Every version is evaluated once, oldest first, also one a newer version has replaced.
@@ -151,7 +156,7 @@ class Driver:
                 label = f"eval-{name}"
                 if any(running(trial) or scored(trial) for trial in own(task, label)) or not due(task, label):
                     continue
-                wants.append({"kind": "trial", "task": task, "label": label, "attempt": 1, "seeds": seeds_for(campaign, evaluation.seeds)})
+                wants.append({"kind": "trial", "task": task, "label": label, "attempt": 1, "seeds": seeds_for(campaign, task, seeds=evaluation.seeds)})
         free = self.capacity - len([trial for trial in trials if running(trial)])
         ramp = campaign.sim.rampS
         while wants and free > 0 and time.time() - self.last_start >= ramp:
