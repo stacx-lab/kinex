@@ -117,7 +117,9 @@ class Driver:
         open_tasks = [task for task in unsolved if task in state["opened"]]
         unheld = [task for task in open_tasks if task not in plan["hold"]]
         # Held tasks come back with the next version, or when nothing else is left.
-        eligible = [] if budget else unheld if unheld or len(state["opened"]) < len(campaign.tasks) else open_tasks
+        # Nothing practises while a principal runs: its version may already be published, and a trial started on it would
+        # keep the next batch shut until it ends.
+        eligible = [] if budget or distilling else unheld if unheld or len(state["opened"]) < len(campaign.tasks) else open_tasks
 
         # Trials: practice with the newest version first, then its evaluation.
         own = lambda task, label: [trial for trial in trials if trial.input["task"] == task and trial.input["label"] == label]
