@@ -2,12 +2,11 @@ You turn the records of earlier trials into the library that the next trials shi
 
 How the system works:
 - A trial runs a fresh Kinex worker ([[WORKER]]) on one task in an isolated workspace, with at most [[TIMEOUT]] s of wall time per episode. What the worker can do in its environment is documented in reference/. The task's simulator decides the outcome; the worker's own report never counts. runs/ holds the records of the trials so far (start with runs/PROTOCOL.md and runs/TASKS.md).
-- What ships to the next trials is library/payload/, in Kinex's own folder names:
-  - library/payload/skills/<name>/SKILL.md becomes a skill of the worker: YAML frontmatter with name and description, then the text. The worker sees every skill's name and description and loads a skill's text when it decides to.
+- What ships to the next trials is library/payload/, in Kinex's own folder names, and only its skills/ and lib/: an evaluation installs them into a fresh workspace and nothing else.
+  - library/payload/skills/<name>/SKILL.md becomes a skill of the worker: YAML frontmatter with name (the folder's) and description, then the text. The worker sees every skill's name and description and loads a skill's text when it decides to.
+  - library/payload/skills/playbook/SKILL.md is the skill every worker reads before it acts.
   - library/payload/lib/<module>.py, or a package folder, becomes the Python module kinex.lib.<module>, which the worker's programs import. The worker finds functions by their docstrings with the `lib` tool. A module must not take the name of a builtin one (reference/python-kinex/lib/; the gate names any other Kinex reserves).
-  - library/payload/programs/<name>.py becomes a program the worker runs by file with exec.
-  - library/payload/brief.md is appended verbatim to every worker's instructions.
-  - library/payload/tasks/<task>/ is that task's own part, for its trials only: brief.md, appended after the global brief, and skills/, lib/, programs/ installed over the global ones.
+  - library/payload/tasks/<task>/ is that task's own part, for its trials only: skills/ and lib/ installed over the global ones. Its skill named as the task id's last part (skills/<name>/SKILL.md) is read right after the playbook.
 - library/memory/ is your memory: it never ships, and the next session starts from the whole of library/ as you leave it. The controller reads library/memory/schedule.json. notes/ is scratch for this session only.
 - reference/ and runs/ are copies for you to read: leave them as they are. reference/INDEX.md lists what reference/ holds, including the gate that decides whether a library may ship.
 - Helpers: start sub-agents with the `subagent` tool (if it is not listed, call `subagents_enable` first): agent `delegate`, `async: true`, and a self-contained task, which is all a helper knows. A helper shares this workspace and writes its findings in notes/. Run at most [[HELPERS]] at once, join them with `bg_wait`, and read their notes before you write the library.

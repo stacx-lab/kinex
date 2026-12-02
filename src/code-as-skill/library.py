@@ -1,9 +1,8 @@
-"""A library is what a worker gets beyond plain Kinex. payload/ ships in Kinex's own
-folder names, so installing it is a copy; memory/ is the principal's (its notes, rows,
-cards and schedule.json) and never ships. A version V<n> is never edited.
-  payload/{skills,lib,programs,tools}/   installed into the worker's .kinex/
-  payload/brief.md                       appended to every worker's prompt
-  payload/tasks/<task>/                  that task's own part: brief.md, and skills/, lib/, programs/ over the global ones"""
+"""A library is what a worker gets beyond plain Kinex: skills and kinex.lib modules, nothing else, which is all an
+evaluation installs too. payload/ ships in Kinex's own folder names, so installing it is a copy; memory/ is the
+principal's (its notes, rows, cards and schedule.json) and never ships. A version V<n> is never edited.
+  payload/{skills,lib}/                  installed into the worker's .kinex/; skills/playbook is read before acting
+  payload/tasks/<task>/{skills,lib}/     that task's own part over the global one; its skill named as the task is read next"""
 import json
 import os
 import re
@@ -16,7 +15,8 @@ from pathlib import Path
 from jobs import copy, entries, now, read_json, write_json
 from sandbox import package
 
-PARTS = ("skills", "lib", "programs", "tools")
+PARTS = ("skills", "lib")
+PLAYBOOK = "playbook"
 CACHE = "__pycache__"
 NOT_CACHE = shutil.ignore_patterns(CACHE)
 DEFINED = Path(__file__).with_name("defined.py")
@@ -77,16 +77,22 @@ def publish(libraries, source, origin):
         raise
 
 
+def task_skill(task):
+    """The name of a task's own skill, which its workers read right after the playbook: the task id's last part."""
+    return task.rsplit("/", 1)[-1]
+
+
 def install(library, workspace, task=None):
-    """Installs a version into a worker's workspace, the task's own part over the global one; returns the brief."""
+    """Installs a version into a worker's workspace, the task's own part over the global one; returns the skills, of
+    those it ships, that a worker reads before acting."""
     roots = [payload(library)] + ([task_dir(library, task)] if task else [])
     for root in roots:
         for part in PARTS:
             for name in entries(root / part):
                 if name != CACHE:
                     copy(root / part / name, Path(workspace) / ".kinex" / part / name, NOT_CACHE)
-    briefs = [(root / "brief.md").read_text().strip() if (root / "brief.md").exists() else "" for root in roots]
-    return "\n\n".join(filter(None, briefs))
+    skills = Path(workspace) / ".kinex" / "skills"
+    return [name for name in (PLAYBOOK, task and task_skill(task)) if name and (skills / name / "SKILL.md").exists()]
 
 
 def tree(folder):
@@ -106,7 +112,7 @@ def frontmatter(text):
 
 
 def _code(payload, python):
-    """rsi's gate on code: Python parses, and no skill or brief names what its lib/ module does not define."""
+    """rsi's gate on code: Python parses, and no skill names what its lib/ module does not define."""
     sources = [file for file in tree(payload) if file.endswith(".py")]
     if not sources:
         return []
@@ -116,7 +122,7 @@ def _code(payload, python):
     run = subprocess.run([interpreter, "-I", DEFINED, *sources], cwd=payload, capture_output=True, text=True, check=True)
     parsed = json.loads(run.stdout)
     problems = [f"payload/{file}: does not compile: {parsed[file]['error']}" for file in sources if "error" in parsed[file]]
-    texts = [file for file in tree(payload) if os.path.basename(file) in ("SKILL.md", "brief.md")]
+    texts = [file for file in tree(payload) if os.path.basename(file) == "SKILL.md"]
     for entry in entries(payload / "lib"):
         module = entry.removesuffix(".py")
         own = [file for file in sources if file == f"lib/{entry}" or file.startswith(f"lib/{entry}/")]
@@ -135,12 +141,6 @@ def _code(payload, python):
     return problems
 
 
-def _oversized(library, file, lines):
-    text = file.read_text().strip() if file.exists() else ""
-    count = len(text.split("\n")) if text else 0
-    return [f"{file.relative_to(library)}: {count} lines, at most {lines}"] if count > lines else []
-
-
 def builtin_modules():
     """The builtin kinex.lib modules, Kinex's and setup's, which a library may not replace."""
     roots = [package("@kinex/core") / "assets/python/kinex/lib", package("@kinex/setup") / "assets/lib"]
@@ -154,13 +154,19 @@ def check(library, python=None, tasks=None):
     if not payload(library).exists():
         return [f"{library}: no payload/"]
     problems = []
+    # Only skills/ and lib/ ship, globally and in a task's part: an evaluation installs nothing else.
+    problems += [f"payload/{name}: only skills/ and lib/ ship" for name in entries(payload(library)) if name not in (*PARTS, "tasks")]
+    if not (payload(library) / "skills" / PLAYBOOK / "SKILL.md").is_file():
+        problems.append(f"payload/skills/{PLAYBOOK}/SKILL.md: missing; every worker reads it before acting")
     # A worker sees the global payload with at most one task's part over it: each part is checked as installed.
     owned = {}
     for file in tree(payload(library) / "tasks"):
         parts = file.split("/")
-        at = next((index for index, part in enumerate(parts) if part == "brief.md" or part in PARTS), 0)
+        at = next((index for index, part in enumerate(parts) if part in PARTS), 0)
         if at > 0:
             owned["/".join(parts[:at])] = True
+        elif (payload(library) / "tasks" / file).is_file():
+            problems.append(f"payload/tasks/{file}: only skills/ and lib/ ship")
     builtin = builtin_modules()
     for task in [None, *owned]:
         root = task_dir(library, task) if task else payload(library)
@@ -175,19 +181,16 @@ def check(library, python=None, tasks=None):
             meta = frontmatter((root / "skills" / file).read_text())
             if not meta.get("name") or not meta.get("description"):
                 problems.append(f"{label('skills', file)}: frontmatter needs name and description")
+            elif meta["name"] != file.split("/")[0]:
+                problems.append(f"{label('skills', file)}: its name must be its folder's, {file.split('/')[0]}")
             elif meta["name"] in skills:
                 problems.append(f"{label('skills', file)}: duplicate skill name \"{meta['name']}\"")
             else:
                 skills.add(meta["name"])
-        # Kinex loads a tool only from a .ts or .js file directly in tools/.
-        for name in entries(root / "tools"):
-            if not re.search(r"\.(ts|js)$", name) or not (root / "tools" / name).is_file():
-                problems.append(f"{label('tools', name)}: tools/ holds only .ts and .js tools; Python belongs in lib/")
         # A workspace module replaces the builtin kinex.lib module of the same name.
         for name in entries(root / "lib"):
             if not name.startswith("_") and name.removesuffix(".py") in builtin:
                 problems.append(f"{label('lib', name)}: replaces the builtin kinex.lib module of that name; rename it")
-        problems += _oversized(library, root / "brief.md", 10 if task else 15)
     problems += _code(payload(library), python)
     # The controller reads the schedule as it is.
     try:

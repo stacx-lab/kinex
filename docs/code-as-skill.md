@@ -99,10 +99,11 @@ Running it again after raising a budget continues it.
 Episode k of a trial is a fresh `kinex-sim launch` (stepped, early-stopping, its
 own ROS domain) on its seed, exported into a fresh workspace, with a fresh
 conversation that starts once the simulator has begun the episode. The version's
-payload is installed as Kinex content (`.kinex/skills`, `lib`, `programs`,
-`tools`, the task's own part over them), what the previous episode left carries
-over, and the brief is appended to the prompt. A worker ends its reply with a
-`## For the library` memo. The trial's record holds each episode's transcript and
+payload is installed as Kinex content (`.kinex/skills` and `.kinex/lib`, the
+task's own part over them), and what the previous episode left carries over. The
+prompt tells the worker to read the `playbook` skill, then its task's skill (named
+as the task id's last part), before it acts, and to save no programs: reusable code
+goes in `.kinex/lib/`. A worker ends its reply with a `## For the library` memo. The trial's record holds each episode's transcript and
 verdict, the memos, and what the worker kept beyond what it was given.
 
 ## Principals
@@ -119,11 +120,12 @@ its own copies.
 
 `kinex code-as-skill check <library>` reads the library without loading or
 running it. It reports, for the global payload and each task's part as a worker
-would see them: skill frontmatter and unique names (a task's skill may replace a
-global one), only `.ts`/`.js` in `tools/`, a `lib/` module named like a builtin
-`kinex.lib` module (setup's included), Python that does not parse, a skill or
-brief naming what its `lib/` module does not define, a brief over 15 lines (a
-task brief over 10), a task part or schedule entry for a task the campaign lacks
+would see them: anything but `skills/` and `lib/` (an evaluation installs only
+these), a missing `skills/playbook/SKILL.md`, skill frontmatter, names that are
+their folders' and unique (a task's skill may replace a global one), a `lib/`
+module named like a builtin `kinex.lib` module (setup's included), Python that
+does not parse, a skill naming what its `lib/` module does not define, a task part
+or schedule entry for a task the campaign lacks
 (with `--tasks`), and rows in `memory/rows/` that are not JSON objects.
 Versions `V0`, `V1`, … are published by renaming a complete staging folder and
 never change.
@@ -154,12 +156,11 @@ Start a driver from a shell without secrets you would not give the model.
 
 ## Installing a version
 
-`kinex code-as-skill install V<n>` copies the version's `payload/` `skills/`,
-`lib/`, `programs/` and `tools/` into the workspace's `.kinex/`, the way a trial
-receives them. With `--task <id>`, it also copies that task's own part over them;
+`kinex code-as-skill install V<n>` copies the version's `payload/` `skills/` and
+`lib/` into the workspace's `.kinex/`, the way a trial receives them. With `--task <id>`, it also copies that task's own part over them;
 without it, only the global payload is installed, as in an evaluation. Files of the
-same name are replaced, and files that an earlier install left are kept. Kinex does
-not load a brief. Workers had the brief in their prompt, so `install` prints it.
+same name are replaced, and files that an earlier install left are kept. It names
+the skills workers were told to read before acting.
 
 ## The campaign's files
 

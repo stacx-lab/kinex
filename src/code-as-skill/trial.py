@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from jobs import copy, entries, finish_job, raise_if_stopped, read_json, run_group, write_json
-from library import PARTS, install
+from library import install
 from sandbox import KINEX, NODE, sandbox_of
 from session import model_error, run_session
 from sim import Sim
@@ -21,7 +21,8 @@ WORKER = Path(__file__).with_name("worker.txt").read_text()
 # What kinex-sim exports into each episode's workspace; everything else there is the worker's and carries over.
 EXPORTED = {"workspace.yaml", "devices", "kinex.json", "python"}
 # What a worker kept beyond what it was given (kinex-sim's export and the library) is looked for here.
-KEPT, SKIPPED = (*PARTS, "memos"), {"__pycache__", ".venv", "node_modules", ".git"}
+# What a worker may keep beyond its library, programs and tools included though it is told to save no programs.
+KEPT, SKIPPED = ("skills", "lib", "programs", "tools", "memos"), {"__pycache__", ".venv", "node_modules", ".git"}
 
 
 def share_python(python, workspace):
@@ -84,10 +85,10 @@ def keep(workspace, shipped, record):
     (record / "learned.md").write_text("\n".join(["# What the worker kept beyond what it was given", "", *kept]) + "\n")
 
 
-def _prompt(input, k, instruction, brief):
+def _prompt(input, k, instruction, read):
     fill = {"ATTEMPT": str(input["attempt"]), "EPISODE": str(k), "EPISODES": str(len(input["seeds"])), "TIMEOUT": str(input["timeoutS"]),
             "PREVIOUS": f" Episode {k - 1} of this trial did not succeed; this one may not start as that one did." if k > 1 else "",
-            "BRIEF": f"\n\nThe library's brief:\n\n{brief}" if brief else ""}
+            "READ": f"\n\nBefore you act, read the skill{'s' if len(read) > 1 else ''} {' and '.join(f'`{name}`' for name in read)}." if read else ""}
     return f"{instruction}\n\n" + re.sub(r"\$([A-Z]+)", lambda match: fill[match[1]], WORKER.strip())
 
 
@@ -116,14 +117,14 @@ class Trial:
         workspace.mkdir(parents=True, exist_ok=True)
         sim = Sim(campaign.sim.command, input["task"], seed, input.get("gpu"), campaign.sim.launch, self.dir / "simulator.json", workspace)
         try:
-            brief = install(self.library, workspace, self.task)
+            read = install(self.library, workspace, self.task)
             if previous:
                 _carry(previous, workspace)
             else:
                 self.shipped = snapshot(workspace)
             share_python(python, workspace)
             prepare_python(python, workspace)
-            ended = run_session("worker", campaign.worker, workspace, folder, _prompt(input, k, sim.instruction, brief),
+            ended = run_session("worker", campaign.worker, workspace, folder, _prompt(input, k, sim.instruction, read),
                                time.time() + input["timeoutS"], self.sandbox, python)
         finally:
             sim.stop()

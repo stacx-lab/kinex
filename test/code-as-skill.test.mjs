@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -26,6 +26,7 @@ if (!sandboxed) process.env.PATH = [fileURLToPath(new URL('./fixtures/sandbox', 
 
 const KEPT = '.kinex/code-as-skill'
 const SKILL = '---\nname: press\ndescription: How to press and open things\n---\nPush until it clicks.\n'
+const PLAYBOOK = '---\nname: playbook\ndescription: Read before acting\n---\nUse press. Only the simulator ends an episode.\n'
 const PRINCIPAL = 'You turn the records of earlier trials'
 const WORKER = 'Work only in this directory'
 const text = content => typeof content === 'string' ? content : (content ?? []).map(part => part.text ?? '').join('')
@@ -38,6 +39,7 @@ function principal(request, { badFirst, next }) {
   const step = messages.slice(lastUser).filter(message => message.role === 'tool').length
   const repair = text(messages[lastUser]?.content).includes('did not pass')
   const steps = repair ? [call('write', { path: 'library/payload/skills/press/SKILL.md', content: SKILL }), { text: 'Fixed.' }] : [
+    call('write', { path: 'library/payload/skills/playbook/SKILL.md', content: PLAYBOOK }),
     call('write', { path: 'library/payload/skills/press/SKILL.md', content: badFirst ? '---\nname: press\n---\nPush.\n' : SKILL }),
     call('write', { path: 'library/memory/schedule.json', content: JSON.stringify({ next, hold: [] }) }),
     call('write', { path: 'library/memory/rows/p0001.jsonl', content: '{"task": "sim/press-button", "success": false}\n' }),
@@ -90,10 +92,11 @@ test('a task takes its seeds in order, each trial from where its earlier trials 
 test('the gate refuses what would not load or would cost every trial, and passes a sound library', async t => {
   const library = await mkdtemp(path.join(isolation.root, 'library-'))
   const put = async (file, content) => { await mkdir(path.dirname(path.join(library, file)), { recursive: true }); await writeFile(path.join(library, file), content) }
+  const skill = (name, text) => `---\nname: ${name}\ndescription: ${name}\n---\n${text}\n`
+  await put('payload/skills/playbook/SKILL.md', skill('playbook', 'Use kinex.lib.grip.close before lifting.'))
   await put('payload/skills/press/SKILL.md', SKILL)
   await put('payload/lib/grip.py', '"""Grips."""\ndef close(name):\n    return name\n')
-  await put('payload/brief.md', 'Use kinex.lib.grip.close before lifting.\n')
-  await put('payload/tasks/sim/press-button/brief.md', 'Step 1: press.\n')
+  await put('payload/tasks/sim/press-button/skills/press-button/SKILL.md', skill('press-button', 'Step 1: press.'))
   // A task's own skill replaces the global one of the same name for that task's workers.
   await put('payload/tasks/sim/press-button/skills/press/SKILL.md', SKILL)
   await put('memory/rows/p0001.jsonl', '{"ok": true}\n')
@@ -101,17 +104,24 @@ test('the gate refuses what would not load or would cost every trial, and passes
   await writeFile(tasks, JSON.stringify(['sim/press-button']))
   const check = () => exec(process.execPath, [entry, 'code-as-skill', 'check', library, '--tasks', tasks]).then(({ stdout }) => stdout, error => error.stdout)
   assert.equal(await check(), 'No problems: the library may ship.\n')
-  await put('payload/brief.md', 'Use kinex.lib.grip.open.\n' + 'line\n'.repeat(15))
-  await put('payload/tasks/sim/unknown/brief.md', 'x\n')
+  await put('payload/skills/playbook/SKILL.md', skill('playbook', 'Use kinex.lib.grip.open.'))
+  // Only skills/ and lib/ ship: an evaluation installs nothing else.
+  await put('payload/brief.md', 'x\n')
+  await put('payload/programs/run.py', 'x = 1\n')
+  await put('payload/tasks/sim/press-button/brief.md', 'x\n')
+  await put('payload/tasks/sim/unknown/skills/unknown/SKILL.md', skill('unknown', 'x'))
   await put('payload/lib/images.py', 'def f(:\n')
-  await put('payload/tools/helper.py', 'x = 1\n')
   await put('payload/skills/nameless/SKILL.md', '---\ndescription: no name\n---\n')
+  await put('payload/skills/folder/SKILL.md', skill('other', 'x'))
   await put('memory/rows/p0002.jsonl', '[1]\n')
   await put('memory/schedule.json', '{"next": ["sim/unknown"]}')
   const problems = await check()
-  for (const expected of [/payload\/brief\.md: 16 lines, at most 15/, /sim\/unknown is not a task of this campaign/, /images\.py: replaces the builtin/, /images\.py: does not compile/,
-    /tools\/helper\.py: tools\/ holds only \.ts and \.js/, /nameless\/SKILL\.md: frontmatter needs name and description/, /names grip\.open, which payload\/lib\/grip\.py does not define/, /p0002\.jsonl:1: not a JSON object/, /memory\/schedule\.json: sim\/unknown is not a task of this campaign/])
+  for (const expected of [/payload\/brief\.md: only skills\/ and lib\/ ship/, /payload\/programs: only skills\/ and lib\/ ship/, /payload\/tasks\/sim\/press-button\/brief\.md: only skills\/ and lib\/ ship/,
+    /sim\/unknown is not a task of this campaign/, /images\.py: replaces the builtin/, /images\.py: does not compile/, /folder\/SKILL\.md: its name must be its folder's, folder/,
+    /nameless\/SKILL\.md: frontmatter needs name and description/, /names grip\.open, which payload\/lib\/grip\.py does not define/, /p0002\.jsonl:1: not a JSON object/, /memory\/schedule\.json: sim\/unknown is not a task of this campaign/])
     assert.match(problems, expected)
+  await rm(path.join(library, 'payload/skills/playbook'), { recursive: true })
+  assert.match(await check(), /payload\/skills\/playbook\/SKILL\.md: missing; every worker reads it before acting/)
 })
 
 test('a campaign runs as a command: trials, a principal, the next version, until every task is solved; the driver can be stopped and continued', { timeout: 300000 }, async t => {
@@ -180,6 +190,14 @@ test('a campaign runs as a command: trials, a principal, the next version, until
   assert.match(stdout, /p0001 from V0: published V1/)
   const curve = (await readFile(path.join(dir, KEPT, 'curve.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual([curve.at(-1).episodes, curve.at(-1).solved], [6, 2])
+  // A version's workers are told to read its playbook before acting, and to save no programs.
+  const shipped = []
+  for (const id of await readdir(path.join(dir, KEPT, 'trials'))) {
+    if (JSON.parse(await readFile(path.join(dir, KEPT, 'trials', id, 'input.json'), 'utf8')).label === 'V1') shipped.push(id)
+  }
+  const prompt = await readFile(path.join(dir, KEPT, 'trials', shipped[0], 'e1/prompt.md'), 'utf8')
+  assert.match(prompt, /Before you act, read the skill `playbook`\./)
+  assert.match(prompt, /Do not save programs in `\.kinex\/programs\/`/)
   // A version installs into the workspace's .kinex as a trial ships it, from any folder of the workspace.
   assert.match((await exec(process.execPath, [entry, 'code-as-skill', 'install', 'V1'], { cwd: path.join(dir, 'sim-state') })).stdout, /Installed V1 into /)
   assert.equal(await readFile(path.join(dir, '.kinex/skills/press/SKILL.md'), 'utf8'), SKILL)

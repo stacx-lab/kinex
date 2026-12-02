@@ -146,11 +146,10 @@ def install_version(layout, folder, version, task):
         raise RuntimeError(f"No library {version}; this workspace has {', '.join(versions(layout.libraries))}")
     if task and not task_dir(library, task).exists():
         raise RuntimeError(f"{version} has no part for {task}")
-    brief = install(library, folder, task)
+    read = install(library, folder, task)
     part = f" with its part for {task}" if task else ""
-    # Kinex has no brief: workers had it in their prompt.
     return (f"Installed {version}{part} into {folder / '.kinex'}: {', '.join(PARTS)}."
-            + (f"\n\nIts brief, which Kinex does not load; workers had it in their prompt:\n\n{brief}" if brief else ""))
+            + (f" Workers read {' and '.join(read)} before acting." if read else ""))
 
 
 def run_job(dir):
