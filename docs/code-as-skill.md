@@ -133,7 +133,9 @@ never change.
 Children run only in a sandbox built from an empty root: bubblewrap's, or a
 Docker container's where bubblewrap cannot run. A child sees the system, Node,
 Python, Kinex, the campaign's shared Python environment (read-only) and Kinex's
-configuration, and writes its workspace and record. kinex-sim runs outside, in
+configuration, and writes its workspace and record. Its Pi sessions and the
+missions pi-subagents keeps for a principal's helpers are its own, empty when it
+starts, so no session reads another's. kinex-sim runs outside, in
 the trial's own process, so a worker can neither stop its simulator nor change
 its verdict; a trial's lease names its running episode, which the driver stops
 if the trial dies first.

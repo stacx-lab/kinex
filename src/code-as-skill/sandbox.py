@@ -54,22 +54,24 @@ def _kinex_root():
 def _binds(python, folders):
     agent, state = CONFIG / "agent", DATA / "agent"
     # The credentials live in the data folder's agent folder behind a link from the configuration's; Pi locks them
-    # beside the real file, so that folder is shared, less the sessions each child keeps to itself.
-    sessions = state / "sessions"
+    # beside the real file, so that folder is shared, less what each child keeps to itself: its sessions, and the
+    # missions pi-subagents records of a principal's helpers, which no other session may read.
+    private = [state / "sessions"] + ([agent / "missions"] if agent.exists() else [])
     # Made here, as the host user: a mount point Docker makes is root's, and the child could not write it.
-    sessions.mkdir(parents=True, exist_ok=True)
+    for folder in private:
+        folder.mkdir(parents=True, exist_ok=True)
     readonly = []
     for target in (os.path.dirname(os.path.dirname(os.path.realpath(NODE))), _kinex_root(), sys.base_prefix, python, CONFIG):
         # Docker refuses a second mount of one folder; one inside a read-only folder already shows.
         if target and os.path.exists(target) and not any(str(target) == bound or str(target).startswith(bound + "/") for bound in folders + readonly):
             readonly.append(str(target))
-    return readonly, [str(target) for target in (agent, state) if target.exists()], str(sessions)
+    return readonly, [str(target) for target in (agent, state) if target.exists()], [str(folder) for folder in private]
 
 
 def sandboxed(kind, argv, cwd, own, python, name=None, env=None):
     """`argv` run inside the sandbox in `cwd`, which may write `own` (the child's workspace and record)."""
     folders, links = _system()
-    readonly, writable, sessions = _binds(python, folders)
+    readonly, writable, private = _binds(python, folders)
     writable += map(str, own)
     home = str(Path.home())
     if kind == "docker":
@@ -79,7 +81,8 @@ def sandboxed(kind, argv, cwd, own, python, name=None, env=None):
                 "--security-opt", "no-new-privileges", "--user", f"{os.getuid()}:{os.getgid()}",
                 "--tmpfs", "/tmp:exec,mode=1777", "--tmpfs", f"{home}:exec,mode=1777",
                 *[word for target in folders + readonly for word in mount(target, ",readonly")],
-                *[word for target in writable for word in mount(target)], "--tmpfs", f"{sessions}:exec,mode=1777", "--workdir", str(cwd),
+                *[word for target in writable for word in mount(target)],
+                *[word for folder in private for word in ("--tmpfs", f"{folder}:exec,mode=1777")], "--workdir", str(cwd),
                 # A container starts with the image's environment, so the child's own is named variable by variable.
                 *[word for variable in (env or {}) if re.fullmatch(r"[A-Za-z_]\w*", variable) for word in ("--env", variable)],
                 # /dev/shm is the sandbox's own, so DDS reaches the simulator over UDP rather than shared memory.
@@ -91,7 +94,7 @@ def sandboxed(kind, argv, cwd, own, python, name=None, env=None):
             "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", home,
             *[word for target in readonly for word in ("--ro-bind", target, target)],
             *[word for target in writable for word in ("--bind", target, target)],
-            "--tmpfs", sessions, "--chdir", str(cwd), "--setenv", "FASTDDS_BUILTIN_TRANSPORTS", "UDPv4", "--", *map(str, argv)]
+            *[word for folder in private for word in ("--tmpfs", folder)], "--chdir", str(cwd), "--setenv", "FASTDDS_BUILTIN_TRANSPORTS", "UDPv4", "--", *map(str, argv)]
 
 
 def sandbox_of(python):
