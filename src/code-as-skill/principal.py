@@ -57,7 +57,10 @@ def write_runs(campaign, runs, trials, fresh):
             lines.append(f"- {version}: {sum(trial.result['success'] for trial in shipped)}/{len(shipped)} {outcomes}")
         lines.append("")
     (runs / "TASKS.md").write_text("\n".join(lines))
-    (runs / "PROTOCOL.md").write_text(fill(PROTOCOL, {"EPISODES": str(campaign.episodes.perTrial), "SEEDS": str(len(campaign.episodes.seeds)),
+    seeds = campaign.episodes.seeds
+    counts = sorted(len(own) for own in seeds.values()) if isinstance(seeds, dict) else [len(seeds)]
+    span = str(counts[0]) if counts[0] == counts[-1] else f"{counts[0]}–{counts[-1]}"
+    (runs / "PROTOCOL.md").write_text(fill(PROTOCOL, {"EPISODES": str(campaign.episodes.perTrial), "SEEDS": span,
                                                       "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS)}))
 
 
