@@ -42,10 +42,12 @@ running again with an edited one changes the campaign. Only `tasks`,
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `tasks` | | kinex-sim task ids, all on one robot; batches open in this order |
+| `library` | none | a published version's folder (another campaign's `libraries/V<n>`) to start from, payload and memory; versions go on from its number |
 | `episodes.perTrial` | 3 | episodes a trial runs at most; it stops at its first success |
 | `episodes.seeds` | `[0]` | starting states, for every task or as `{task: [...]}`: a task's episodes take them in order, each trial from where its earlier trials stopped, cyclically |
 | `worker.model`, `.thinking`, `.timeoutS` | 3600 s | the workers' model and wall time per episode |
 | `principal.model`, `.thinking`, `.hours`, `.helpers` | 2.5 h, 8 | the principal's model, session length and helpers at once |
+| `principal.notice` | none | text every principal finds in its `NOTICE.md` |
 | `sim.command` | `kinex-sim` | how kinex-sim is run: `NAME=value` words, then the program |
 | `sim.launch` | `[]` | more `kinex-sim launch` options, one word each |
 | `sim.gpus` | what nvidia-smi lists | CUDA devices the simulators share |
@@ -53,6 +55,7 @@ running again with an edited one changes the campaign. Only `tasks`,
 | `capacity` | one per GPU | trials at once |
 | `policy.maxAttempts` | 1 | trials per task under one version |
 | `policy.batches` | all at once | sizes of the first batches of tasks |
+| `policy.backtest` | false | a solved task passes only once the next version, global library only, solves it in one episode (see below) |
 | `policy.maxEpisodes`, `.maxVersions`, `.deadline` | none | budgets: past one, nothing new starts |
 | `policy.cycleS` | 30 | seconds between the loop's cycles |
 | `evaluation.tasks`, `.seeds` | none | tasks every version is also scored on, global library only |
@@ -93,6 +96,10 @@ solved and never reaches a principal. Past `maxEpisodes`, `maxVersions` or
 `deadline` nothing new starts. The campaign ends when nothing runs and nothing
 more can start: every task solved, a budget or the deadline reached, or stalled.
 Running it again after raising a budget continues it.
+
+With `library`, the first version is that library, under its own name, and the next is numbered on from it.
+
+With `policy.backtest`, a task a practice trial solved is backtested with the next version: one trial labelled `back-V<n>`, one episode on the task's next starting state, which no trial of it has taken, with the version's global payload alone, as in an evaluation: no task part, so no task skill and no task lib. Its worker's whole prompt is kinex-eval task06's RoboDojo template (`backtest.txt`, a copy of `robodojo-native-instruction.md`) with the task's instruction and detailed instruction: it names no skill, so the worker loads the playbook only if it chooses to, as in that evaluation. Only a task whose backtest succeeded counts as solved; until then it gets no practice trials. A failed backtest reopens the task at once: it gets practice trials with the same version, and a later success is backtested with the version after. A principal waits for the backtests of its round, reads them with the practice trials, and is told the rule. The campaign ends when every task passed its backtest.
 
 ## Trials
 

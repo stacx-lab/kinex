@@ -56,10 +56,10 @@ def versions(libraries):
     return sorted((name for name in entries(libraries) if re.fullmatch(r"V\d+", name)), key=lambda name: int(name[1:]))
 
 
-def publish(libraries, source, origin):
-    """Publishes `source` (empty when None) as the next version, by renaming a complete staging folder."""
+def publish(libraries, source, origin, version=None):
+    """Publishes `source` (empty when None) as the next version, or as `version`, by renaming a complete staging folder."""
     last = versions(libraries)
-    version = f"V{int(last[-1][1:]) + 1 if last else 0}"
+    version = version or f"V{int(last[-1][1:]) + 1 if last else 0}"
     Path(libraries).mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{version}-", dir=libraries))
     try:

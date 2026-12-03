@@ -11,7 +11,7 @@ import traceback
 from pathlib import Path
 
 import config
-from controller import Driver, practice, success
+from controller import Driver, practice, standing, success
 from jobs import STOP, Stopped, campaign_layout, jobs_in, last_line, now, on_stop, read_json, stop_job, write_json
 from library import PARTS, check, install, publish, task_dir, versions
 from principal import principal_job
@@ -86,7 +86,9 @@ def run(source, layout):
         sandbox = sandbox_of(layout.python)
         gpus = gpu_pool(campaign.sim.gpus)
         if not versions(layout.libraries):
-            publish(layout.libraries, None, "empty")
+            # A campaign starts from the empty library, or from a version another campaign published, under its own name.
+            base = Path(campaign.library) if campaign.library else None
+            publish(layout.libraries, base, str(base) if base else "empty", base and read_json(base / "manifest.json")["version"])
         state = read_json(layout.state) or {"opened": [], "batch": 0}
         seen = {job.id for job in jobs_in(layout.trials) + jobs_in(layout.principals) if job.state != "running"}
         driver = Driver(campaign, layout, state, gpus, sandbox, log, seen)
@@ -120,11 +122,15 @@ def status(layout):
     trials, principals = jobs_in(layout.trials), jobs_in(layout.principals)
     state = read_json(layout.state) or {}
     pid = driver_pid(layout)
-    solved = {trial.input["task"] for trial in trials if practice(trial) and success(trial)}
+    found = standing(trials) if campaign.policy.backtest else {}
+    solved = ({task for task, (stood, _) in found.items() if stood == "passed"} if campaign.policy.backtest
+              else {trial.input["task"] for trial in trials if practice(trial) and success(trial)})
+    awaiting = [task for task, (stood, _) in found.items() if stood == "solved"]
     cost = sum((job.result or {}).get("usage", {}).get("cost", 0) for job in trials + principals)
     lines = [f"{layout.dir}: driver {f'{pid} running' if pid else 'not running'}; last: {last_line(layout.log)}",
-             f"Solved {len(solved)}/{len(campaign.tasks)} tasks after {state.get('curve', [0])[0]} episodes; cost ${cost:.2f}. "
-             f"Unsolved: {', '.join(task for task in campaign.tasks if task not in solved) or 'none'}",
+             f"{'Passed the backtest:' if campaign.policy.backtest else 'Solved'} {len(solved)}/{len(campaign.tasks)} tasks after {state.get('curve', [0])[0]} episodes; cost ${cost:.2f}. "
+             f"Unsolved: {', '.join(task for task in campaign.tasks if task not in solved) or 'none'}"
+             + (f"; solved, backtest due: {', '.join(awaiting)}" if awaiting else ""),
              f"Versions {', '.join(versions(layout.libraries))}; successes per version:"]
     for label in dict.fromkeys(trial.input["label"] for trial in trials):
         own = [trial for trial in trials if trial.input["label"] == label]

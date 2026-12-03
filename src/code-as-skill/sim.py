@@ -68,13 +68,14 @@ def recover_simulators(trials, line):
     return outcomes
 
 
-def _instruction(description, task):
+def _instruction(description, task, headed=True):
     """The worker's goal is the launched episode's description: the instruction upstream's evaluator gives its policy,
-    then any further text the simulator states (as RoboDojo's detailed instruction)."""
+    then any further text the simulator states (as RoboDojo's detailed instruction), each under its name unless not
+    `headed`, as kinex-eval's task06 states it."""
     stated = description.get("instruction")
     if not isinstance(stated, str) or not stated.strip():
         return re.sub(r"[-_]", " ", task.split("/")[1] if "/" in task else task)
-    more = [f"{name[:1].upper()}{name[1:].replace('_', ' ')}:\n{value.strip()}" for name, value in description.items()
+    more = [f"{name[:1].upper()}{name[1:].replace('_', ' ')}:\n{value.strip()}" if headed else value.strip() for name, value in description.items()
             if name not in ("task", "seed", "instruction") and isinstance(value, str) and value.strip()]
     return "\n\n".join([stated.strip(), *more])
 
@@ -97,7 +98,8 @@ class Sim:
             at = next((index for index, option in enumerate(launch) if option == "--config" or option.startswith("--config=")), None)
             config = [] if at is None else launch[at:at + (2 if launch[at] == "--config" else 1)]
             kinex_sim(self.command, "setup", task, *seeds, *config, "--directory", workspace, "--domain-id", run["domain_id"])
-            self.instruction = _instruction(self._description(run["domain_id"]), task)
+            described = self._description(run["domain_id"])
+            self.instruction, self.goal = _instruction(described, task), _instruction(described, task, headed=False)
         except BaseException:
             self.stop()
             raise

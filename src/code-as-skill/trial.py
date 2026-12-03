@@ -9,6 +9,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
+from string import Template
 
 from jobs import copy, entries, finish_job, raise_if_stopped, read_json, run_group, write_json
 from library import install
@@ -18,6 +19,11 @@ from sim import Sim
 from transcript import write_transcript
 
 WORKER = Path(__file__).with_name("worker.txt").read_text()
+# A backtest's whole prompt: kinex-eval task06's RoboDojo template (robodojo-native-instruction.md), as an evaluation
+# episode states it, so that a backtest is tried as the evaluation will be.
+BACKTEST = Template(Path(__file__).with_name("backtest.txt").read_text())
+# Labels of trials that ship a version's global payload alone: an evaluation and a backtest.
+GLOBAL_ONLY = ("eval-", "back-")
 # What kinex-sim exports into each episode's workspace; everything else there is the worker's and carries over.
 EXPORTED = {"workspace.yaml", "devices", "kinex.json", "python"}
 # What a worker kept beyond what it was given (kinex-sim's export and the library) is looked for here.
@@ -102,9 +108,12 @@ def _memo(episode):
 class Trial:
     def __init__(self, campaign, layout, dir, input):
         self.campaign, self.layout, self.dir, self.input = campaign, layout, dir, input
-        # The version shipped: `V<n>` with the task's own part, `eval-V<n>` with the global payload only.
-        self.library = layout.libraries / input["label"].removeprefix("eval-")
-        self.task = None if input["label"].startswith("eval-") else input["task"]
+        # The version shipped: `V<n>` with the task's own part; `eval-V<n>` and `back-V<n>` (a backtest) with the global
+        # payload only.
+        label = input["label"]
+        prefix = next((prefix for prefix in GLOBAL_ONLY if label.startswith(prefix)), "")
+        self.library = layout.libraries / label.removeprefix(prefix)
+        self.task = None if prefix else input["task"]
         self.sandbox = sandbox_of(layout.python)
         # What the first episode's workspace held before its worker started: what the trial was given.
         self.shipped = {}
@@ -124,7 +133,9 @@ class Trial:
                 self.shipped = snapshot(workspace)
             share_python(python, workspace)
             prepare_python(python, workspace)
-            ended = run_session("worker", campaign.worker, workspace, folder, _prompt(input, k, sim.instruction, read),
+            prompt = (BACKTEST.substitute(goal=sim.goal, execution_mode="stepped") if input["label"].startswith("back-")
+                      else _prompt(input, k, sim.instruction, read))
+            ended = run_session("worker", campaign.worker, workspace, folder, prompt,
                                time.time() + input["timeoutS"], self.sandbox, python)
         finally:
             sim.stop()

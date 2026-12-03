@@ -12,6 +12,7 @@ import shlex
 import time
 from pathlib import Path
 
+from controller import standing
 from jobs import CAMPAIGN, copy, finish_job, jobs_in, now, raise_if_stopped, read_json, write_json
 from library import NOT_CACHE, check, memory, publish
 from sandbox import PYTHON, package, sandbox_of
@@ -19,6 +20,14 @@ from session import run_session
 
 FRAME, NOTICE, PROTOCOL, REFERENCE, REPAIR, RULES = (Path(__file__).with_name(f"{name}.txt").read_text()
                                                      for name in ("frame", "notice", "protocol", "reference", "repair", "rules"))
+BACKTEST = ("\nBacktests. A task counts only once it passes its backtest (runs/PROTOCOL.md): after a trial first solves it, the next "
+            "version runs it once, in one episode, from a fresh workspace, on a starting state no trial has seen, with the global "
+            "skills and lib alone, without its task part (no task skill, no task lib), and with the evaluation's prompt: the task's "
+            "instruction and the evaluation's own guidance, nothing about the library, so no word to read the playbook or any "
+            "skill; the worker sees each skill's name and description and loads one when it decides to. A failed backtest makes "
+            "it a target again. "
+            "So whatever a solved task relies on must be in the global skills and lib of the version you write, as general "
+            "capability: a global skill that is one task's skill under another name is not general.\n")
 REPAIRS, REPAIR_S = 2, 30 * 60
 # The session is told its deadline and ends itself; it is ended this much later.
 GRACE_S = 10 * 60
@@ -44,13 +53,18 @@ def write_runs(campaign, runs, trials, fresh):
               "success": trial.result["success"], "episodes": [{key: episode[key] for key in EPISODE if key in episode} for episode in trial.result["episodes"]],
               "cost": round(trial.result["usage"]["cost"], 2), "new": trial.id in fresh} for trial in trials]
     (runs / "INDEX.jsonl").write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in index))
-    solved = {trial.input["task"] for trial in trials if trial.result["success"]}
-    lines = [f"# Tasks: {len(solved)}/{len(campaign.tasks)} solved", ""]
+    checked = campaign.policy.backtest
+    if checked:
+        tags = {task: "passed its backtest" if stood == "passed" else "solved, backtest due" for task, (stood, _) in standing(trials).items()}
+    else:
+        tags = {trial.input["task"]: "solved" for trial in trials if trial.result["success"]}
+    counted = [task for task, tag in tags.items() if tag != "solved, backtest due"]
+    lines = [f"# Tasks: {len(counted)}/{len(campaign.tasks)} {'passed their backtest' if checked else 'solved'}", ""]
     for task in campaign.tasks:
         own = [trial for trial in trials if trial.input["task"] == task]
         # The goal's first line: the whole instruction, with headings of its own, is in each episode's prompt.md.
         goal = next((trial.result["instruction"].split("\n")[0] for trial in reversed(own) if trial.result.get("instruction")), "(no trial yet)")
-        lines += [f"## {task} [{'solved' if task in solved else 'UNSOLVED'}]", f"goal: {goal}"]
+        lines += [f"## {task} [{tags.get(task, 'UNSOLVED')}]", f"goal: {goal}"]
         for version in dict.fromkeys(trial.input["label"] for trial in own):
             shipped = [trial for trial in own if trial.input["label"] == version]
             outcomes = " ".join(f"{trial.id}[{'success' if trial.result['success'] else 'failure'}]" for trial in shipped)
@@ -59,8 +73,16 @@ def write_runs(campaign, runs, trials, fresh):
     (runs / "TASKS.md").write_text("\n".join(lines))
     seeds = campaign.episodes.seeds
     single = all(len(own) == 1 for own in (seeds.values() if isinstance(seeds, dict) else [seeds]))
-    (runs / "PROTOCOL.md").write_text(fill(PROTOCOL, {"EPISODES": str(campaign.episodes.perTrial), "STARTS": "the same" if single else "a different",
-                                                      "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS)}))
+    trials = (f"A trial is up to {campaign.episodes.perTrial} episodes of one task, in order, with one library version, ending at its "
+              f"first success. Every episode of a task starts from {'the same' if single else 'a different'} starting state.")
+    solved = ("A task is solved once one of its trials succeeded, and passes once its backtest succeeded: the next version "
+              "distilled after that success tries it once (INDEX.jsonl `version` back-V<n>), one episode from a fresh workspace on a "
+              "starting state no trial of the task has seen, with the global payload alone, no task part, and with the evaluation's "
+              "prompt, which names no skill (e<k>/prompt.md). A failed backtest makes the "
+              "task a target again at once, with practice trials of that version, and a later success is backtested with the version "
+              "after. Only tasks that passed their backtest count." if campaign.policy.backtest else "A task is solved once any of its trials succeeded.")
+    (runs / "PROTOCOL.md").write_text(fill(PROTOCOL, {"TRIALS": trials, "SOLVED": solved, "WORKER": agent_name(campaign.worker),
+                                                      "TIMEOUT": str(campaign.worker.timeoutS)}))
 
 
 def write_reference(folder, trials, tasks, python):
@@ -87,9 +109,12 @@ def _prepare(campaign, layout, workspace, input, trials):
     base = layout.libraries / input["base"]
     copy(base, workspace / "library", lambda folder, names: ["schedule.json"] if folder == str(memory(base)) else [])
     (workspace / "notes").mkdir()
+    notices = [campaign.principal.notice] if campaign.principal.notice else []
     if input.get("retryOf"):
         failed = read_json(layout.principals / input["retryOf"] / "result.json") or {}
-        (workspace / "NOTICE.md").write_text(fill(NOTICE, {"SESSION": input["retryOf"], "ERROR": failed.get("error") or "its process was gone"}))
+        notices.append(fill(NOTICE, {"SESSION": input["retryOf"], "ERROR": failed.get("error") or "its process was gone"}).strip())
+    if notices:
+        (workspace / "NOTICE.md").write_text("# Notice from the controller\n\n" + "\n\n".join(notices) + "\n")
     # Only this workspace loads pi-subagents, with its builtin `delegate` alone.
     write_json(workspace / ".kinex/agent/settings.json", {"packages": [str(package("pi-subagents"))]})
     delegate = {"disabled": False, **({"thinking": campaign.principal.thinking} if campaign.principal.thinking else {})}
@@ -107,7 +132,9 @@ def _run(campaign, layout, dir, input):
                                               sandbox, layout.python, resume)
     ended = turn(fill(f"{FRAME.strip()}\n\n{RULES.strip()}", {
         "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS), "HELPERS": str(campaign.principal.helpers),
-        "SESSION": dir.name, "DEADLINE": now(deadline), "HOURS": f"{campaign.principal.hours:.1f}",
+        # Named with its base too: a library inherited from another campaign may hold rows of a principal of the same id.
+        "SESSION": f"{dir.name}-{input['base']}", "DEADLINE": now(deadline), "HOURS": f"{campaign.principal.hours:.1f}",
+        "BACKTEST": BACKTEST if campaign.policy.backtest else "",
         "TASKS": "\n".join(f"- {task}: {goals.get(task, '(no trial yet)')}" for task in campaign.tasks)}), False)
     gate = lambda: check(workspace / "library", python=layout.python, tasks=campaign.tasks)
     problems = gate() if ended.status == "done" else []

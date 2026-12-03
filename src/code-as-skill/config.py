@@ -30,6 +30,7 @@ def _datetime(value):
 COUNT = ("a positive integer", lambda value: _integer(value) and value > 0)
 POSITIVE = ("a positive number", lambda value: _number(value) and value > 0)
 TEXT = ("a string", lambda value: isinstance(value, str))
+BOOL = ("true or false", lambda value: isinstance(value, bool))
 TEXTS = ("a list of strings", _list(lambda value: isinstance(value, str)))
 TASKS = ("a non-empty list of task ids", _list(lambda value: isinstance(value, str) and value != "", 1))
 SEEDS = ("a non-empty list of integers, or an object giving one to each task",
@@ -44,10 +45,12 @@ def _agent(**more):
 # Each field is (kind, default): a kind is (what it must be, test), or the schema of an object.
 CAMPAIGN = {
     "tasks": (TASKS, REQUIRED),  # kinex-sim task ids, all on one robot
+    # A published version's folder to start from, payload and memory, in place of the empty V0; versions go on from its number.
+    "library": (TEXT, None),
     # A task's episodes take its seeds in order, each trial from where the task's earlier ones stopped, cyclically.
     "episodes": ({"perTrial": (COUNT, 3), "seeds": (SEEDS, [0])}, {}),
     "worker": (_agent(timeoutS=(COUNT, 3600)), REQUIRED),
-    "principal": (_agent(hours=(POSITIVE, 2.5), helpers=(COUNT, 8)), REQUIRED),
+    "principal": (_agent(hours=(POSITIVE, 2.5), helpers=(COUNT, 8), notice=(TEXT, None)), REQUIRED),  # notice: every session's NOTICE.md
     "sim": ({
         "command": (TEXT, "kinex-sim"),  # `NAME=value` words, then the program
         "launch": (TEXTS, []),  # more `kinex-sim launch` options, one word each
@@ -57,6 +60,9 @@ CAMPAIGN = {
     "capacity": (COUNT, None),  # trials at once; default: one per GPU, or one
     "policy": ({
         "maxAttempts": (COUNT, 1),
+        # A backtest: a task a practice trial solved passes only once the next version, with its global payload alone (no
+        # task part), succeeds in one episode on a starting state no trial of it has seen; a failed backtest reopens it.
+        "backtest": (BOOL, False),
         "batches": (("a list of positive integers", _list(COUNT[1])), None),  # first batches of tasks
         "cycleS": (POSITIVE, 30),
         "maxEpisodes": (COUNT, None),  # episodes of scored trials, evaluation included

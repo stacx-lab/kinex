@@ -85,6 +85,7 @@ def alive(pid):
 # groups it runs (its session, Kinex's Python preparation) and raises Stopped where it
 # next looks, so that a stopped job ends what it started and leaves no result.
 STOP = threading.Event()
+STOP_GRACE_S = 10
 _groups = set()
 
 
@@ -121,10 +122,19 @@ def run_group(argv, deadline=None, **options):
     raise_if_stopped()
     child = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, **options)
     _groups.add(child.pid)
+    code, stopping = None, None
     try:
-        code = child.wait(None if deadline is None else max(0, deadline - time.time()))
-    except subprocess.TimeoutExpired:
-        code = None
+        # A stop sends the group SIGTERM; a group still there STOP_GRACE_S later (a Docker client whose container's first
+        # process ignores the signal) is ended below.
+        while code is None:
+            stopping = stopping or (time.time() if STOP.is_set() else None)
+            left = None if deadline is None else deadline - time.time()
+            if (left is not None and left <= 0) or (stopping and time.time() - stopping >= STOP_GRACE_S):
+                break
+            try:
+                code = child.wait(1 if left is None else min(1, left))
+            except subprocess.TimeoutExpired:
+                pass
     finally:
         if child.poll() is None or STOP.is_set():
             _kill(child.pid, signal.SIGTERM)
