@@ -64,7 +64,7 @@ def write_runs(campaign, runs, trials, fresh):
         own = [trial for trial in trials if trial.input["task"] == task]
         # The goal's first line: the whole instruction, with headings of its own, is in each episode's prompt.md.
         goal = next((trial.result["instruction"].split("\n")[0] for trial in reversed(own) if trial.result.get("instruction")), "(no trial yet)")
-        lines += [f"## {task} [{tags.get(task, 'UNSOLVED')}]", f"goal: {goal}"]
+        lines += [f"## {task}{_part(campaign, task)} [{tags.get(task, 'UNSOLVED')}]", f"goal: {goal}"]
         for version in dict.fromkeys(trial.input["label"] for trial in own):
             shipped = [trial for trial in own if trial.input["label"] == version]
             outcomes = " ".join(f"{trial.id}[{'success' if trial.result['success'] else 'failure'}]" for trial in shipped)
@@ -85,8 +85,14 @@ def write_runs(campaign, runs, trials, fresh):
                                                       "TIMEOUT": str(campaign.worker.timeoutS)}))
 
 
+def _part(campaign, task):
+    """A task's part where it is not named as the task."""
+    part = campaign.definitions[task].part
+    return f" (part {part})" if part != task else ""
+
+
 def write_reference(folder, trials, tasks, python):
-    """Kinex's reference, the `kinex` Python package, the robot workspace a worker starts in, the task ids and the gate."""
+    """Kinex's reference, the `kinex` Python package, the robot workspace a worker starts in, the tasks and the gate."""
     folder.mkdir(parents=True, exist_ok=True)
     core = package("@kinex/core")
     copy(core / "README.md", folder / "kinex-core.md")
@@ -104,7 +110,7 @@ def write_reference(folder, trials, tasks, python):
 
 def _prepare(campaign, layout, workspace, input, trials):
     write_runs(campaign, workspace / "runs", trials, set(input["fresh"]))
-    write_reference(workspace / "reference", trials, campaign.tasks, layout.python)
+    write_reference(workspace / "reference", trials, [vars(campaign.definitions[task]) for task in campaign.tasks], layout.python)
     # The schedule is each session's own: holds are for the version that session writes.
     base = layout.libraries / input["base"]
     copy(base, workspace / "library", lambda folder, names: ["schedule.json"] if folder == str(memory(base)) else [])
@@ -135,8 +141,8 @@ def _run(campaign, layout, dir, input):
         # Named with its base too: a library inherited from another campaign may hold rows of a principal of the same id.
         "SESSION": f"{dir.name}-{input['base']}", "DEADLINE": now(deadline), "HOURS": f"{campaign.principal.hours:.1f}",
         "BACKTEST": BACKTEST if campaign.policy.backtest else "",
-        "TASKS": "\n".join(f"- {task}: {goals.get(task, '(no trial yet)')}" for task in campaign.tasks)}), False)
-    gate = lambda: check(workspace / "library", python=layout.python, tasks=campaign.tasks)
+        "TASKS": "\n".join(f"- {task}{_part(campaign, task)}: {goals.get(task, '(no trial yet)')}" for task in campaign.tasks)}), False)
+    gate = lambda: check(workspace / "library", python=layout.python, tasks={task: campaign.definitions[task] for task in campaign.tasks})
     problems = gate() if ended.status == "done" else []
     for _ in range(REPAIRS):
         if ended.status != "done" or not problems:

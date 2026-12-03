@@ -41,7 +41,7 @@ running again with an edited one changes the campaign. Only `tasks`,
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `tasks` | | kinex-sim task ids, all on one robot; batches open in this order |
+| `tasks` | | kinex-sim task ids or task objects (see Tasks), all on one robot; batches open in this order |
 | `library` | none | a published version's folder (another campaign's `libraries/V<n>`) to start from, payload and memory; versions go on from its number |
 | `episodes.perTrial` | 3 | episodes a trial runs at most; it stops at its first success |
 | `episodes.seeds` | `[0]` | starting states, for every task or as `{task: [...]}`: a task's episodes take them in order, each trial from where its earlier trials stopped, cyclically |
@@ -66,6 +66,20 @@ running again with an edited one changes the campaign. Only `tasks`,
  "principal": {"model": "openai-codex/gpt-6.2-astra", "thinking": "xhigh", "hours": 2.5},
  "episodes": {"perTrial": 2, "seeds": [0, 1]}, "sim": {"gpus": ["2", "3"]},
  "policy": {"maxEpisodes": 300}, "evaluation": {"tasks": ["robodojo/stack-blocks-random"], "seeds": [91]}}
+```
+
+## Tasks
+
+A task is the campaign's unit: it opens in a batch, gets trials, is solved, backtested and counted on its own. A string
+is a kinex-sim task id and the task's name; an object `{"name", "sim", "part"}` is a task launching kinex-sim task
+`sim`, whose trials install `payload/tasks/<part>/`, shared by every task naming it. Both default to `name`.
+`episodes.seeds` and `evaluation.seeds` take task names. Two tasks on starting states of their own of one kinex-sim
+task, sharing its part:
+
+```json
+"tasks": [{"name": "stack-bowls-a", "sim": "robodojo/stack-bowls", "part": "robodojo/stack-bowls"},
+          {"name": "stack-bowls-b", "sim": "robodojo/stack-bowls", "part": "robodojo/stack-bowls"}],
+"episodes": {"seeds": {"stack-bowls-a": [12, 40, 7], "stack-bowls-b": [5, 61, 18]}}
 ```
 
 ## The loop

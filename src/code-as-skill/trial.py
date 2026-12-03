@@ -108,12 +108,13 @@ def _memo(episode):
 class Trial:
     def __init__(self, campaign, layout, dir, input):
         self.campaign, self.layout, self.dir, self.input = campaign, layout, dir, input
-        # The version shipped: `V<n>` with the task's own part; `eval-V<n>` and `back-V<n>` (a backtest) with the global
+        # The version shipped: `V<n>` with the task's part; `eval-V<n>` and `back-V<n>` (a backtest) with the global
         # payload only.
         label = input["label"]
         prefix = next((prefix for prefix in GLOBAL_ONLY if label.startswith(prefix)), "")
         self.library = layout.libraries / label.removeprefix(prefix)
-        self.task = None if prefix else input["task"]
+        self.task = campaign.definitions[input["task"]]
+        self.part = None if prefix else self.task.part
         self.sandbox = sandbox_of(layout.python)
         # What the first episode's workspace held before its worker started: what the trial was given.
         self.shipped = {}
@@ -124,9 +125,9 @@ class Trial:
         folder = self.dir / f"e{k}"
         workspace = folder / "workspace"
         workspace.mkdir(parents=True, exist_ok=True)
-        sim = Sim(campaign.sim.command, input["task"], seed, input.get("gpu"), campaign.sim.launch, self.dir / "simulator.json", workspace)
+        sim = Sim(campaign.sim.command, self.task.sim, seed, input.get("gpu"), campaign.sim.launch, self.dir / "simulator.json", workspace)
         try:
-            read = install(self.library, workspace, self.task)
+            read = install(self.library, workspace, self.part)
             if previous:
                 _carry(previous, workspace)
             else:

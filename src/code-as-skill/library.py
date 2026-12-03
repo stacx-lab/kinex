@@ -2,7 +2,8 @@
 evaluation installs too. payload/ ships in Kinex's own folder names, so installing it is a copy; memory/ is the
 principal's (its notes, rows, cards and schedule.json) and never ships. A version V<n> is never edited.
   payload/{skills,lib}/                  installed into the worker's .kinex/; skills/playbook is read before acting
-  payload/tasks/<task>/{skills,lib}/     that task's own part over the global one; its skill named as the task is read next"""
+  payload/tasks/<part>/{skills,lib}/     a task part, over the global one for the tasks it serves; its skill named as the
+                                         part is read next"""
 import json
 import os
 import re
@@ -77,22 +78,22 @@ def publish(libraries, source, origin, version=None):
         raise
 
 
-def task_skill(task):
-    """The name of a task's own skill, which its workers read right after the playbook: the task id's last part."""
-    return task.rsplit("/", 1)[-1]
+def task_skill(part):
+    """The name of a task part's own skill, which its workers read right after the playbook: the part's last component."""
+    return part.rsplit("/", 1)[-1]
 
 
-def install(library, workspace, task=None):
-    """Installs a version into a worker's workspace, the task's own part over the global one; returns the skills, of
-    those it ships, that a worker reads before acting."""
-    roots = [payload(library)] + ([task_dir(library, task)] if task else [])
+def install(library, workspace, part=None):
+    """Installs a version into a worker's workspace, a task part over the global one; returns the skills, of those it
+    ships, that a worker reads before acting."""
+    roots = [payload(library)] + ([task_dir(library, part)] if part else [])
     for root in roots:
-        for part in PARTS:
-            for name in entries(root / part):
+        for kind in PARTS:
+            for name in entries(root / kind):
                 if name != CACHE:
-                    copy(root / part / name, Path(workspace) / ".kinex" / part / name, NOT_CACHE)
+                    copy(root / kind / name, Path(workspace) / ".kinex" / kind / name, NOT_CACHE)
     skills = Path(workspace) / ".kinex" / "skills"
-    return [name for name in (PLAYBOOK, task and task_skill(task)) if name and (skills / name / "SKILL.md").exists()]
+    return [name for name in (PLAYBOOK, part and task_skill(part)) if name and (skills / name / "SKILL.md").exists()]
 
 
 def tree(folder):
@@ -149,7 +150,9 @@ def builtin_modules():
 
 def check(library, python=None, tasks=None):
     """The gate: what would keep a library from loading as Kinex content, replace Kinex's own, or cost every trial
-    that ships it. No problems means it may ship. `python` is the workers' environment; `tasks` the campaign's task ids."""
+    that ships it. No problems means it may ship. `python` is the workers' environment; `tasks` the campaign's, by name
+    (config.tasks_of)."""
+    served = None if tasks is None else {task.part for task in tasks.values()}
     library = Path(library).resolve()
     if not payload(library).exists():
         return [f"{library}: no payload/"]
@@ -171,8 +174,8 @@ def check(library, python=None, tasks=None):
     for task in [None, *owned]:
         root = task_dir(library, task) if task else payload(library)
         label = lambda *parts: root.joinpath(*parts).relative_to(library)
-        if task and tasks is not None and task not in tasks:
-            problems.append(f"{label()}: {task} is not a task of this campaign")
+        if task and served is not None and task not in served:
+            problems.append(f"{label()}: {task} is not a task part of this campaign")
         # Skill names are unique within a part; a task's skill may replace a global one of the same name.
         skills = set()
         for file in tree(root / "skills"):

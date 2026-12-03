@@ -89,6 +89,34 @@ test('a task takes its seeds in order, each trial from where its earlier trials 
   await assert.rejects(python(`config.parse({${minimal}, 'episodes': {'seeds': {'c/d': [1]}}})`), /episodes\.seeds: no seeds for a\/b/)
 })
 
+test('a task is a name with the kinex-sim task it launches and the library part it shares', async () => {
+  const shared = "'sim': 'sim/press-button', 'part': 'sim/press-button'"
+  const parsed = `config.parse({'tasks': [{'name': 'press-a', ${shared}}, {'name': 'press-b', ${shared}}, 'sim/open-door'], 'worker': {'model': 'm'}, 'principal': {'model': 'm'},
+    'episodes': {'perTrial': 2, 'seeds': {'press-a': [1, 3], 'press-b': [2, 4], 'sim/open-door': [7]}}})`
+  assert.deepEqual(await python(`(lambda c: [c.tasks, {name: [t.sim, t.part] for name, t in c.definitions.items()}, controller.seeds_for(c, 'press-b', 1)])(${parsed})`),
+    [['press-a', 'press-b', 'sim/open-door'], { 'press-a': ['sim/press-button', 'sim/press-button'], 'press-b': ['sim/press-button', 'sim/press-button'], 'sim/open-door': ['sim/open-door', 'sim/open-door'] }, [4, 2]])
+  await assert.rejects(python(`config.parse({'tasks': [{'name': 'x', 'sim': 'a/b'}, 'x'], 'worker': {'model': 'm'}, 'principal': {'model': 'm'}})`), /tasks: task names must be unique/)
+  await assert.rejects(python(`config.parse({'tasks': [{'name': 'x', 'seeds': [1]}], 'worker': {'model': 'm'}, 'principal': {'model': 'm'}})`), /tasks: must be/)
+  // Trials install their task's part; the gate takes the parts the campaign's tasks name and keeps the schedule to task names.
+  const library = await mkdtemp(path.join(isolation.root, 'library-'))
+  const put = async (file, content) => { await mkdir(path.dirname(path.join(library, file)), { recursive: true }); await writeFile(path.join(library, file), content) }
+  const skill = name => `---\nname: ${name}\ndescription: ${name}\n---\n${name}\n`
+  await put('payload/skills/playbook/SKILL.md', skill('playbook'))
+  await put('payload/tasks/sim/press-button/skills/press-button/SKILL.md', skill('press-button'))
+  const workspace = await mkdtemp(path.join(isolation.root, 'workspace-'))
+  assert.deepEqual(await python(`__import__('library').install(${JSON.stringify(library)}, ${JSON.stringify(workspace)}, ${parsed}.definitions['press-b'].part)`), ['playbook', 'press-button'])
+  const file = path.join(library, 'tasks.json')
+  await writeFile(file, JSON.stringify([{ name: 'press-a', sim: 'sim/press-button', part: 'sim/press-button' }, { name: 'press-b', sim: 'sim/press-button', part: 'sim/press-button' }]))
+  const check = () => exec(process.execPath, [entry, 'code-as-skill', 'check', library, '--tasks', file]).then(({ stdout }) => stdout, error => error.stdout)
+  assert.equal(await check(), 'No problems: the library may ship.\n')
+  await put('payload/tasks/press-a/skills/x/SKILL.md', skill('x'))
+  await put('memory/schedule.json', JSON.stringify({ next: ['press-b'], hold: ['sim/press-button'] }))
+  const problems = await check()
+  assert.match(problems, /payload\/tasks\/press-a: press-a is not a task part of this campaign/)
+  assert.match(problems, /memory\/schedule\.json: sim\/press-button is not a task of this campaign/)
+  assert.doesNotMatch(problems, /schedule\.json: press-b/)
+})
+
 test('the gate refuses what would not load or would cost every trial, and passes a sound library', async t => {
   const library = await mkdtemp(path.join(isolation.root, 'library-'))
   const put = async (file, content) => { await mkdir(path.dirname(path.join(library, file)), { recursive: true }); await writeFile(path.join(library, file), content) }
@@ -117,7 +145,7 @@ test('the gate refuses what would not load or would cost every trial, and passes
   await put('memory/schedule.json', '{"next": ["sim/unknown"]}')
   const problems = await check()
   for (const expected of [/payload\/brief\.md: only skills\/ and lib\/ ship/, /payload\/programs: only skills\/ and lib\/ ship/, /payload\/tasks\/sim\/press-button\/brief\.md: only skills\/ and lib\/ ship/,
-    /sim\/unknown is not a task of this campaign/, /images\.py: replaces the builtin/, /images\.py: does not compile/, /folder\/SKILL\.md: its name must be its folder's, folder/,
+    /sim\/unknown is not a task part of this campaign/, /images\.py: replaces the builtin/, /images\.py: does not compile/, /folder\/SKILL\.md: its name must be its folder's, folder/,
     /nameless\/SKILL\.md: frontmatter needs name and description/, /names grip\.open, which payload\/lib\/grip\.py does not define/, /p0002\.jsonl:1: not a JSON object/, /memory\/schedule\.json: sim\/unknown is not a task of this campaign/])
     assert.match(problems, expected)
   await rm(path.join(library, 'payload/skills/playbook'), { recursive: true })

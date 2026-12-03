@@ -78,10 +78,10 @@ def run(source, layout):
     try:
         # What would fail every job is found before any starts.
         catalog = list_tasks(campaign.sim.command)
-        unknown = [task for task in campaign.tasks + (campaign.evaluation.tasks if campaign.evaluation else []) if task not in catalog]
+        unknown = list(dict.fromkeys(task.sim for task in campaign.definitions.values() if task.sim not in catalog))
         if unknown:
             raise RuntimeError(f"kinex-sim has no task {', '.join(unknown)}")
-        if len({catalog[task] for task in campaign.tasks}) > 1:
+        if len({catalog[campaign.definitions[task].sim] for task in campaign.tasks}) > 1:
             raise RuntimeError("A campaign's tasks must use one robot")
         sandbox = sandbox_of(layout.python)
         gpus = gpu_pool(campaign.sim.gpus)
@@ -150,9 +150,13 @@ def install_version(layout, folder, version, task):
     library = layout.libraries / version
     if version not in versions(layout.libraries):
         raise RuntimeError(f"No library {version}; this workspace has {', '.join(versions(layout.libraries))}")
-    if task and not task_dir(library, task).exists():
+    definitions = config.load(layout.config).definitions
+    if task and task not in definitions:
+        raise RuntimeError(f"This campaign has no task {task}")
+    part = task and definitions[task].part
+    if task and not task_dir(library, part).exists():
         raise RuntimeError(f"{version} has no part for {task}")
-    read = install(library, folder, task)
+    read = install(library, folder, part)
     part = f" with its part for {task}" if task else ""
     return (f"Installed {version}{part} into {folder / '.kinex'}: {', '.join(PARTS)}."
             + (f" Workers read {' and '.join(read)} before acting." if read else ""))
@@ -198,7 +202,7 @@ def main(args):
     elif command == "install" and len(targets) == 1:
         print(install_version(campaign_of(workspace()), workspace(), targets[0], options.task))
     elif command == "check" and len(targets) == 1:
-        tasks = read_json(Path(options.tasks).resolve()) if options.tasks else None
+        tasks = config.tasks_of(read_json(Path(options.tasks).resolve())) if options.tasks else None
         problems = check(Path(targets[0]).resolve(), python=options.python and Path(options.python).resolve(), tasks=tasks)
         print("\n".join(problems) or "No problems: the library may ship.")
         return 1 if problems else 0

@@ -27,12 +27,18 @@ def _datetime(value):
         return False
 
 
+def _task(value):
+    if isinstance(value, dict):
+        return "name" in value and set(value) <= {"name", "sim", "part"} and all(isinstance(text, str) and text != "" for text in value.values())
+    return isinstance(value, str) and value != ""
+
+
 COUNT = ("a positive integer", lambda value: _integer(value) and value > 0)
 POSITIVE = ("a positive number", lambda value: _number(value) and value > 0)
 TEXT = ("a string", lambda value: isinstance(value, str))
 BOOL = ("true or false", lambda value: isinstance(value, bool))
 TEXTS = ("a list of strings", _list(lambda value: isinstance(value, str)))
-TASKS = ("a non-empty list of task ids", _list(lambda value: isinstance(value, str) and value != "", 1))
+TASKS = ("a non-empty list of kinex-sim task ids or {name, sim, part} objects", _list(_task, 1))
 SEEDS = ("a non-empty list of integers, or an object giving one to each task",
          lambda value: _list(_integer, 1)(value) or isinstance(value, dict) and all(map(_list(_integer, 1), value.values())))
 THINKING = ("one of off, minimal, low, medium, high, xhigh, max", lambda value: value in ("off", "minimal", "low", "medium", "high", "xhigh", "max"))
@@ -44,7 +50,9 @@ def _agent(**more):
 
 # Each field is (kind, default): a kind is (what it must be, test), or the schema of an object.
 CAMPAIGN = {
-    "tasks": (TASKS, REQUIRED),  # kinex-sim task ids, all on one robot
+    # Tasks, all on one robot: a kinex-sim task id, or {"name", "sim", "part"}, a task launching kinex-sim task `sim` whose
+    # trials install library part `part`, shared by the tasks naming it; both default to its name.
+    "tasks": (TASKS, REQUIRED),
     # A published version's folder to start from, payload and memory, in place of the empty V0; versions go on from its number.
     "library": (TEXT, None),
     # A task's episodes take its seeds in order, each trial from where the task's earlier ones stopped, cyclically.
@@ -93,11 +101,28 @@ def _parse(value, schema, where, problems):
     return SimpleNamespace(**parsed)
 
 
+def tasks_of(entries):
+    """Each task by its name: the kinex-sim task it launches (`sim`) and its library part (`part`), both its name by default."""
+    found = {}
+    for entry in entries:
+        entry = {"name": entry} if isinstance(entry, str) else entry
+        found[entry["name"]] = SimpleNamespace(name=entry["name"], sim=entry.get("sim", entry["name"]), part=entry.get("part", entry["name"]))
+    return found
+
+
 def parse(value):
-    """The campaign with its defaults, as attributes; raises ValueError naming every problem."""
+    """The campaign with its defaults, as attributes; raises ValueError naming every problem. Its tasks, and evaluation's,
+    are task names, each defined in `definitions`."""
     problems = []
     campaign = _parse(value, CAMPAIGN, "", problems)
     evaluation = not problems and campaign.evaluation
+    if not problems:
+        campaign.definitions = tasks_of(campaign.tasks + (evaluation.tasks if evaluation else []))
+        for where, owner in [("tasks", campaign), ("evaluation.tasks", evaluation)] if evaluation else [("tasks", campaign)]:
+            names = list(tasks_of(owner.tasks))
+            if len(names) < len(owner.tasks):
+                problems.append(f"{where}: task names must be unique")
+            owner.tasks = names
     for where, seeds, tasks in [] if problems else [("episodes", campaign.episodes.seeds, campaign.tasks),
                                                     ("evaluation", evaluation and evaluation.seeds, evaluation and evaluation.tasks)]:
         if isinstance(seeds, dict):
