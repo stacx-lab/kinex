@@ -1,0 +1,1 @@
+The previous session ([[SESSION]]) ended without completing: [[ERROR]]. This session starts again from the same library and records. Plan to finish well before your deadline.

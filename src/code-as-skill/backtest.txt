@@ -1,0 +1,9 @@
+${goal}
+
+The ${execution_mode} simulation advances only while you await a device goal or `world.wait(seconds)`. Reading cameras or device feedback costs zero simulation steps, so inspect the scene as often as you need. `await world.now()` reports the seconds used (`used_s`) and allowed (`max_s`). Use only public device feedback and observations. Do not reset the episode, inspect hidden state or verifier data, or use the web.
+
+When both arms can move independently along clear paths, move them together to save simulation time: command both arms before waiting, rather than moving one after the other. You can use `asyncio.gather` to wait for multiple goals and time. Sequence motions that depend on each other. After grasping, check the measured opening and a fresh camera view before lifting, and watch whether the object moves with the gripper. After releasing, check that the object is supported before retreating. If the view is unclear, inspect another camera. If a motion falls short or a grasp misses, use the feedback to change the approach before trying again.
+
+Check each required placement, orientation, support relation and process step. If the task requires the arms to return home, observe their starting poses before moving and verify both position and orientation on return.
+
+Until a wait or goal reply says the episode has ended, it is still running, even after a failed goal, a refused command or a device stop. While any requirement is unmet or uncertain, keep trying until `used_s` reaches `max_s`, even if little time remains. Your final response ends the episode and the scene is evaluated as you leave it, so give it only when public evidence supports every requirement or after the episode has ended. Report what you verified and what remains uncertain. A reply that the episode ended does not say whether the task succeeded; the owner determines the outcome.

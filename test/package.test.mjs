@@ -59,6 +59,10 @@ test('standalone, setup and core tarballs install and relocate without plugin pa
   }
   assert.match((await invoke('--help')).stdout, /--enable-recording/)
   assert.match((await invoke('-p', '/devices')).stdout, /No devices/)
+  // code-as-skill is Python shipped beside dist; its gate finds Kinex's builtin modules in the installed tree.
+  await mkdir(path.join(relocated, 'library/payload/lib'), { recursive: true })
+  await writeFile(path.join(relocated, 'library/payload/lib/images.py'), '"""Images."""\n')
+  await assert.rejects(invoke('code-as-skill', 'check', 'library'), error => /images\.py: replaces the builtin kinex\.lib module/.test(error.stdout))
   await exec(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict'
     import { createApplication } from './node_modules/kinex/dist/application.js'

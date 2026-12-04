@@ -120,6 +120,7 @@ rate or leave it out when it is not needed. See
 | `kinex update`                               | Update Kinex and its bundled Pi SDK.         |
 | `kinex update --extensions`                  | Update installed packages, preserving pins.  |
 | `kinex update --all`                         | Update both Kinex and installed packages.    |
+| `kinex code-as-skill run campaign.json`      | Practise sim tasks into a skill library.     |
 
 Prompts run in order; piped input is prepended to the first prompt. Use `--` before
 prompts beginning with a dash. `kinex run` and `-p` are aliases for `--print`.
@@ -132,6 +133,11 @@ to the model. To record a non-interactive task:
 kinex -p --record "left_arm=10 head_camera=2" \
   "Inspect the RoboTwin scene and describe the block and target pad."
 ```
+
+`kinex code-as-skill run` is a self-improvement campaign's loop, kept in the
+workspace's `.kinex/code-as-skill/`; `status`, `stop`, `install` and `check` inspect
+it, stop it, install a library version into the workspace and gate a library. See
+[self-improvement](code-as-skill.md).
 
 See [device contracts](devices.md), [recording](agent-integration.md#recording) and
 [setup and calibration](setup.md) for the underlying contracts.
