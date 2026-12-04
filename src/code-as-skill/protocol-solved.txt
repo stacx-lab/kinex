@@ -1,0 +1,1 @@
+A task is solved once any of its trials succeeded.

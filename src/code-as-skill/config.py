@@ -70,15 +70,14 @@ CAMPAIGN = {
         "maxAttempts": (COUNT, 1),
         # A backtest: a task a practice trial solved passes only once the next version, with its global payload alone (no
         # task part), succeeds in one episode on a starting state no trial of it has seen; a failed backtest reopens it.
-        "backtest": (BOOL, False),
+        # Without it, a task is solved once a practice trial succeeded.
+        "backtest": (BOOL, True),
         "batches": (("a list of positive integers", _list(COUNT[1])), None),  # first batches of tasks
         "cycleS": (POSITIVE, 30),
-        "maxEpisodes": (COUNT, None),  # episodes of scored trials, evaluation included
+        "maxEpisodes": (COUNT, None),  # episodes of scored trials
         "maxVersions": (COUNT, None),
         "deadline": (("an ISO date-time with its time zone", _datetime), None),
     }, {}),
-    # Each version is also scored once on these tasks with its global library: what generalizes.
-    "evaluation": ({"tasks": (TASKS, REQUIRED), "seeds": (SEEDS, None)}, None),
 }
 
 
@@ -93,7 +92,7 @@ def _parse(value, schema, where, problems):
         if item is REQUIRED:
             problems.append(f"{where}{key}: required")
         elif isinstance(kind, dict):
-            parsed[key] = None if item is None and key not in value else _parse(item, kind, f"{where}{key}.", problems)
+            parsed[key] = _parse(item, kind, f"{where}{key}.", problems)
         elif key in value and not kind[1](item):
             problems.append(f"{where}{key}: must be {kind[0]}")
         else:
@@ -111,22 +110,18 @@ def tasks_of(entries):
 
 
 def parse(value):
-    """The campaign with its defaults, as attributes; raises ValueError naming every problem. Its tasks, and evaluation's,
-    are task names, each defined in `definitions`."""
+    """The campaign with its defaults, as attributes; raises ValueError naming every problem. Its tasks are task names,
+    each defined in `definitions`."""
     problems = []
     campaign = _parse(value, CAMPAIGN, "", problems)
-    evaluation = not problems and campaign.evaluation
     if not problems:
-        campaign.definitions = tasks_of(campaign.tasks + (evaluation.tasks if evaluation else []))
-        for where, owner in [("tasks", campaign), ("evaluation.tasks", evaluation)] if evaluation else [("tasks", campaign)]:
-            names = list(tasks_of(owner.tasks))
-            if len(names) < len(owner.tasks):
-                problems.append(f"{where}: task names must be unique")
-            owner.tasks = names
-    for where, seeds, tasks in [] if problems else [("episodes", campaign.episodes.seeds, campaign.tasks),
-                                                    ("evaluation", evaluation and evaluation.seeds, evaluation and evaluation.tasks)]:
+        campaign.definitions = tasks_of(campaign.tasks)
+        if len(campaign.definitions) < len(campaign.tasks):
+            problems.append("tasks: task names must be unique")
+        campaign.tasks = list(campaign.definitions)
+        seeds = campaign.episodes.seeds
         if isinstance(seeds, dict):
-            problems += [f"{where}.seeds: no seeds for {task}" for task in tasks if task not in seeds]
+            problems += [f"episodes.seeds: no seeds for {task}" for task in campaign.tasks if task not in seeds]
     if problems:
         raise ValueError("\n".join(problems))
     return campaign

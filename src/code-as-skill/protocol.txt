@@ -1,6 +1,6 @@
 # How the trials in runs/ were run
 
-- [[TRIALS]]
+- A trial is up to [[EPISODES]] episodes of one task, in order, with one library version, ending at its first success. Every episode of a task starts from [[STARTS]] starting state.
 - Each episode is a fresh simulator episode and a fresh conversation of a Kinex worker ([[WORKER]]) with at most [[TIMEOUT]] s of wall time. What a worker left in its workspace carries over to the next episode of its trial, which learns only that the previous one did not succeed (e<k>/prompt.md is exactly what it was told).
 - The simulation advances only while the worker waits on it. An episode ends where the simulator's check ends it, or at the simulator's own step limit, if it has one.
 - The simulator's check decides each outcome (e<k>/verdict.json): reason success, failure (the evaluator's cause in cause), timeout (its step limit), stopped (stopped before either, as when the worker ended) or error (an error of the simulator's own, its first line in cause: such an episode may say nothing of the task). `timeout: true` means the wall time ran out. An episode with `error` set did not run; a trial with no episode that ran is not counted and its task is tried again.

@@ -11,7 +11,7 @@ import traceback
 from pathlib import Path
 
 import config
-from controller import Driver, practice, standing, success
+from controller import Driver, episodes, standing, studied, success
 from jobs import STOP, Stopped, campaign_layout, jobs_in, last_line, now, on_stop, read_json, stop_job, write_json
 from library import PARTS, check, install, publish, task_dir, versions
 from principal import principal_job
@@ -120,15 +120,13 @@ def stop(layout, jobs):
 def status(layout):
     campaign = config.load(layout.config)
     trials, principals = jobs_in(layout.trials), jobs_in(layout.principals)
-    state = read_json(layout.state) or {}
     pid = driver_pid(layout)
-    found = standing(trials) if campaign.policy.backtest else {}
-    solved = ({task for task, (stood, _) in found.items() if stood == "passed"} if campaign.policy.backtest
-              else {trial.input["task"] for trial in trials if practice(trial) and success(trial)})
-    awaiting = [task for task, (stood, _) in found.items() if stood == "solved"]
+    found = standing(trials, campaign.policy.backtest)
+    solved = {task for task, (stood, _) in found.items() if stood == "solved"}
+    awaiting = [task for task, (stood, _) in found.items() if stood == "due"]
     cost = sum((job.result or {}).get("usage", {}).get("cost", 0) for job in trials + principals)
     lines = [f"{layout.dir}: driver {f'{pid} running' if pid else 'not running'}; last: {last_line(layout.log)}",
-             f"{'Passed the backtest:' if campaign.policy.backtest else 'Solved'} {len(solved)}/{len(campaign.tasks)} tasks after {state.get('curve', [0])[0]} episodes; cost ${cost:.2f}. "
+             f"{'Passed the backtest:' if campaign.policy.backtest else 'Solved'} {len(solved)}/{len(campaign.tasks)} tasks after {episodes(studied(trials))} episodes; cost ${cost:.2f}. "
              f"Unsolved: {', '.join(task for task in campaign.tasks if task not in solved) or 'none'}"
              + (f"; solved, backtest due: {', '.join(awaiting)}" if awaiting else ""),
              f"Versions {', '.join(versions(layout.libraries))}; successes per version:"]

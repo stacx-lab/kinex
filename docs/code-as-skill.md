@@ -55,17 +55,16 @@ running again with an edited one changes the campaign. Only `tasks`,
 | `capacity` | one per GPU | trials at once |
 | `policy.maxAttempts` | 1 | trials per task under one version |
 | `policy.batches` | all at once | sizes of the first batches of tasks |
-| `policy.backtest` | false | a solved task passes only once the next version, global library only, solves it in one episode (see below) |
+| `policy.backtest` | true | a solved task passes only once the next version, global library only, solves it in one episode (see below); false solves a task with its first practice success |
 | `policy.maxEpisodes`, `.maxVersions`, `.deadline` | none | budgets: past one, nothing new starts |
 | `policy.cycleS` | 30 | seconds between the loop's cycles |
-| `evaluation.tasks`, `.seeds` | none | tasks every version is also scored on, global library only |
 
 ```json
 {"tasks": ["robodojo/stack-bowls", "robodojo/stack-blocks"],
  "worker": {"model": "openai-codex/gpt-6.2-astra", "thinking": "high", "timeoutS": 1200},
  "principal": {"model": "openai-codex/gpt-6.2-astra", "thinking": "xhigh", "hours": 2.5},
  "episodes": {"perTrial": 2, "seeds": [0, 1]}, "sim": {"gpus": ["2", "3"]},
- "policy": {"maxEpisodes": 300}, "evaluation": {"tasks": ["robodojo/stack-blocks-random"], "seeds": [91]}}
+ "policy": {"maxEpisodes": 300}}
 ```
 
 ## Tasks
@@ -73,7 +72,7 @@ running again with an edited one changes the campaign. Only `tasks`,
 A task is the campaign's unit: it opens in a batch, gets trials, is solved, backtested and counted on its own. A string
 is a kinex-sim task id and the task's name; an object `{"name", "sim", "part"}` is a task launching kinex-sim task
 `sim`, whose trials install `payload/tasks/<part>/`, shared by every task naming it. Both default to `name`.
-`episodes.seeds` and `evaluation.seeds` take task names. Two tasks on starting states of their own of one kinex-sim
+`episodes.seeds` takes task names. Two tasks on starting states of their own of one kinex-sim
 task, sharing its part:
 
 ```json
@@ -85,7 +84,8 @@ task, sharing its part:
 ## The loop
 
 Each cycle reads the campaign's files, decides and starts jobs. A task is solved
-once any practice trial of it succeeded. With `policy.batches` first trials open
+once it passed its backtest (below), or with `policy.backtest` false once any
+practice trial of it succeeded. With `policy.batches` first trials open
 in batches, in the order of `tasks` unless the principal wrote one in
 `memory/schedule.json` (`next`), each batch once the library was distilled since
 the last one opened; `hold` skips tasks the version that session wrote adds
@@ -103,17 +103,14 @@ When every open task has reported under the newest version and no practice
 trial runs or waits to start, a principal reads every scored trial. If its
 session ends normally and its library passes the gate, the library is published
 as the next version; a library the gate refuses gets two short repair turns in
-the same conversation, and a failed session is retried twice. With
-`evaluation`, every version is also scored once on those tasks with its global
-library only; this counts towards `maxEpisodes`, but never decides what is
-solved and never reaches a principal. Past `maxEpisodes`, `maxVersions` or
+the same conversation, and a failed session is retried twice. Past `maxEpisodes`, `maxVersions` or
 `deadline` nothing new starts. The campaign ends when nothing runs and nothing
 more can start: every task solved, a budget or the deadline reached, or stalled.
 Running it again after raising a budget continues it.
 
 With `library`, the first version is that library, under its own name, and the next is numbered on from it.
 
-With `policy.backtest`, a task a practice trial solved is backtested with the next version: one trial labelled `back-V<n>`, one episode on the task's next starting state, which no trial of it has taken, with the version's global payload alone, as in an evaluation: no task part, so no task skill and no task lib. Its worker's whole prompt is kinex-eval task06's RoboDojo template (`backtest.txt`, a copy of `robodojo-native-instruction.md`) with the task's instruction and detailed instruction: it names no skill, so the worker loads the playbook only if it chooses to, as in that evaluation. Only a task whose backtest succeeded counts as solved; until then it gets no practice trials. A failed backtest reopens the task at once: it gets practice trials with the same version, and a later success is backtested with the version after. A principal waits for the backtests of its round, reads them with the practice trials, and is told the rule. The campaign ends when every task passed its backtest.
+Unless `policy.backtest` is false, a task a practice trial solved is backtested with the next version: one trial labelled `back-V<n>`, one episode on the task's next starting state, which no trial of it has taken, with the version's global payload alone, as in an evaluation: no task part, so no task skill and no task lib. Its worker's whole prompt is kinex-eval task06's RoboDojo template (`backtest.txt`, a copy of `robodojo-native-instruction.md`) with the task's instruction and detailed instruction: it names no skill, so the worker loads the playbook only if it chooses to, as in that evaluation. Only a task whose backtest succeeded counts as solved; until then it gets no practice trials. A failed backtest reopens the task at once: it gets practice trials with the same version, and a later success is backtested with the version after. A principal waits for the backtests of its round, reads them with the practice trials, and is told the rule. The campaign ends when every task passed its backtest.
 
 ## Trials
 
@@ -179,7 +176,8 @@ Start a driver from a shell without secrets you would not give the model.
 
 `kinex code-as-skill install V<n>` copies the version's `payload/` `skills/` and
 `lib/` into the workspace's `.kinex/`, the way a trial receives them. With `--task <id>`, it also copies that task's own part over them;
-without it, only the global payload is installed, as in an evaluation. Files of the
+without it, only the global payload is installed, as in an evaluation. A campaign does not evaluate its versions:
+install one this way into a fresh workspace and run the evaluation there. Files of the
 same name are replaced, and files that an earlier install left are kept. It names
 the skills workers were told to read before acting.
 

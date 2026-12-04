@@ -10,8 +10,3 @@ How a worker runs code:
 
 - `exec` runs one complete Python program, given as source or as a file; workers are told to save no programs. The program imports what it uses from `kinex`, runs its own `asyncio.run(main())` and ends with `finish(result, file=None)`: `result` is JSON data and `file` names the images to show. Without `finish` the result is null; an uncaught exception is the failure.
 - `.kinex/lib/` in a worker's workspace is a root of the `kinex.lib` package: `.kinex/lib/grasp.py` is imported as `from kinex.lib.grasp import pick` or called as `lib.grasp.pick(...)`, never as `import grasp`, which fails. Library functions take device names and reach a device with `device(name)`, imported from `kinex`. The `lib` tool shows a module's docstring and a function's signature and docstring: that is how a worker finds them.
-
-A library is installed into the worker's workspace as it is, so it uses Kinex's own formats:
-
-- A skill is `skills/<name>/SKILL.md`: a frontmatter block (`---`, then `name: <name>` and `description: <one line>`, then `---`) followed by the text. Both keys are required, and the name is the folder's.
-- `lib/` is installed as `.kinex/lib/` and `skills/` as `.kinex/skills/`; a task part's are installed over them for that task's trials. Nothing else ships: an evaluation installs these two and nothing more.

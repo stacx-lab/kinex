@@ -56,7 +56,8 @@ async function campaignDir(t, campaign) {
   await writeFile(path.join(dir, 'campaign.json'), JSON.stringify({
     worker: { model: 'fake/test', timeoutS: 120 }, principal: { model: 'fake/test', hours: 0.05, helpers: 2 },
     sim: { command: `FAKE_KINEX_SIM_STATE=${state} ${kinexSim}`, gpus: [], rampS: 0 }, capacity: 2, ...campaign,
-    policy: { cycleS: 0.2, ...campaign.policy },
+    // Backtests are the default; the tests of the rest of the loop turn them off, and the backtest test on.
+    policy: { cycleS: 0.2, backtest: false, ...campaign.policy },
   }, null, 2))
   return dir
 }
@@ -73,17 +74,18 @@ const jobs = async folder => Promise.all((await readdir(folder)).sort().map(asyn
 
 const minimal = "'tasks': ['a/b'], 'worker': {'model': 'm'}, 'principal': {'model': 'm'}"
 test('campaign.json takes H13 defaults and refuses what it does not know', async () => {
-  assert.deepEqual(await python(`(lambda c: [c.episodes.perTrial, c.episodes.seeds, c.policy.maxAttempts, c.principal.hours, c.sim.command, c.evaluation])(config.parse({${minimal}}))`),
-    [3, [0], 1, 2.5, 'kinex-sim', null])
+  assert.deepEqual(await python(`(lambda c: [c.episodes.perTrial, c.episodes.seeds, c.policy.maxAttempts, c.principal.hours, c.sim.command, c.policy.backtest])(config.parse({${minimal}}))`),
+    [3, [0], 1, 2.5, 'kinex-sim', true])
   await assert.rejects(python(`config.parse({${minimal}, 'rounds': 3})`), /rounds: unknown field/)
+  await assert.rejects(python(`config.parse({${minimal}, 'evaluation': {'tasks': ['a/b']}})`), /evaluation: unknown field/)
   await assert.rejects(python(`config.parse({'tasks': [], 'worker': {'model': 'm'}, 'principal': {'model': 'm'}})`), /tasks: must be a non-empty list/)
   await assert.rejects(python(`config.parse({${minimal}, 'episodes': {'perTrial': 0}, 'policy': {'deadline': 'soon'}})`), /episodes\.perTrial: must be a positive integer\npolicy\.deadline/)
 })
 
 test('a task takes its seeds in order, each trial from where its earlier trials stopped, cyclically', async () => {
   const campaign = `config.parse({${minimal}, 'episodes': {'perTrial': 3, 'seeds': [5, 6]}})`
-  assert.deepEqual(await python(`[controller.seeds_for(${campaign}, 'a/b'), controller.seeds_for(${campaign}, 'a/b', 1), controller.seeds_for(${campaign}, 'a/b', seeds=[9])]`),
-    [[5, 6, 5], [6, 5, 6], [9, 9, 9]])
+  assert.deepEqual(await python(`[controller.seeds_for(${campaign}, 'a/b'), controller.seeds_for(${campaign}, 'a/b', 1)]`),
+    [[5, 6, 5], [6, 5, 6]])
   const own = `config.parse({${minimal}, 'episodes': {'perTrial': 2, 'seeds': {'a/b': [7, 8, 9]}}})`
   assert.deepEqual(await python(`controller.seeds_for(${own}, 'a/b', 2)`), [9, 7])
   await assert.rejects(python(`config.parse({${minimal}, 'episodes': {'seeds': {'c/d': [1]}}})`), /episodes\.seeds: no seeds for a\/b/)
@@ -303,7 +305,7 @@ test('a backtest passes a solved task only when the next version solves it with 
   assert.match(stdout, /back-V2: 0\/1 successes/)
 })
 
-test('batches open in order, a library the gate refuses is repaired in the same conversation, and each version is evaluated', { timeout: 300000 }, async t => {
+test('batches open in order, and a library the gate refuses is repaired in the same conversation', { timeout: 300000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
   fake.respond = request => {
     const said = JSON.stringify(request.messages)
@@ -311,8 +313,7 @@ test('batches open in order, a library the gate refuses is repaired in the same 
     if (said.includes(WORKER)) return { text: 'Done.' }
     return { text: 'UNEXPECTED_SESSION' }
   }
-  const dir = await campaignDir(t, { tasks: ['sim/open-door', 'sim/press-button'], episodes: { perTrial: 1 }, policy: { batches: [1] },
-    evaluation: { tasks: ['sim/press-button'], seeds: [7] } })
+  const dir = await campaignDir(t, { tasks: ['sim/open-door', 'sim/press-button'], episodes: { perTrial: 1 }, policy: { batches: [1] } })
   const { code, output } = await driver(dir).exited
   assert.equal(code, 0, output)
   assert.match(output, /batch 1 opened with V0: sim\/open-door\n/)
@@ -320,13 +321,6 @@ test('batches open in order, a library the gate refuses is repaired in the same 
   assert.match(output, /every task solved: 2\/2 tasks/)
   assert.equal((await json(path.join(dir, KEPT, 'principals/p0001/result.json'))).version, 'V1')
   assert.match(await readFile(path.join(dir, KEPT, 'principals/p0001/record/session.jsonl'), 'utf8'), /did not pass/)
-  // Each version was scored on the evaluation task with its global library alone; no principal read those trials.
-  const evaluated = (await jobs(path.join(dir, KEPT, 'trials'))).filter(trial => trial.input.label.startsWith('eval-'))
-  assert.deepEqual(evaluated.map(trial => [trial.input.label, trial.input.seeds, trial.result.success]), [['eval-V0', [7], false], ['eval-V1', [7], true]])
-  const read = (await json(path.join(dir, KEPT, 'principals/p0001/input.json'))).trials
-  assert.ok(read.length && read.every(id => !evaluated.some(trial => trial.id === id)))
-  const { stdout } = await exec(process.execPath, [entry, 'code-as-skill', 'status'], { cwd: dir })
-  assert.match(stdout, /eval-V1: 1\/1 successes/)
 })
 
 test('stop --jobs stops the driver and its trials: a stopped trial leaves no result, its simulator is stopped, and running again retries it at once', { timeout: 300000 }, async t => {

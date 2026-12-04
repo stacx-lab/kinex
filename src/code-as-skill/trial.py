@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from string import Template
 
+from controller import BACKTEST
 from jobs import copy, entries, finish_job, raise_if_stopped, read_json, run_group, write_json
 from library import install
 from sandbox import KINEX, NODE, sandbox_of
@@ -21,13 +22,11 @@ from transcript import write_transcript
 WORKER = Path(__file__).with_name("worker.txt").read_text()
 # A backtest's whole prompt: kinex-eval task06's RoboDojo template (robodojo-native-instruction.md), as an evaluation
 # episode states it, so that a backtest is tried as the evaluation will be.
-BACKTEST = Template(Path(__file__).with_name("backtest.txt").read_text())
-# Labels of trials that ship a version's global payload alone: an evaluation and a backtest.
-GLOBAL_ONLY = ("eval-", "back-")
+BACKTEST_PROMPT = Template(Path(__file__).with_name("backtest.txt").read_text())
 # What kinex-sim exports into each episode's workspace; everything else there is the worker's and carries over.
 EXPORTED = {"workspace.yaml", "devices", "kinex.json", "python"}
-# What a worker kept beyond what it was given (kinex-sim's export and the library) is looked for here.
-# What a worker may keep beyond its library, programs and tools included though it is told to save no programs.
+# What a worker may keep beyond what it was given (kinex-sim's export and the library), programs and tools included though
+# it is told to save no programs.
 KEPT, SKIPPED = ("skills", "lib", "programs", "tools", "memos"), {"__pycache__", ".venv", "node_modules", ".git"}
 
 
@@ -108,13 +107,11 @@ def _memo(episode):
 class Trial:
     def __init__(self, campaign, layout, dir, input):
         self.campaign, self.layout, self.dir, self.input = campaign, layout, dir, input
-        # The version shipped: `V<n>` with the task's part; `eval-V<n>` and `back-V<n>` (a backtest) with the global
-        # payload only.
-        label = input["label"]
-        prefix = next((prefix for prefix in GLOBAL_ONLY if label.startswith(prefix)), "")
-        self.library = layout.libraries / label.removeprefix(prefix)
+        # The version shipped: `V<n>` with the task's part; `back-V<n>` (a backtest) with the global payload only.
+        self.backtest = input["label"].startswith(BACKTEST)
+        self.library = layout.libraries / input["label"].removeprefix(BACKTEST)
         self.task = campaign.definitions[input["task"]]
-        self.part = None if prefix else self.task.part
+        self.part = None if self.backtest else self.task.part
         self.sandbox = sandbox_of(layout.python)
         # What the first episode's workspace held before its worker started: what the trial was given.
         self.shipped = {}
@@ -134,7 +131,7 @@ class Trial:
                 self.shipped = snapshot(workspace)
             share_python(python, workspace)
             prepare_python(python, workspace)
-            prompt = (BACKTEST.substitute(goal=sim.goal, execution_mode="stepped") if input["label"].startswith("back-")
+            prompt = (BACKTEST_PROMPT.substitute(goal=sim.goal, execution_mode="stepped") if self.backtest
                       else _prompt(input, k, sim.instruction, read))
             ended = run_session("worker", campaign.worker, workspace, folder, prompt,
                                time.time() + input["timeoutS"], self.sandbox, python)

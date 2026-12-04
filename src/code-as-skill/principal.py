@@ -20,14 +20,9 @@ from session import run_session
 
 FRAME, NOTICE, PROTOCOL, REFERENCE, REPAIR, RULES = (Path(__file__).with_name(f"{name}.txt").read_text()
                                                      for name in ("frame", "notice", "protocol", "reference", "repair", "rules"))
-BACKTEST = ("\nBacktests. A task counts only once it passes its backtest (runs/PROTOCOL.md): after a trial first solves it, the next "
-            "version runs it once, in one episode, from a fresh workspace, on a starting state no trial has seen, with the global "
-            "skills and lib alone, without its task part (no task skill, no task lib), and with the evaluation's prompt: the task's "
-            "instruction and the evaluation's own guidance, nothing about the library, so no word to read the playbook or any "
-            "skill; the worker sees each skill's name and description and loads one when it decides to. A failed backtest makes "
-            "it a target again. "
-            "So whatever a solved task relies on must be in the global skills and lib of the version you write, as general "
-            "capability: a global skill that is one task's skill under another name is not general.\n")
+# What the protocol and the rules say under a backtest policy, and the protocol without one.
+SOLVED, SOLVED_BACKTEST, RULES_BACKTEST = (Path(__file__).with_name(f"{name}.txt").read_text().strip()
+                                           for name in ("protocol-solved", "protocol-solved-backtest", "rules-backtest"))
 REPAIRS, REPAIR_S = 2, 30 * 60
 # The session is told its deadline and ends itself; it is ended this much later.
 GRACE_S = 10 * 60
@@ -42,6 +37,13 @@ def agent_name(agent):
     return agent.model + (f", thinking {agent.thinking}" if agent.thinking else "")
 
 
+def goal(trials, task):
+    """A task's goal as its latest trial stated it, first line only: the whole instruction, with headings of its own, is
+    in each episode's prompt.md."""
+    return next((trial.result["instruction"].split("\n")[0] for trial in reversed(trials)
+                 if trial.input["task"] == task and trial.result.get("instruction")), "(no trial yet)")
+
+
 def write_runs(campaign, runs, trials, fresh):
     runs.mkdir(parents=True, exist_ok=True)
     for trial in trials:
@@ -54,17 +56,14 @@ def write_runs(campaign, runs, trials, fresh):
               "cost": round(trial.result["usage"]["cost"], 2), "new": trial.id in fresh} for trial in trials]
     (runs / "INDEX.jsonl").write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in index))
     checked = campaign.policy.backtest
-    if checked:
-        tags = {task: "passed its backtest" if stood == "passed" else "solved, backtest due" for task, (stood, _) in standing(trials).items()}
-    else:
-        tags = {trial.input["task"]: "solved" for trial in trials if trial.result["success"]}
-    counted = [task for task, tag in tags.items() if tag != "solved, backtest due"]
+    found = standing(trials, checked)
+    tags = {"solved": "passed its backtest" if checked else "solved", "due": "solved, backtest due"}
+    counted = [task for task, (stood, _) in found.items() if stood == "solved"]
     lines = [f"# Tasks: {len(counted)}/{len(campaign.tasks)} {'passed their backtest' if checked else 'solved'}", ""]
     for task in campaign.tasks:
         own = [trial for trial in trials if trial.input["task"] == task]
-        # The goal's first line: the whole instruction, with headings of its own, is in each episode's prompt.md.
-        goal = next((trial.result["instruction"].split("\n")[0] for trial in reversed(own) if trial.result.get("instruction")), "(no trial yet)")
-        lines += [f"## {task}{_part(campaign, task)} [{tags.get(task, 'UNSOLVED')}]", f"goal: {goal}"]
+        tag = tags[found[task][0]] if task in found else "UNSOLVED"
+        lines += [f"## {task}{_part(campaign, task)} [{tag}]", f"goal: {goal(own, task)}"]
         for version in dict.fromkeys(trial.input["label"] for trial in own):
             shipped = [trial for trial in own if trial.input["label"] == version]
             outcomes = " ".join(f"{trial.id}[{'success' if trial.result['success'] else 'failure'}]" for trial in shipped)
@@ -73,16 +72,9 @@ def write_runs(campaign, runs, trials, fresh):
     (runs / "TASKS.md").write_text("\n".join(lines))
     seeds = campaign.episodes.seeds
     single = all(len(own) == 1 for own in (seeds.values() if isinstance(seeds, dict) else [seeds]))
-    trials = (f"A trial is up to {campaign.episodes.perTrial} episodes of one task, in order, with one library version, ending at its "
-              f"first success. Every episode of a task starts from {'the same' if single else 'a different'} starting state.")
-    solved = ("A task is solved once one of its trials succeeded, and passes once its backtest succeeded: the next version "
-              "distilled after that success tries it once (INDEX.jsonl `version` back-V<n>), one episode from a fresh workspace on a "
-              "starting state no trial of the task has seen, with the global payload alone, no task part, and with the evaluation's "
-              "prompt, which names no skill (e<k>/prompt.md). A failed backtest makes the "
-              "task a target again at once, with practice trials of that version, and a later success is backtested with the version "
-              "after. Only tasks that passed their backtest count." if campaign.policy.backtest else "A task is solved once any of its trials succeeded.")
-    (runs / "PROTOCOL.md").write_text(fill(PROTOCOL, {"TRIALS": trials, "SOLVED": solved, "WORKER": agent_name(campaign.worker),
-                                                      "TIMEOUT": str(campaign.worker.timeoutS)}))
+    (runs / "PROTOCOL.md").write_text(fill(PROTOCOL, {
+        "EPISODES": str(campaign.episodes.perTrial), "STARTS": "the same" if single else "a different",
+        "SOLVED": SOLVED_BACKTEST if checked else SOLVED, "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS)}))
 
 
 def _part(campaign, task):
@@ -131,7 +123,6 @@ def _run(campaign, layout, dir, input):
     workspace = dir / "workspace"
     trials = [trial for trial in jobs_in(layout.trials) if trial.id in input["trials"]]
     _prepare(campaign, layout, workspace, input, trials)
-    goals = {trial.input["task"]: trial.result["instruction"].split("\n")[0] for trial in trials if trial.result.get("instruction")}
     sandbox = sandbox_of(layout.python)
     deadline = time.time() + campaign.principal.hours * 3600
     turn = lambda prompt, resume: run_session("principal", campaign.principal, workspace, dir / "record", prompt, deadline + GRACE_S,
@@ -140,8 +131,8 @@ def _run(campaign, layout, dir, input):
         "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS), "HELPERS": str(campaign.principal.helpers),
         # Named with its base too: a library inherited from another campaign may hold rows of a principal of the same id.
         "SESSION": f"{dir.name}-{input['base']}", "DEADLINE": now(deadline), "HOURS": f"{campaign.principal.hours:.1f}",
-        "BACKTEST": BACKTEST if campaign.policy.backtest else "",
-        "TASKS": "\n".join(f"- {task}{_part(campaign, task)}: {goals.get(task, '(no trial yet)')}" for task in campaign.tasks)}), False)
+        "BACKTEST": f"\n{RULES_BACKTEST}\n" if campaign.policy.backtest else "",
+        "TASKS": "\n".join(f"- {task}{_part(campaign, task)}: {goal(trials, task)}" for task in campaign.tasks)}), False)
     gate = lambda: check(workspace / "library", python=layout.python, tasks={task: campaign.definitions[task] for task in campaign.tasks})
     problems = gate() if ended.status == "done" else []
     for _ in range(REPAIRS):

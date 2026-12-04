@@ -1,13 +1,13 @@
 """The campaign's loop, rsi's H13 controller, as code: each cycle reads the campaign's
-files, decides and starts jobs. A task is solved once any practice trial of it
-succeeded. First trials open in batches, in the order the principal wrote
-(schedule.json `next`), each batch once the library was distilled since the last one
+files, decides and starts jobs. First trials open in batches, in the order the principal
+wrote (schedule.json `next`), each batch once the library was distilled since the last one
 opened; `hold` skips tasks the newest version adds nothing for. Every open, unsolved task
 gets its trials with the newest version. When all of them have reported and nothing
-practises, a principal distills the new evidence into the next version. Under a backtest
-policy a solved task passes only once a newer version, with its global payload alone,
-succeeds in one episode on a new starting state; a failed backtest reopens the task at
-once. The campaign ends when nothing runs and nothing can start."""
+practises, a principal distills the new evidence into the next version. A task a practice
+trial solved is solved once a newer version, with its global payload alone, succeeds in
+one episode on a new starting state (its backtest); a failed backtest reopens the task at
+once. Without the backtest policy, a practice success solves the task. The campaign ends
+when nothing runs and nothing can start."""
 import json
 import re
 import time
@@ -57,27 +57,33 @@ def published(principals):
     return [job for job in principals if job.result and job.result.get("version")]
 
 
-def standing(trials):
-    """Each task's standing under a backtest policy, from its practice successes and scored backtests in the order they
-    started: ("solved", version) after a practice success with `version`, which waits for a backtest with a newer one;
-    ("passed", label) after a backtest that succeeded. A failed backtest leaves the task open: it has no entry."""
+def studied(trials):
+    """The trials a principal reads and the curve counts: practice and backtests."""
+    return [trial for trial in trials if practice(trial) or backtest(trial)]
+
+
+def standing(trials, backtests):
+    """Each task's standing, from its practice successes and scored backtests in the order they started, with the label
+    of the trial that set it: ("solved", label) once the task counts as solved, and with `backtests` ("due", version)
+    after a practice success with `version`, which waits for a backtest with a newer one. A failed backtest leaves the
+    task open: it has no entry."""
     found = {}
     for trial in sorted(trials, key=lambda trial: trial.id):
         task = trial.input["task"]
         if practice(trial) and success(trial):
-            found[task] = ("solved", trial.input["label"])
-        elif backtest(trial) and scored(trial):
+            found[task] = ("due" if backtests else "solved", trial.input["label"])
+        elif backtests and backtest(trial) and scored(trial):
             if success(trial):
-                found[task] = ("passed", trial.input["label"])
+                found[task] = ("solved", trial.input["label"])
             else:
                 found.pop(task, None)
     return found
 
 
-def seeds_for(campaign, task, start=0, seeds=None):
+def seeds_for(campaign, task, start=0):
     """The starting states of a trial's episodes: the task's seeds in order from `start`, the episodes its earlier
-    trials ran, cyclically; `seeds` is a list for every task or one per task."""
-    seeds = seeds or campaign.episodes.seeds
+    trials ran, cyclically."""
+    seeds = campaign.episodes.seeds
     seeds = seeds[task] if isinstance(seeds, dict) else seeds
     return [seeds[(start + k) % len(seeds)] for k in range(campaign.episodes.perTrial)]
 
@@ -114,13 +120,11 @@ class Driver:
         created = read_json(library / "manifest.json")["createdAt"]
         plan = schedule(library)
         practised = [trial for trial in trials if practice(trial)]
-        # What a principal reads: practice and backtests.
-        studied = [trial for trial in trials if practice(trial) or backtest(trial)]
-        found = standing(trials) if policy.backtest else {}
+        evidence = studied(trials)
+        found = standing(trials, policy.backtest)
         # Tasks a practice trial solved, each waiting for a backtest with a version newer than the one it was solved with.
-        awaiting = {task: label for task, (stood, label) in found.items() if stood == "solved"}
-        solved = ({task for task, (stood, _) in found.items() if stood == "passed"} if policy.backtest
-                  else {trial.input["task"] for trial in practised if success(trial)})
+        awaiting = {task: label for task, (stood, label) in found.items() if stood == "due"}
+        solved = {task for task, (stood, _) in found.items() if stood == "solved"}
         unsolved = [task for task in campaign.tasks if task not in solved]
         back = BACKTEST + version
         testing = [task for task in campaign.tasks if task in awaiting and awaiting[task] != version]
@@ -153,13 +157,13 @@ class Driver:
         # keep the next batch shut until it ends.
         eligible = [] if budget or distilling else unheld if unheld or len(state["opened"]) < len(campaign.tasks) else open_tasks
 
-        # Trials: practice with the newest version first, then its evaluation.
+        # Trials: practice with the newest version, and backtests.
         own = lambda task, label: [trial for trial in trials if trial.input["task"] == task and trial.input["label"] == label]
         unscored = lambda task, label: [trial for trial in own(task, label) if not running(trial) and not scored(trial)
                                         and (trial.claim or {}).get("startedAt", "") >= self.started]
         # A task's trials that took starting states of its own, practice and backtests, and the first state not taken yet: a
         # scored trial took the episodes it ran, a running one all of its own.
-        taken = lambda task: [trial for trial in studied if trial.input["task"] == task and (running(trial) or scored(trial))]
+        taken = lambda task: [trial for trial in evidence if trial.input["task"] == task and (running(trial) or scored(trial))]
         start_of = lambda before: sum(len(trial.result["episodes"]) if scored(trial) else len(trial.input["seeds"]) for trial in before)
         waiting = False
 
@@ -192,14 +196,6 @@ class Driver:
             wants.append({"kind": "trial", "task": task, "label": back, "attempt": len(before) + 1,
                           "seeds": seeds_for(campaign, task, start_of(before))[:1]})
         wants.sort(key=lambda want: want["attempt"])
-        # Every version is evaluated once, oldest first, also one a newer version has replaced.
-        evaluation = None if budget else campaign.evaluation
-        for name in versions(layout.libraries) if evaluation else []:
-            for task in evaluation.tasks:
-                label = f"eval-{name}"
-                if any(running(trial) or scored(trial) for trial in own(task, label)) or not due(task, label):
-                    continue
-                wants.append({"kind": "trial", "task": task, "label": label, "attempt": 1, "seeds": seeds_for(campaign, task, seeds=evaluation.seeds)})
         free = self.capacity - len([trial for trial in trials if running(trial)])
         ramp = campaign.sim.rampS
         while wants and free > 0 and time.time() - self.last_start >= ramp:
@@ -217,8 +213,8 @@ class Driver:
         # The principal, when every eligible task has reported under this version and no practice runs or waits to start.
         practising = (any(running(trial) and (practice(trial) or backtest(trial)) for trial in trials)
                       or any(want["label"] in (version, back) for want in wants))
-        distilled = {id for job in published(principals) for id in job.input["trials"]}
-        fresh = [trial for trial in studied if scored(trial) and trial.id not in distilled]
+        distilled_from = {id for job in published(principals) for id in job.input["trials"]}
+        fresh = [trial for trial in evidence if scored(trial) and trial.id not in distilled_from]
         reported = lambda task, label=version: any(map(scored, own(task, label))) or len(unscored(task, label)) > RETRIES
 
         # A task waiting for its backtest needs a newer version.
@@ -228,7 +224,7 @@ class Driver:
         maxed = policy.maxVersions is not None and len(published(principals)) >= policy.maxVersions
 
         def start(reason, retry_of=None):
-            input = {"kind": "principal", "base": version, "trials": [trial.id for trial in studied if scored(trial)],
+            input = {"kind": "principal", "base": version, "trials": [trial.id for trial in evidence if scored(trial)],
                      "fresh": [trial.id for trial in fresh], **({"retryOf": retry_of} if retry_of else {})}
             dir = start_job(layout.principals, "p", input)
             log(f"{dir.name}: principal on {len(input['trials'])} trials ({len(input['fresh'])} new) from {version}: {reason}")
@@ -242,15 +238,15 @@ class Driver:
                     and all(reported(task, back) for task in testing):
                 started = start("every open task has reported")
 
-        curve = [episodes(studied), len(solved)]
-        if state.get("curve") != curve:
-            state["curve"] = curve
-            write_json(layout.state, state)
+        # curve.jsonl gains a point whenever the episodes or the tasks solved change.
+        curve = {"episodes": episodes(evidence), "solved": len(solved)}
+        point = json.loads(last_line(layout.curve) or "{}")
+        if {key: point.get(key) for key in curve} != curve:
             with open(layout.curve, "a") as file:
-                file.write(json.dumps({"at": now(), "version": version, "episodes": curve[0], "solved": curve[1]}) + "\n")
+                file.write(json.dumps({"at": now(), "version": version, **curve}) + "\n")
         if any(map(running, trials)) or distilling or started or wants or waiting:
             return None, ramp if wants and free > 0 else None
         why = (("every task passed its backtest" if policy.backtest else "every task solved") if not unsolved else "deadline reached" if late
                else "episode budget reached" if budget else "version budget reached" if maxed
                else f"stalled: nothing left to try for {', '.join(unsolved)} under {version}")
-        return f"{why}: {len(solved)}/{len(campaign.tasks)} tasks after {curve[0]} episodes, {len(published(principals))} distilled versions", None
+        return f"{why}: {len(solved)}/{len(campaign.tasks)} tasks after {curve['episodes']} episodes, {len(published(principals))} distilled versions", None
