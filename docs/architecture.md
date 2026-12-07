@@ -6,7 +6,7 @@ Kinex connects coding agents to physical robots and simulators through three lay
 - **Tools** execute operations that combine device access, computation and control.
 - **Skills** guide the agent through tasks using reusable procedures.
 
-![Kinex architecture: the agent loads skills, runs graph programs through exec and calls devices directly; graph programs also operate devices, whose nodes exchange commands and feedback with hardware, simulators and model services.](../assets/architecture-day.svg)
+![Kinex architecture: a coding agent loads skills, runs Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models.](../assets/architecture-day.svg)
 
 The agent loads skills as needed, manages device lifecycle through `device`, and
 runs Python programs through `exec` that read and command devices: written for the
