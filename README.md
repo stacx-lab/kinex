@@ -154,6 +154,9 @@ On RoboDojo's 42 bimanual tasks in Isaac Sim, Kinex drives the robot zero-shot,
 with only joint targets and RGB cameras and no privileged state. Every episode,
 recording and trace is in the
 [Kinex benchmark](https://huggingface.co/spaces/stacx-lab/kinex-benchmark).
+The episodes run with [Kinex-Eval](https://github.com/stacx-lab/kinex-eval), which
+pins each benchmark's tasks, seeds and step limits, starts every episode with a
+fresh Kinex session, and scores it with the benchmark's own evaluator.
 
 ### In the real world
 
