@@ -26,8 +26,7 @@
 
 ## What's New
 
-- **2026.11.23**: Kinex v1.1.1 is released. The simulator project rosbridge is now
-  [kinex-sim](https://github.com/stacx-lab/kinex-sim).
+- **2026.12.07**: Kinex v1.2.0 is released! Kinex now improves itself in simulation: `kinex code-as-skill` practises tasks into a skill library, and `kinex code-as-policy` practises one task into a program that does it by itself. See the [release notes](https://github.com/stacx-lab/kinex/releases/tag/v1.2.0).
 - **2026.11.04**: Kinex v1.1.0 is released! Devices now run as ROS 2 nodes, with ROS 2 Jazzy or Humble. See the [release notes](https://github.com/stacx-lab/kinex/releases/tag/v1.1.0).
 - **2026.10.15**: Kinex v1.0.0 is released! Visit the [project website](https://stacx-lab.github.io/kinex/).
 
