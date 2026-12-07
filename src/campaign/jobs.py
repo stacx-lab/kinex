@@ -1,15 +1,14 @@
-"""A campaign keeps everything in its workspace's .kinex/code-as-skill/:
-  campaign.json (as its last run started)  state.json  driver.log  driver.pid (its one driver)  curve.jsonl
-  libraries/V<n>/   published versions, never edited
-  trials/t<n>/      input.json claim.json result.json job.log, e<k>/ per episode, record/
-  principals/p<n>/  input.json claim.json result.json job.log, workspace/, record/
-  python/           the Kinex Python environment every child shares
+"""A campaign keeps everything in its workspace's .kinex/<mode>/, whatever it practises:
+  campaign.json (as its last run started)  state.json  driver.log  driver.pid (its one driver)
+  <jobs>/<prefix><n>/  input.json claim.json result.json job.log, and what the job keeps
+  python/              the Kinex Python environment every child shares
+and what its mode keeps beside these: the versions of what it makes, and its jobs by kind.
 
-A job is one detached process doing one trial or one principal session in a folder of
-its own: the driver writes input.json and starts it, claim.json names its process, and
-result.json, written once, marks it finished. A job without a result whose process is
-gone was abandoned. Jobs outlive the driver and share state with it only through files:
-a JSON file is either absent or complete, and a folder is reserved by creating it."""
+A job is one detached process doing one piece of work in a folder of its own: the driver
+writes input.json and starts it, claim.json names its process, and result.json, written
+once, marks it finished. A job without a result whose process is gone was abandoned. Jobs
+outlive the driver and share state with it only through files: a JSON file is either
+absent or complete, and a folder is reserved by creating it."""
 import json
 import os
 import shutil
@@ -23,14 +22,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-CAMPAIGN = Path(__file__).with_name("campaign.py")
+MAIN = Path(__file__).with_name("main.py")
 
 
-def campaign_layout(folder):
+def campaign_layout(folder, folders=(), jobs=()):
+    """A campaign's files in `folder`, named as its mode: `folders` are what the mode keeps there, `jobs` those of them
+    that hold its jobs."""
     root = Path(folder).resolve()
-    return SimpleNamespace(dir=root, config=root / "campaign.json", state=root / "state.json", log=root / "driver.log",
-                           curve=root / "curve.jsonl", pid=root / "driver.pid", libraries=root / "libraries",
-                           trials=root / "trials", principals=root / "principals", python=root / "python")
+    return SimpleNamespace(name=root.name, dir=root, config=root / "campaign.json", state=root / "state.json", log=root / "driver.log",
+                           pid=root / "driver.pid", python=root / "python", jobs=[root / name for name in jobs],
+                           **{name: root / name for name in (*folders, *jobs)})
 
 
 def now(at=None):
@@ -187,12 +188,17 @@ def reserve(folder, prefix):
             number += 1
 
 
-def start_job(folder, prefix, input):
-    """Opens a job folder and starts its process (campaign.py job) in a session of its own."""
+def all_jobs(layout):
+    """Every job of the campaign, whatever its kind."""
+    return [job for folder in layout.jobs for job in jobs_in(folder)]
+
+
+def start_job(layout, folder, prefix, input):
+    """Opens a job folder and starts its process (main.py <mode> job) in a session of its own."""
     dir = reserve(folder, prefix)
     write_json(dir / "input.json", input)
     with open(dir / "job.log", "a") as log:
-        child = subprocess.Popen([sys.executable, CAMPAIGN, "job", dir], start_new_session=True,
+        child = subprocess.Popen([sys.executable, MAIN, layout.name, "job", dir], start_new_session=True,
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log)
     _started.append(child)
     write_json(dir / "claim.json", {"pid": child.pid, "startedAt": now()})
@@ -217,7 +223,7 @@ def sessions(file):
 
 
 def usage(dir):
-    """Tokens and cost as Kinex recorded them in the job's sessions: its own and, for a principal, its helpers'."""
+    """Tokens and cost as Kinex recorded them in the job's sessions: its own and those of the helpers its session started."""
     total = {"input": 0, "output": 0, "cost": 0}
     for root, folders, files in os.walk(dir):
         folders[:] = [folder for folder in folders if folder != "workspace"]
@@ -234,3 +240,7 @@ def usage(dir):
 
 def finish_job(dir, result):
     write_json(dir / "result.json", {**result, "usage": usage(dir), "endedAt": now()})
+
+
+def cost(jobs):
+    return sum((job.result or {}).get("usage", {}).get("cost", 0) for job in jobs)

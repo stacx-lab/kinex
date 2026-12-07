@@ -12,15 +12,10 @@ import json
 import re
 import time
 
-from jobs import Job, jobs_in, last_line, now, read_json, seconds, start_job, write_json
+from driver import RETRIES, Driver, episodes, running, scored, success
+from jobs import jobs_in, last_line, now, read_json, seconds, start_job, write_json
 from library import schedule, versions
-from sandbox import containers_of, remove_containers
-from sim import recover_simulators
 
-# A task's trial that left no verdict (the simulator, the sandbox or the model API failed), and a failed principal
-# session, are retried this many times; trials after a doubling delay from RETRY_S. Each run of the driver retries
-# afresh: a stop or an outage does not use a task up.
-RETRIES, RETRY_S = 2, 60
 PRACTICE = re.compile(r"V\d+")
 BACKTEST = "back-"
 
@@ -31,22 +26,6 @@ def practice(trial):
 
 def backtest(trial):
     return trial.input["label"].startswith(BACKTEST)
-
-
-def running(job):
-    return job.state == "running"
-
-
-def scored(trial):
-    return bool(trial.result and trial.result["scored"])
-
-
-def success(trial):
-    return bool(trial.result and trial.result["success"])
-
-
-def episodes(trials):
-    return sum(len([episode for episode in trial.result["episodes"] if not episode.get("error")]) for trial in trials if scored(trial))
 
 
 def failed(job):
@@ -88,26 +67,11 @@ def seeds_for(campaign, task, start=0):
     return [seeds[(start + k) % len(seeds)] for k in range(campaign.episodes.perTrial)]
 
 
-class Driver:
-    def __init__(self, campaign, layout, state, gpus, sandbox, log, seen):
-        self.campaign, self.layout, self.state, self.gpus, self.sandbox, self.log = campaign, layout, state, gpus, sandbox, log
-        self.capacity = campaign.capacity or max(len(gpus), 1)
-        # When the last trial started, for the ramp; the jobs whose end has been logged; when this run of the driver
-        # started: the trials it retries are its own.
-        self.last_start, self.seen, self.started = 0, seen, now()
+class Controller(Driver):
+    SLOTS = "trials"
 
-    def report(self, jobs):
-        for job in jobs:
-            if running(job) or job.id in self.seen:
-                continue
-            self.seen.add(job.id)
-            # A killed job leaves its Docker child running: bubblewrap's dies with its parent, a container does not.
-            if job.state == "abandoned" and job.claim and self.sandbox == "docker":
-                remove_containers(containers_of(job.claim["pid"]))
-            outcome = "abandoned: its process is gone without a result" if job.state == "abandoned" else last_line(job.dir / "job.log")
-            self.log(f"{job.id} ended: {outcome}")
-        for outcome in recover_simulators(self.layout.trials, self.campaign.sim.command):
-            self.log(outcome)
+    def __init__(self, campaign, layout, state, *more):
+        super().__init__(campaign, layout, state or {"opened": [], "batch": 0}, *more)
 
     def cycle(self):
         """One pass of the loop: why the campaign is over, if it is, and when to come back sooner than a cycle."""
@@ -115,6 +79,7 @@ class Driver:
         policy = campaign.policy
         trials, principals = jobs_in(layout.trials), jobs_in(layout.principals)
         self.report(trials + principals)
+        self.waiting = False
         version = versions(layout.libraries)[-1]
         library = layout.libraries / version
         created = read_json(library / "manifest.json")["createdAt"]
@@ -159,24 +124,13 @@ class Driver:
 
         # Trials: practice with the newest version, and backtests.
         own = lambda task, label: [trial for trial in trials if trial.input["task"] == task and trial.input["label"] == label]
-        unscored = lambda task, label: [trial for trial in own(task, label) if not running(trial) and not scored(trial)
-                                        and (trial.claim or {}).get("startedAt", "") >= self.started]
+        # A task's trials under a label that left no verdict, and whether it may start another now.
+        unscored = lambda task, label: self.unscored(own(task, label))
+        due = lambda task, label: self.due(unscored(task, label))
         # A task's trials that took starting states of its own, practice and backtests, and the first state not taken yet: a
         # scored trial took the episodes it ran, a running one all of its own.
         taken = lambda task: [trial for trial in evidence if trial.input["task"] == task and (running(trial) or scored(trial))]
         start_of = lambda before: sum(len(trial.result["episodes"]) if scored(trial) else len(trial.input["seeds"]) for trial in before)
-        waiting = False
-
-        def due(task, label):
-            """Whether a task may start a trial under `label` now: not after RETRIES unscored ones, and not before its delay."""
-            nonlocal waiting
-            failures = unscored(task, label)
-            if len(failures) > RETRIES:
-                return False
-            ended = max([0] + [seconds((trial.result or {}).get("endedAt") or trial.claim["startedAt"]) for trial in failures])
-            ready = not failures or time.time() - ended >= RETRY_S * 2 ** (len(failures) - 1)
-            waiting = waiting or not ready
-            return ready
 
         wants = []
         for task in eligible:
@@ -186,29 +140,18 @@ class Driver:
                 continue
             before = taken(task)
             wants += [{"kind": "trial", "task": task, "label": version, "attempt": len(before) + k - counted + 1,
-                       "seeds": seeds_for(campaign, task, start_of(before) + (k - counted) * campaign.episodes.perTrial)}
-                      for k in range(counted, policy.maxAttempts)]
+                       "seeds": seeds_for(campaign, task, start_of(before) + (k - counted) * campaign.episodes.perTrial),
+                       "timeoutS": campaign.worker.timeoutS} for k in range(counted, policy.maxAttempts)]
         # A backtest: one episode with the global payload alone, on the task's next starting state.
         for task in [] if budget or distilling else testing:
             if any(running(trial) or scored(trial) for trial in own(task, back)) or not due(task, back):
                 continue
             before = taken(task)
             wants.append({"kind": "trial", "task": task, "label": back, "attempt": len(before) + 1,
-                          "seeds": seeds_for(campaign, task, start_of(before))[:1]})
+                          "seeds": seeds_for(campaign, task, start_of(before))[:1], "timeoutS": campaign.worker.timeoutS})
         wants.sort(key=lambda want: want["attempt"])
-        free = self.capacity - len([trial for trial in trials if running(trial)])
-        ramp = campaign.sim.rampS
-        while wants and free > 0 and time.time() - self.last_start >= ramp:
-            load = lambda gpu: len([trial for trial in trials if running(trial) and trial.input.get("gpu") == gpu])
-            gpu = min(self.gpus, key=load, default=None)
-            input = {**wants.pop(0), **({"gpu": gpu} if gpu else {}), "timeoutS": campaign.worker.timeoutS}
-            dir = start_job(layout.trials, "t", input)
-            trials.append(Job(dir.name, dir, input, None, None, "running"))
-            self.last_start = time.time()
-            free -= 1
-            log(f"{dir.name}: {input['task']} with {input['label']}, attempt {input['attempt']}{f', GPU {gpu}' if gpu else ''}")
-            if ramp:
-                break
+        soon = self.open(wants, trials, lambda input: (layout.trials, "t"),
+                         lambda input: f"{input['task']} with {input['label']}, attempt {input['attempt']}")
 
         # The principal, when every eligible task has reported under this version and no practice runs or waits to start.
         practising = (any(running(trial) and (practice(trial) or backtest(trial)) for trial in trials)
@@ -226,7 +169,7 @@ class Driver:
         def start(reason, retry_of=None):
             input = {"kind": "principal", "base": version, "trials": [trial.id for trial in evidence if scored(trial)],
                      "fresh": [trial.id for trial in fresh], **({"retryOf": retry_of} if retry_of else {})}
-            dir = start_job(layout.principals, "p", input)
+            dir = start_job(layout, layout.principals, "p", input)
             log(f"{dir.name}: principal on {len(input['trials'])} trials ({len(input['fresh'])} new) from {version}: {reason}")
             return True
 
@@ -240,12 +183,12 @@ class Driver:
 
         # curve.jsonl gains a point whenever the episodes or the tasks solved change.
         curve = {"episodes": episodes(evidence), "solved": len(solved)}
-        point = json.loads(last_line(layout.curve) or "{}")
+        point = json.loads(last_line(layout.dir / "curve.jsonl") or "{}")
         if {key: point.get(key) for key in curve} != curve:
-            with open(layout.curve, "a") as file:
+            with open(layout.dir / "curve.jsonl", "a") as file:
                 file.write(json.dumps({"at": now(), "version": version, **curve}) + "\n")
-        if any(map(running, trials)) or distilling or started or wants or waiting:
-            return None, ramp if wants and free > 0 else None
+        if any(map(running, trials)) or distilling or started or wants or self.waiting:
+            return None, soon
         why = (("every task passed its backtest" if policy.backtest else "every task solved") if not unsolved else "deadline reached" if late
                else "episode budget reached" if budget else "version budget reached" if maxed
                else f"stalled: nothing left to try for {', '.join(unsolved)} under {version}")

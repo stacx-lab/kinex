@@ -10,6 +10,7 @@
   "files": [
     "dist",
     "bin",
+    "src/campaign/*.py",
     "src/code-as-skill/*.py",
     "src/code-as-skill/*.txt",
     "assets",

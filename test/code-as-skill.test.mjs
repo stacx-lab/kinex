@@ -17,7 +17,7 @@ after(isolation.cleanup)
 process.env.PI_SUBAGENTS_TEMP_ROOT = path.join(isolation.root, 'subagents')
 // The campaign's own modules, run as Python: what the expression prints as JSON.
 const python = async expression => JSON.parse((await exec('python3', ['-c', `import json, config, controller, sandbox\nprint(json.dumps(${expression}))`],
-  { env: { ...process.env, PYTHONPATH: fileURLToPath(new URL('../src/code-as-skill', import.meta.url)) } })).stdout)
+  { env: { ...process.env, PYTHONPATH: ['../src/code-as-skill', '../src/campaign'].map(folder => fileURLToPath(new URL(folder, import.meta.url))).join(path.delimiter) } })).stdout)
 
 // Children run only in a sandbox. Where neither bubblewrap nor Docker can start one here, they run under a stand-in
 // bubblewrap that does not isolate them.

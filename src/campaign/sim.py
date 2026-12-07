@@ -50,21 +50,22 @@ def gpu_pool(gpus):
     return [line.strip() for line in listed.split("\n") if line.strip().isdigit()]
 
 
-def recover_simulators(trials, line):
-    """Stops the episodes whose trial died while its lease still names them; returns what happened to each."""
+def recover_simulators(folders, line):
+    """Stops the episodes whose job, in one of `folders`, died while its lease still names them; returns what happened to each."""
     outcomes = []
-    for trial in entries(trials):
-        lease_file = Path(trials) / trial / "simulator.json"
-        lease = read_json(lease_file)
-        if not lease or alive(lease["pid"]):
-            continue
-        # A lease that cannot be stopped now is kept, and tried again next cycle.
-        try:
-            kinex_sim(_command(line), "stop", lease["id"])
-            lease_file.unlink()
-            outcomes.append(f"stopped the simulator of {trial}: {lease['id']}")
-        except RuntimeError as error:
-            outcomes.append(f"could not stop the simulator of {trial} ({lease['id']}): {error}")
+    for folder in folders:
+        for job in entries(folder):
+            lease_file = Path(folder) / job / "simulator.json"
+            lease = read_json(lease_file)
+            if not lease or alive(lease["pid"]):
+                continue
+            # A lease that cannot be stopped now is kept, and tried again next cycle.
+            try:
+                kinex_sim(_command(line), "stop", lease["id"])
+                lease_file.unlink()
+                outcomes.append(f"stopped the simulator of {job}: {lease['id']}")
+            except RuntimeError as error:
+                outcomes.append(f"could not stop the simulator of {job} ({lease['id']}): {error}")
     return outcomes
 
 
@@ -80,9 +81,13 @@ def _instruction(description, task, headed=True):
     return "\n\n".join([stated.strip(), *more])
 
 
+# What an episode record says of the episode itself; anything else in it is a measure of the simulator's own.
+RECORDED = {"task", "seed", "step", "time_s", "reward", "success", "first_success_step", "done", "early_stop", "reason", "cause", "error", "episode"}
+
+
 class Sim:
     """One stepped, early-stopping episode on a ROS domain of its own, its workspace exported into `workspace`. The
-    trial's lease names the run until it is stopped, so the driver stops it if the trial dies first."""
+    job's lease names the run until it is stopped, so the driver stops it if the job dies first."""
 
     def __init__(self, line, task, seed, gpu, launch, lease, workspace):
         program, env = _command(line)
@@ -121,10 +126,15 @@ class Sim:
         kinex_sim(self.command, "stop", self.id)
         self.lease.unlink()
 
-    def judge(self):
+    def judge(self, measures=False):
+        """The simulator's verdict of the episode; with `measures`, also its world time, its reward and whatever else it
+        recorded of the episode under names of its own, such as a backend's count of collisions."""
         episode = kinex_sim(self.command, "judge", self.id)["episodes"][-1]
         # An episode the simulator ended on an error of its own has that error's first line as its cause.
         cause = episode.get("cause") or (next((part.strip() for part in (episode.get("error") or "").split("\n") if part.strip()), "")[:300]
                                          if episode.get("reason") == "error" else None)
         verdict = {"success": episode.get("success", False), "steps": episode.get("step"), "reason": episode.get("reason"), "cause": cause}
+        if measures:
+            more = {name: value for name, value in episode.items() if name not in RECORDED}
+            verdict |= {"worldS": episode.get("time_s"), "reward": episode.get("reward"), "measures": more or None}
         return {key: value for key, value in verdict.items() if value is not None and value != ""}

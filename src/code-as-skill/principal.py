@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from controller import standing
-from jobs import CAMPAIGN, copy, finish_job, jobs_in, now, raise_if_stopped, read_json, write_json
+from jobs import MAIN, copy, finish_job, jobs_in, now, raise_if_stopped, read_json, write_json
 from library import NOT_CACHE, check, memory, publish
 from sandbox import PYTHON, package, sandbox_of
 from session import run_session
@@ -94,7 +94,7 @@ def write_reference(folder, trials, tasks, python):
         for part in ("workspace.yaml", "devices"):
             copy(rig / part, folder / "workspace" / part, NOT_CACHE)
     (folder / "tasks.json").write_text(json.dumps(tasks, indent=2) + "\n")
-    gate = " ".join(map(shlex.quote, [PYTHON, str(CAMPAIGN), "check", "library", "--tasks", "reference/tasks.json", "--python", str(python)]))
+    gate = " ".join(map(shlex.quote, [PYTHON, str(MAIN), "code-as-skill", "check", "library", "--tasks", "reference/tasks.json", "--python", str(python)]))
     (folder / "check").write_text(f'#!/bin/sh\ncd "$(dirname "$0")/.." && exec {gate}\n')
     (folder / "check").chmod(0o755)
     (folder / "INDEX.md").write_text(REFERENCE)
@@ -125,8 +125,8 @@ def _run(campaign, layout, dir, input):
     _prepare(campaign, layout, workspace, input, trials)
     sandbox = sandbox_of(layout.python)
     deadline = time.time() + campaign.principal.hours * 3600
-    turn = lambda prompt, resume: run_session("principal", campaign.principal, workspace, dir / "record", prompt, deadline + GRACE_S,
-                                              sandbox, layout.python, resume)
+    turn = lambda prompt, resume: run_session(campaign.principal, workspace, dir / "record", prompt, deadline + GRACE_S,
+                                              sandbox, layout.python, resume, helpers=True)
     ended = turn(fill(f"{FRAME.strip()}\n\n{RULES.strip()}", {
         "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS), "HELPERS": str(campaign.principal.helpers),
         # Named with its base too: a library inherited from another campaign may hold rows of a principal of the same id.
