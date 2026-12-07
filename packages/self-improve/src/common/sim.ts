@@ -5,7 +5,13 @@ import { promisify } from "node:util"
 // close it and read the simulator's own verdict. kinex-sim is called as the
 // command a user runs by hand; it is not imported.
 export interface Task { id: string; robot: string }
-export interface Verdict { success: boolean; steps?: number; worldS?: number; reason?: string; cause?: string; seed?: number }
+export interface Verdict {
+  success: boolean; steps?: number; worldS?: number; reason?: string; cause?: string; seed?: number
+  /** The simulator's own reward at the end, where it gives one. */
+  reward?: number
+  /** What else the simulator recorded of the episode, such as a backend's measures: its own names and values. */
+  measures?: Record<string, unknown>
+}
 /** What a worker is told to do, and where it was found: the simulator's own words, or the task's name when it gave none. */
 export interface Instruction { text: string; source: "simulator" | "task name" }
 export interface Sim { run: string; instruction: Instruction; close(): Promise<Verdict> }
@@ -27,17 +33,23 @@ export function commandLine(command: string): { file: string; first: string[]; e
   return { file, first, env: Object.fromEntries(words.slice(0, set < 0 ? words.length : set).map(word => [word.slice(0, word.indexOf("=")), word.slice(word.indexOf("=") + 1)])) }
 }
 
-/** One episode as `kinex-sim judge` reports it. */
-interface Judged { success?: boolean; step?: number; time_s?: number; reason?: string; cause?: string; error?: string; seed?: number }
+/** One episode as `kinex-sim judge` reports it, with whatever else the simulator recorded of it. */
+interface Judged { success?: boolean; step?: number; time_s?: number; reward?: number; reason?: string; cause?: string; error?: string; seed?: number; [name: string]: unknown }
+
+// What an episode record says of the episode itself; anything else in it is a measure of the simulator's own.
+const RECORDED = new Set(["task", "seed", "step", "time_s", "reward", "success", "first_success_step", "done", "early_stop", "reason", "cause", "error", "episode"])
 
 /**
  * The verdict of a judged episode. One the simulator ended on an error of its own (reason "error") has the
  * error's first line as its cause: the record says what stopped the episode, which may be no fault of the task's.
+ * The simulator's reward is kept, and the rest of the record as its measures.
  */
 export function verdict(episode: Judged): Verdict {
   const failed = episode.reason === "error" ? episode.error?.split("\n").map(line => line.trim()).find(Boolean)?.slice(0, 300) : undefined
   const cause = episode.cause ?? failed
-  return { success: episode.success === true, steps: episode.step, worldS: episode.time_s, reason: episode.reason, ...(cause ? { cause } : {}), seed: episode.seed }
+  const measures = Object.fromEntries(Object.entries(episode).filter(([name]) => !RECORDED.has(name)))
+  return { success: episode.success === true, steps: episode.step, worldS: episode.time_s, reason: episode.reason, ...(cause ? { cause } : {}), seed: episode.seed,
+    ...(typeof episode.reward === "number" ? { reward: episode.reward } : {}), ...(Object.keys(measures).length ? { measures } : {}) }
 }
 
 // What every trial's launch is given by the method, and the seed, which the plan has a name for: a plan's own launch options may not set them.

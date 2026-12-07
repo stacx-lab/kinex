@@ -108,7 +108,12 @@ rate or leave it out when it is not needed. See
 | `/code-as-skill drive [run]`            | Continue a saved run.                                   |
 | `/code-as-skill drive --plan <file>`      | Start a new run from a JSON plan. |
 | `/code-as-skill stop`                    | End a run's running trials and distillations.                                |
-| `/code-as-policy`                        | Not implemented yet: practise one task over seeds and layouts into a program. |
+| `/code-as-policy <task to practise>`     | Plan a run that improves one program for a task over seeds; it starts once you approve. |
+| `/code-as-policy status [run]`           | Show the candidates in rank, with every practice and evaluation.             |
+| `/code-as-policy install [candidate] [run]` | Copy the run's best program, or a named candidate, into this workspace.   |
+| `/code-as-policy drive [run]`            | Continue a saved run.                                                        |
+| `/code-as-policy drive --plan <file>`    | Start a new run from a JSON plan.                                            |
+| `/code-as-policy stop`                   | End a run's running practices and evaluations.                               |
 
 Approving a plan moves Kinex from `ask` to `auto` mode: trials and distillations
 run under the driver, each in a

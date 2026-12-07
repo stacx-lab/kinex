@@ -8,8 +8,8 @@ of its own:
   programs and a short brief, so that later workers, and tasks never practised,
   start from what earlier ones learned. A library adds nothing Kinex cannot
   already discover.
-- `/code-as-policy` is a skeleton so far: it will practise one task over seeds and
-  layouts until a program does it, and return that program.
+- `/code-as-policy` practises one task over a few seeds until one program does
+  it by itself, and returns that program.
 
 Success counts show whether what a run made helps; they are not benchmark
 results. The [self-improve README](../packages/self-improve/README.md) has the
@@ -77,6 +77,46 @@ stops before copying when a name already exists. Trial workspaces are prepared
 by the same copy, so a worker sees a library exactly as a user who installed it.
 An installed brief is a context section of every session in that workspace;
 installing or editing it never changes the stable prompt.
+
+## code-as-policy
+
+A run makes one program, `.kinex/programs/policy.py`, which `exec` runs by file
+with no arguments from the start of a fresh episode. A candidate `C<n>` is such a
+program with the `lib/`, `skills/` and `memos/` beside it, copied whole from what a
+worker left and never edited; `C0` is what the workspace the run was planned in
+already keeps. A worker that leaves the program and its code as they were makes
+none, and a candidate whose program is missing or does not compile is kept and
+never run.
+
+The plan names one task, the seeds every program is run on, held-out seeds, the
+rounds, the workers a round and the jobs at a time; a seed that is both is not
+held out. The driver runs two kinds of job, each in a fresh episode in a sandbox:
+
+- A practice is one worker, a headless Kinex with the round's base candidate
+  installed, on one of the plan's seeds, taken in turn over slots and rounds. Its
+  prompt is the task description `kinex-sim describe` gives, how programs are
+  ranked, and that the episode cannot be started again; how the base did is in
+  `.kinex/memos/evaluations.md`, with every collision's time and pair of bodies
+  where the simulator records them.
+- An evaluation is a headless Kinex sent one direct command,
+  `/exec --timeout <evaluateTimeoutS> .kinex/programs/policy.py`; it calls no model.
+  Its episode is judged by the simulator alone: its verdict, its reward and
+  whatever else its episode record holds, kept as `measures`.
+
+A round is its practices, then every new candidate's program on every seed. Every
+candidate that can be run is run on every seed before the next round's workers
+start from the best. An episode is passed when the task is done and the
+simulator's `collisions` measure is 0 (a simulator that counts none leaves success
+to decide); programs are ranked by passes, then successes, the simulator's
+reward, fewer collisions and the mean world time of the successful episodes.
+After the last round the best program is run on the held-out seeds, which chose
+nothing. A practice or an evaluation that did not run is started again up to
+twice; a round none of whose practices ran ends the run.
+
+The run is kept under `.kinex/self-improve/code-as-policy/runs/<run>/`:
+`candidates/`, `rounds/` (each round's base and each worker's seed),
+`practices/`, `evaluations/` and `drive.log`. `install` copies the best
+candidate, or the one named, into the workspace, replacing what has the same name.
 
 ## Isolation and boundaries
 

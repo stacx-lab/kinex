@@ -39,11 +39,11 @@ test('a session has the tools only while it plans or schedules a run, and a run 
     ask: async request => { asked.push(request); if (!approve) throw new PermissionDeniedError(request.permission) } })
   assert.deepEqual(await names(), [])
   assert.throws(() => call('skill_next', {}), /unknown self-improve tool/)
-  // Each strategy is a command of its own; code-as-policy is a skeleton so far.
+  // Each strategy is a command of its own.
   assert.deepEqual(session.commands.map(command => command.name), ['code-as-skill', 'code-as-policy'])
   const [improve, policy] = session.commands
-  await assert.rejects(policy.execute('the press task over ten layouts', command), /\/code-as-policy is not implemented yet/)
-  assert.equal(current(), undefined, 'a strategy that cannot plan schedules nothing')
+  await assert.rejects(policy.execute('', command), /Usage: \/code-as-policy <task to practise> \| status \[run\] \| install \[candidate\] \[run\] \| drive \[run\] \| drive --plan <file> \| stop/)
+  assert.equal(current(), undefined, 'a command that was refused schedules nothing')
   await assert.rejects(improve.execute('', command), /Usage: \/code-as-skill/)
   await assert.rejects(improve.execute('stop now', command), /Usage: \/code-as-skill/)
   assert.deepEqual(await improve.execute('stop', command), { kind: 'output', text: 'No code-as-skill run is scheduled in this Kinex.' })
@@ -63,6 +63,27 @@ test('a session has the tools only while it plans or schedules a run, and a run 
   assert.equal(asked.at(-1).permission, 'unattended')
   assert.equal(current().root, undefined)
   await improve.execute('stop', command)
+
+  // code-as-policy is planned the same way: one task and its seeds, in a file the user approves.
+  const practising = await policy.execute('the press task, two rounds', command)
+  assert.equal(practising.kind, 'workflow')
+  assert.match(practising.prompt, /^The user asks for a code-as-policy run: the press task, two rounds\n[^]*`kinex-sim tasks list --json`[^]*policy_plan/)
+  assert.deepEqual(await names(), ['policy_plan'])
+  await writeFile(path.join(directory, 'policy.json'), JSON.stringify({ task: 'sim/press-button', seeds: [0, 1], holdout: [1, 9], rounds: 2, workers: 2, parallel: 2,
+    command: kinexSim, launch: ['--split', 'target'] }))
+  await assert.rejects(call('policy_plan', { file: 'policy.json' }, false), PermissionDeniedError)
+  // The plan is shown in sections; a held-out seed that is also a plan seed is not held out.
+  const shown = asked.at(-1).description
+  assert.match(shown, /^code-as-policy plan [^\n]*policy\.json: sim\/press-button on robot sim\/arm\n  Every program is run on 2 seeds: 0, 1\n  The best program is run at the end on 1 held-out seed: 9\n/)
+  assert.ok(shown.includes('  start  kinex-sim launch sim/press-button --execution-mode stepped --early-stop --detach --seed <seed> --split target\n'))
+  assert.match(shown, /An evaluation: \/exec --timeout 1800 \.kinex\/programs\/policy\.py by itself; no model is called\./)
+  assert.equal(current().root, undefined)
+  // What makes an episode an episode is not the plan's to change.
+  await writeFile(path.join(directory, 'fixed.json'), JSON.stringify({ task: 'sim/press-button', seeds: [0], rounds: 1, workers: 1, parallel: 1, command: kinexSim, launch: ['--seed', '3'] }))
+  const fixed = await call('policy_plan', { file: 'fixed.json' })
+  assert.deepEqual([fixed.isError, /--seed is not a launch option of a plan/.test(fixed.output)], [true, true])
+  assert.deepEqual(await policy.execute('stop', command), { kind: 'output', text: 'No code-as-policy run is scheduled in this Kinex.' })
+  assert.deepEqual(await names(), [])
 })
 
 test('an installed brief is a context section of each session, never an instruction', async t => {

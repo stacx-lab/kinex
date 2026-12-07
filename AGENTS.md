@@ -17,7 +17,8 @@ Design history and progress belong in git.
 - `packages/self-improve` owns the self-improvement strategies, each a command:
   `/code-as-skill` (planning a run with the user, the scheduler in code, practice,
   distillation and backtesting, library versions, and installing one)
-  and `/code-as-policy`, a skeleton so far. `src/common/` holds what every strategy
+  and `/code-as-policy` (rounds of practices and evaluations of one program over
+  seeds, driven in code, candidates, and installing the best). `src/common/` holds what every strategy
   shares and imports no strategy; `src/strategies/<name>/` holds each strategy's
   own. It reaches simulators only through the kinex-sim
   command, core only through package exports and distiller delegation through the

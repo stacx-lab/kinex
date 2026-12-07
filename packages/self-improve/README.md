@@ -44,5 +44,38 @@ A run defaults to the newest in the current workspace. Under
 `libraries/L<n>/` and `drive.log`. The library's `payload/` ships to workers and
 `memory/` stays with the distiller.
 
+## code-as-policy
+
+`/code-as-policy <task to practise>` plans a run that improves one program,
+`.kinex/programs/policy.py`, until it does the task by itself. The planning session writes a
+plan file for approval; `/code-as-policy drive --plan policy.json` starts one directly.
+
+```json
+{
+  "task": "baton-mujoco/xarm-two-bin-8-washers",
+  "seeds": [0, 1, 2, 3],
+  "holdout": [10, 11],
+  "rounds": 3,
+  "workers": 2,
+  "parallel": 2
+}
+```
+
+`task`, `seeds`, `rounds`, `workers` and `parallel` are required. Optional fields are
+`holdout`, `command`, `launch`, `practiceTimeoutS` (3600) and `evaluateTimeoutS` (1800).
+Each round's workers start from the best program so far, each in an episode of its own;
+then every new program is run by itself on every seed with no model, and the simulator's
+verdicts and measures rank them. After the last round the best is run on the held-out seeds.
+
+| Command | Effect |
+| --- | --- |
+| `/code-as-policy status [run]` | Show the candidates in rank, with every practice and evaluation. |
+| `/code-as-policy drive [run]` | Continue a run using its saved configuration and results. |
+| `/code-as-policy stop` | Stop the current run's jobs. |
+| `/code-as-policy install [candidate] [run]` | Install the best program, or the candidate named, into this workspace. |
+
+Under `.kinex/self-improve/code-as-policy/runs/<run>/`, inspect `config.json`,
+`candidates/C<n>/`, `rounds/`, `practices/<id>/`, `evaluations/<id>/` and `drive.log`.
+
 See [self-improvement](../../docs/self-improve.md) for execution, isolation and publication.
 Run `npm run test:self-improve` from the repository root for the package tests.

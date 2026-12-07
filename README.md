@@ -132,8 +132,10 @@ round of practice, publishes a distilled library, then tests that version on the
 that succeeded in practice. Tasks retire after passing every test seed in a round.
 A run is kept in the workspace, under `.kinex/self-improve/code-as-skill/runs/`,
 and `install` copies a version into the current workspace's `.kinex/`.
-`/code-as-policy`, which is to practise one task over seeds and layouts until a
-program does it, is not implemented yet. See
+`/code-as-policy` practises one task over a few seeds until one program,
+`.kinex/programs/policy.py`, does it by itself: each round's workers improve the
+best program so far, every new program is run by itself on every seed, and the
+simulator's verdicts rank them. `install` copies the best into the workspace. See
 [self-improve](packages/self-improve/README.md) for the files and limits.
 
 ### Real-world robots
