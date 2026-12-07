@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -15,7 +15,7 @@ const kinexSim = fileURLToPath(new URL('./fixtures/kinex-sim.mjs', import.meta.u
 const isolation = await isolate()
 after(isolation.cleanup)
 // The campaign's own modules, run as Python: what the expression prints as JSON.
-const python = campaignPython('code-as-policy', 'config, controller, programs, types')
+const python = campaignPython('code-as-policy', 'config, controller, programs, sandbox, types')
 await campaignSandbox()
 
 const KEPT = '.kinex/code-as-policy'
@@ -69,6 +69,21 @@ test('campaign.json takes its defaults, keeps a seed out of the held-out ones, a
   await assert.rejects(python(`config.parse({${minimal}, 'episodes': {'seeds': []}, 'policy': {'rounds': 0}})`), /episodes\.seeds: must be a non-empty list of non-negative integers\npolicy\.rounds: must be a positive integer/)
   // A round's workers practise on the campaign's seeds in turn.
   assert.deepEqual(await python('[controller.practice_seed([0, 1, 2], round, worker) for round in (1, 2) for worker in (1, 2)]'), [0, 1, 1, 2])
+})
+
+
+test('a child sees the shared Python with the interpreter it links to, wherever that is installed', async () => {
+  // A program is run by Kinex's Python, which a child reads and cannot build: a uv environment links into an installation.
+  const dir = await mkdtemp(path.join(isolation.root, 'python-'))
+  const [installed, shared] = [path.join(dir, 'installed'), path.join(dir, 'shared')]
+  await mkdir(path.join(installed, 'bin'), { recursive: true })
+  await mkdir(path.join(shared, '.venv/bin'), { recursive: true })
+  await writeFile(path.join(installed, 'bin/python3.12'), '')
+  await symlink(path.join(installed, 'bin/python3.12'), path.join(shared, '.venv/bin/python3'))
+  const readonly = argv => argv.flatMap((word, at) => word === '--ro-bind' ? [argv[at + 1]] : [])
+  const seen = readonly(await python(`sandbox.sandboxed('bwrap', ['true'], '/', [], ${JSON.stringify(shared)})`))
+  assert.ok(seen.includes(shared) && seen.includes(installed), seen.join(' '))
+  assert.ok(!readonly(await python(`sandbox.sandboxed('bwrap', ['true'], '/', [], ${JSON.stringify(installed)})`)).includes(dir))
 })
 
 test('programs are ranked by passes, then successes, reward, fewer collisions and less world time, each seed by its latest judged episode', async () => {

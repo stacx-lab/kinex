@@ -51,6 +51,13 @@ def _kinex_root():
     return real[:installed] if installed > 0 else os.path.dirname(os.path.dirname(real))
 
 
+def _interpreter(python):
+    """A uv environment links to the interpreter it was made from, which may be installed anywhere: that installation.
+    A ROS environment holds its own."""
+    link = os.path.join(python, ".venv", "bin", "python3") if python else None
+    return os.path.dirname(os.path.dirname(os.path.realpath(link))) if link and os.path.exists(link) else None
+
+
 def _binds(python, folders):
     agent, state = CONFIG / "agent", DATA / "agent"
     # The credentials live in the data folder's agent folder behind a link from the configuration's; Pi locks them
@@ -61,7 +68,7 @@ def _binds(python, folders):
     for folder in private:
         folder.mkdir(parents=True, exist_ok=True)
     readonly = []
-    for target in (os.path.dirname(os.path.dirname(os.path.realpath(NODE))), _kinex_root(), sys.base_prefix, python, CONFIG):
+    for target in (os.path.dirname(os.path.dirname(os.path.realpath(NODE))), _kinex_root(), sys.base_prefix, python, _interpreter(python), CONFIG):
         # Docker refuses a second mount of one folder; one inside a read-only folder already shows.
         if target and os.path.exists(target) and not any(str(target) == bound or str(target).startswith(bound + "/") for bound in folders + readonly):
             readonly.append(str(target))

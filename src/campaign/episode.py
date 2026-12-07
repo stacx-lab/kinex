@@ -28,8 +28,9 @@ def share_python(python, workspace):
 
 
 def prepare_python(layout, workspace):
-    """kinex-sim's workspaces use a ROS provider, whose build is not safe to run twice at once in one folder and is
-    read-only in a child's sandbox: a job has Kinex build it before its child starts, taking turns with the other jobs."""
+    """The shared Python is read-only in a child's sandbox, so the child cannot build it on first use as Kinex does,
+    and a build is not safe to run twice at once in one folder: a job has Kinex build it before its child starts,
+    taking turns with the other jobs. Once built, the others find it present."""
     folder = os.open(layout.python, os.O_RDONLY)
     try:
         while True:

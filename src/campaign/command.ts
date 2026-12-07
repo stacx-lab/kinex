@@ -27,8 +27,9 @@ export async function runCampaignCommand(args: string[]): Promise<boolean> {
 }
 
 // A job has the Kinex Python its workspace links to built before its child starts, which
-// sees it read-only. The settings are the ones the child reads in its sandbox: the global
-// configuration's and its own workspace's, not those of the campaign's workspace above it on the host.
+// sees it read-only and so can never build it on first use, whatever provides it. The
+// settings are the ones the child reads in its sandbox: the global configuration's and its
+// own workspace's, not those of the campaign's workspace above it on the host.
 async function preparePython(workspace: string): Promise<void> {
   // From the filesystem's root, discovery finds only the global configuration.
   const global = await loadRawConfig(path.parse(workspace).root)
@@ -39,6 +40,6 @@ async function preparePython(workspace: string): Promise<void> {
   process.once("SIGTERM", () => stopping.abort(new Error("The job was stopped")))
   await inScope(createScope({ settings }), async () => {
     const environment = await pythonEnvironment(workspace)
-    if (environment.distro && !environment.present) await pythonRuntime(workspace, undefined, stopping.signal)
+    if (!environment.present) await pythonRuntime(workspace, undefined, stopping.signal)
   })
 }

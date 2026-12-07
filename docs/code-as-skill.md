@@ -157,7 +157,8 @@ never change.
 
 Children run only in a sandbox built from an empty root: bubblewrap's, or a
 Docker container's where bubblewrap cannot run. A child sees the system, Node,
-Python, Kinex, the campaign's shared Python environment (read-only) and Kinex's
+Python, Kinex, the campaign's shared Python environment with the interpreter it
+links to (read-only, so a job builds it before its child starts) and Kinex's
 configuration, and writes its workspace and record. Its Pi sessions and the
 missions pi-subagents keeps for a principal's helpers are its own, empty when it
 starts, so no session reads another's. kinex-sim runs outside, in
