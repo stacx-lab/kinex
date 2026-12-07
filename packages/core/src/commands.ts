@@ -18,10 +18,10 @@ export const roboticsCommands = [
   { name: "stop", description: "Stop actuators", arguments: "[device]", kind: "operation" },
   { name: "record", description: "Capture observations", arguments: "start|snap|stop|status [--verbose] ...", kind: "operation" },
   { name: "lib", description: "Browse the function library", arguments: "[module[.function]]", kind: "operation" },
-  { name: "exec", description: "Run a saved program", arguments: "<file.py> [name=value ...|{json}]", kind: "operation" },
+  { name: "exec", description: "Run a saved program", arguments: "[--timeout <seconds>] <file.py> [name=value ...|{json}]", kind: "operation" },
   { name: "visualize", description: "Draw the flow chart of a program or lib function", arguments: "<file.py[:function]|module.function> [output.html]", kind: "operation" },
 ] as const
-const execUsage = "Usage: /exec <file.py> [name=value ...|{json}]"
+const execUsage = "Usage: /exec [--timeout <seconds>] <file.py> [name=value ...|{json}]"
 
 export type RoboticsCommand = typeof roboticsCommands[number]["name"]
 export type CommandResult = { kind: "output"; text: string; isError?: boolean; attachments?: Attachment[] } | { kind: "workflow"; prompt: string }
@@ -68,13 +68,17 @@ export async function executeRoboticsCommand(runtime: KinexRuntime, name: Roboti
     return output(formatJSON(await runtime.operation(() => libNode(runtime.directory, tokens[0]))))
   }
   if (name === "exec") {
-    const [, file, rest = ""] = /^\s*(\S+)\s*([\s\S]*)$/.exec(args) ?? []
+    // --timeout <seconds> before the file gives the program more than the tool's default wall time.
+    const [, limit, named] = /^\s*--timeout(?:\s+|=)(\S+)\s*([\s\S]*)$/.exec(args) ?? []
+    const timeout = limit === undefined ? undefined : Number(limit)
+    if (timeout !== undefined && !(timeout > 0)) throw new Error(execUsage)
+    const [, file, rest = ""] = /^\s*(\S+)\s*([\s\S]*)$/.exec(limit === undefined ? args : named ?? "") ?? []
     if (!file) throw new Error(execUsage)
     // A program started as the session opens waits for the loaded devices that are still
     // connecting; one that fails to connect is the program's to report.
     await abortable(Promise.allSettled((await runtime.devices.warmLoaded()).map(activation => activation.ready)), context.signal)
     // The user's command is its own approval; cleanup and /stop still apply.
-    const result = await runtime.tools.call("exec", { file, args: execArguments(rest) }, { sessionID: context.sessionID, signal: context.signal, ask: async () => {} })
+    const result = await runtime.tools.call("exec", { file, args: execArguments(rest), ...(timeout === undefined ? {} : { timeout_s: timeout }) }, { sessionID: context.sessionID, signal: context.signal, ask: async () => {} })
     return { kind: "output", text: result.output, isError: result.isError, attachments: result.attachments }
   }
   if (name === "visualize") {
