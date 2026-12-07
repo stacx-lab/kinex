@@ -15,6 +15,9 @@ kinex code-as-skill run campaign.json   the driver
 
 No other Kinex session gains a tool, command or context from it.
 
+[`kinex code-as-policy`](code-as-policy.md) is a campaign of the same kind, for one
+task and one program.
+
 The command is a Python program (Python 3.10 or later, standard library only):
 `src/campaign/main.py` with its sibling modules, which hold what every
 self-improvement campaign does, and `src/code-as-skill/` with what only this one

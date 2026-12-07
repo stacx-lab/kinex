@@ -121,6 +121,7 @@ rate or leave it out when it is not needed. See
 | `kinex update --extensions`                  | Update installed packages, preserving pins.  |
 | `kinex update --all`                         | Update both Kinex and installed packages.    |
 | `kinex code-as-skill run campaign.json`      | Practise sim tasks into a skill library.     |
+| `kinex code-as-policy run campaign.json`     | Practise one sim task into one program.      |
 
 Prompts run in order; piped input is prepended to the first prompt. Use `--` before
 prompts beginning with a dash. `kinex run` and `-p` are aliases for `--print`.
@@ -138,6 +139,10 @@ kinex -p --record "left_arm=10 head_camera=2" \
 workspace's `.kinex/code-as-skill/`; `status`, `stop`, `install` and `check` inspect
 it, stop it, install a library version into the workspace and gate a library. See
 [self-improvement](code-as-skill.md).
+`kinex code-as-policy run` is the same kind of loop for one task and one program,
+kept in `.kinex/code-as-policy/`; `status`, `stop` and `install P<n>` inspect it,
+stop it and install a program into the workspace. See
+[self-improvement of one program](code-as-policy.md).
 
 See [device contracts](devices.md), [recording](agent-integration.md#recording) and
 [setup and calibration](setup.md) for the underlying contracts.

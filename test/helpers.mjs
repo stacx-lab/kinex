@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 
 export async function isolate() {
   const root = await mkdtemp(path.join(tmpdir(), 'kinex-sdk-'))
@@ -68,4 +71,18 @@ export async function seed(core, name = 'sensor', { preparePython = true } = {})
   if (preparePython) await protocolFramePython(core)
   await core.profiles.writeManifest({ identity: { id: 'test', name: 'Test', kind: 'arm' } })
   await protocolDevice(core, path.dirname(path.dirname((await core.python.status()).project)), name)
+}
+
+// A campaign mode's own modules (src/<mode> with src/campaign), run as Python: what the expression prints as JSON.
+export function campaignPython(mode, modules) {
+  const folders = [`../src/${mode}`, '../src/campaign'].map(folder => fileURLToPath(new URL(folder, import.meta.url)))
+  return async expression => JSON.parse((await promisify(execFile)('python3', ['-c', `import json, ${modules}\nprint(json.dumps(${expression}))`],
+    { env: { ...process.env, PYTHONPATH: folders.join(path.delimiter) } })).stdout)
+}
+
+// A campaign's children run only in a sandbox. Where neither bubblewrap nor Docker can start one here, they run under a
+// stand-in bubblewrap that does not isolate them.
+export async function campaignSandbox() {
+  const sandboxed = await campaignPython('code-as-skill', 'sandbox')('sandbox.sandbox_of(None)').then(() => true, () => false)
+  if (!sandboxed) process.env.PATH = [fileURLToPath(new URL('./fixtures/sandbox', import.meta.url)), process.env.PATH].join(path.delimiter)
 }

@@ -16,6 +16,12 @@ Design history and progress belong in git.
   runtime resources through package exports.
 - `src` composes standalone with published Pi SDKs; `src/integration` owns its
   product policy. Do not fork/reimplement providers, coding tools, loops or TUI.
+- `src/campaign` owns what every self-improvement campaign does: the driver and its
+  lock, detached jobs, the sandbox, simulator episodes, sessions and versioned
+  stores. A mode (`src/code-as-skill`, `src/code-as-policy`) holds only what it
+  makes, what its loop wants each cycle, its prompts and how its artifact is checked
+  and installed, behind `mode.py`. Do not copy between modes: what two share moves
+  to `src/campaign`.
 - Plugins for Pi, Claude Code and Codex live in the separate `../kinex-plugins`
   project. Standalone owns its Pi integration in `src/integration`; do not import
   plugin packages or constrain standalone SDK upgrades to plugin compatibility.
