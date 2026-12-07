@@ -4,66 +4,46 @@
 </p>
 
 <p align="center">
-  <strong>Kinex</strong> is an open-source robotics harness for coding agents. It decomposes a robot into ROS 2 devices, with simulators and neural models as devices too; the agent composes them by writing and running asynchronous Python programs, guided by skills.
+  <strong>Kinex</strong> is an open-source robotics harness for coding agents.
 </p>
 
 <p align="center">
   <a href="https://github.com/stacx-lab/kinex/releases"><img src="https://img.shields.io/github/v/release/stacx-lab/kinex?style=for-the-badge&amp;label=release&amp;color=6159D6&amp;labelColor=17171C" alt="Latest release"></a>
-  <a href="https://kinex-agent.org/"><img src="https://img.shields.io/badge/website-kinex--agent.org-6159D6?style=for-the-badge&amp;labelColor=17171C" alt="Project website"></a>
   <a href="https://kinex-agent.org/docs/"><img src="https://img.shields.io/badge/docs-get%20started-1F77BD?style=for-the-badge&amp;labelColor=17171C" alt="Read the documentation"></a>
-  <a href="https://huggingface.co/spaces/stacx-lab/kinex-benchmark"><img src="https://img.shields.io/badge/benchmark-every%20episode-B06A0C?style=for-the-badge&amp;labelColor=17171C" alt="Benchmark: every episode, recording and trace"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-118462?style=for-the-badge&amp;labelColor=17171C" alt="License: Apache 2.0"></a>
 </p>
 
 <p align="center">
-  <a href="#how-it-works">How it works</a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="#environments">Environments</a> ·
-  <a href="#results">Results</a> ·
-  <a href="#self-improvement">Self-improvement</a> ·
-  <a href="#ecosystem">Ecosystem</a> ·
-  <a href="#contributing">Contributing</a> ·
-  <a href="https://kinex-agent.org/docs/">Documentation</a>
+  <a href="https://kinex-agent.org/">Website</a> ·
+  <a href="https://kinex-agent.org/docs/">Documentation</a> ·
+  <a href="https://huggingface.co/spaces/stacx-lab/kinex-benchmark">Benchmark</a>
 </p>
 
 ## What's New
 
-- **2026.12.07**: Kinex v1.2.0 is released! Kinex now improves itself in simulation: `kinex code-as-skill` practises tasks into a library of Python tools and Markdown skills, and `kinex code-as-policy` practises one task into a program that does it by itself. See the [release notes](https://github.com/stacx-lab/kinex/releases/tag/v1.2.0).
-- **2026.11.04**: Kinex v1.1.0 is released! Devices now run as ROS 2 nodes, with ROS 2 Jazzy or Humble. See the [release notes](https://github.com/stacx-lab/kinex/releases/tag/v1.1.0).
-- **2026.10.15**: Kinex v1.0.0 is released! Visit the [project website](https://kinex-agent.org/).
+- **2026.12.07**: Kinex v1.2.0 is released, with [self-improvement](#self-improvement) in simulation. See the [release notes](https://github.com/stacx-lab/kinex/releases/tag/v1.2.0).
+- **2026.11.04**: Kinex v1.1.0 is released: devices run as ROS 2 nodes. See the [release notes](https://github.com/stacx-lab/kinex/releases/tag/v1.1.0).
+- **2026.10.15**: Kinex v1.0.0 is released. Visit the [website](https://kinex-agent.org/).
 
 ## How it works
 
-Three layers let a coding agent program any robot. **Devices** decompose it:
-hardware, simulators and neural models each become a typed ROS 2 interface.
-**Asynchronous Python programs**, which the agent runs with `exec`, compose
-those devices into whatever the task needs. **Skills** in Markdown are loaded
-when a task calls for know-how. Nothing is tied to one task or one robot.
+Three layers let a coding agent program any robot:
+
+- **Devices** decompose the robot: each arm, camera, base or neural model is a
+  typed ROS 2 interface.
+- **Programs** compose them: asynchronous Python the agent runs with `exec`,
+  awaiting several devices at once.
+- **Skills** are Markdown know-how, loaded when a task calls for it.
 
 <p align="center">
   <img src="assets/architecture-day.svg#gh-light-mode-only" alt="Kinex architecture: a coding agent loads skills, runs asynchronous Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models." width="100%">
   <img src="assets/architecture-night.svg#gh-dark-mode-only" alt="Kinex architecture: a coding agent loads skills, runs asynchronous Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models." width="100%">
 </p>
 
-- **Decomposition: a system of devices, not a monolithic robot.** Arms, grippers,
-  cameras, bases and neural models such as SAM 3 each become a named device. A
-  program uses only the devices its task needs, so the same agent handles a
-  single arm, a bimanual cell or a legged base carrying an arm.
-- **Composition: `exec` puts the devices together.** There is no fixed command
-  set. The agent writes an asynchronous Python program that composes device
-  operations, and runs it with `exec`. One program can chain sensing, perception
-  and motion and await several devices at once: read a camera, look up its
-  pose, find the cube, move both arms in parallel, then report.
-- **Write, run, check: every step is a program.** The agent reads back numbers
-  and fresh camera images from each program to choose its next step, whether
-  that is one careful move or both arms working at once.
-- **One agent across simulation and real robots.** Simulated and real robots
-  reach the agent as the same devices, so its programs and skills carry over.
-
-Kinex runs on its own or [inside Pi, Claude Code and Codex](#other-harnesses).
-See the [architecture guide](https://kinex-agent.org/docs/architecture/),
-[programs](https://kinex-agent.org/docs/programs/) and the
-[Python API](https://kinex-agent.org/docs/python-api/).
+The same devices, programs and skills work in simulation and on real robots. See
+the [architecture guide](https://kinex-agent.org/docs/architecture/).
 
 ## Quick start
 
