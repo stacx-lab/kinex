@@ -38,7 +38,7 @@ reconnect the whole collection. `/reload` refreshes agent resources only.
 
 | Command                                              | Purpose                                                                  |
 | ---------------------------------------------------- | ------------------------------------------------------------------------ |
-| `/exec <file.py> [name=value ...]`                   | Run a saved program without the model.                                   |
+| `/exec [--timeout <seconds>] <file.py> [name=value ...]` | Run a saved program without the model; 120 s of wall time unless given more. |
 | `/lib [module[.function]]`                           | Browse the function library: modules, a module's functions, a signature. |
 | `/visualize <file.py[:function]\|module.function> [output.html]` | Draw the flow chart of a program or function as a page to open in a browser. |
 | `/subagent [<provider/model> [thinking]]`            | Show or choose the model that subagents in programs use.                 |
