@@ -165,28 +165,10 @@ See [connect a real robot](https://kinex-agent.org/docs/real-robots/) and
 
 ### Zero-shot: no demonstrations, no training
 
-On RoboDojo's 42 bimanual tasks in Isaac Sim, each agent harness drives the robot
-with GPT-6.2 Astra and no privileged state. With only joint targets and RGB
-cameras, Kinex Basic gains the most from reasoning: 77.4% at extra-high effort,
-above OpenRUA and uni-robot-agent (75.0% and 73.8%) at 2.5× and 4.8× lower cost
-per episode. [Code-as-Skill](#self-improvement) adds a library distilled from
-practice on RoboDojo tasks, lifting medium effort from 47.6% to 70.2% and
-reaching the best result, 79.8%. Trained end-to-end policies reach at most 35.0%.
-
-Success rate and API cost per episode, by reasoning effort:
-
-| Harness | Medium | High | Extra-high |
-| --- | --- | --- | --- |
-| **Kinex · Code-as-Skill** | 70.2% · $1.24 | 71.4% · $1.20 | **79.8%** · $1.55 |
-| **Kinex · Basic** | 47.6% · $0.96 | 63.1% · $0.99 | 77.4% · $1.10 |
-| OpenRUA | 52.4% · $1.59 | | 75.0% · $2.72 |
-| uni-robot-agent | 71.4% · $5.08 | | 73.8% · $5.31 |
-| ORA | 44.0% · $1.17 | 50.0% · $1.89 | 53.6% · $2.15 |
-| Robo-Harness K1 | 42.9% · $7.06 | | |
-
-Each run is 84 episodes: 42 tasks × 2 layouts, with native instructions and step
-limits. Every episode, recording and trace is in the
-[benchmark](https://huggingface.co/spaces/stacx-lab/kinex-benchmark).
+On RoboDojo's 42 bimanual tasks in Isaac Sim, Kinex drives the robot zero-shot,
+with only joint targets and RGB cameras and no privileged state. Every episode,
+recording and trace is in the
+[Kinex benchmark](https://huggingface.co/spaces/stacx-lab/kinex-benchmark).
 
 ### In the real world
 
