@@ -4,7 +4,7 @@
 </p>
 
 <p align="center">
-  <strong>Kinex</strong> is an open-source robotics harness for coding agents. Robots, simulators and models become ROS 2 devices; the agent controls them by writing and running Python programs, guided by skills.
+  <strong>Kinex</strong> is an open-source robotics harness for coding agents. It decomposes a robot into ROS 2 devices, with simulators and neural models as devices too; the agent composes them by writing and running asynchronous Python programs, guided by skills.
 </p>
 
 <p align="center">
@@ -34,24 +34,29 @@
 
 ## How it works
 
-Three layers let a coding agent program any robot. **Devices** expose hardware,
-simulators and neural models as typed ROS 2 interfaces. The agent combines them
-in **Python programs** it runs with `exec`, and loads **skills** in Markdown when
-a task calls for know-how. Nothing is tied to one task or one robot.
+Three layers let a coding agent program any robot. **Devices** decompose it:
+hardware, simulators and neural models each become a typed ROS 2 interface.
+**Asynchronous Python programs**, which the agent runs with `exec`, compose
+those devices into whatever the task needs. **Skills** in Markdown are loaded
+when a task calls for know-how. Nothing is tied to one task or one robot.
 
 <p align="center">
-  <img src="assets/architecture-day.svg#gh-light-mode-only" alt="Kinex architecture: a coding agent loads skills, runs Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models." width="100%">
-  <img src="assets/architecture-night.svg#gh-dark-mode-only" alt="Kinex architecture: a coding agent loads skills, runs Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models." width="100%">
+  <img src="assets/architecture-day.svg#gh-light-mode-only" alt="Kinex architecture: a coding agent loads skills, runs asynchronous Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models." width="100%">
+  <img src="assets/architecture-night.svg#gh-dark-mode-only" alt="Kinex architecture: a coding agent loads skills, runs asynchronous Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models." width="100%">
 </p>
 
-- **A system of devices, not a monolithic robot.** Arms, grippers, cameras, bases
-  and neural models such as SAM 3 each become a named device. A program uses only
-  the devices its task needs, so the same agent handles a single arm, a bimanual
-  cell or a legged base carrying an arm.
-- **Write, run, check: every step is a program.** There is no fixed command set.
-  The agent writes a Python program, runs it with `exec`, and reads back numbers
-  and fresh camera images to choose its next step, whether that is one careful
-  move or both arms working in parallel.
+- **Decomposition: a system of devices, not a monolithic robot.** Arms, grippers,
+  cameras, bases and neural models such as SAM 3 each become a named device. A
+  program uses only the devices its task needs, so the same agent handles a
+  single arm, a bimanual cell or a legged base carrying an arm.
+- **Composition: `exec` puts the devices together.** There is no fixed command
+  set. The agent writes an asynchronous Python program that composes device
+  operations, and runs it with `exec`. One program can chain sensing, perception
+  and motion and await several devices at once: read a camera, look up its
+  pose, find the cube, move both arms in parallel, then report.
+- **Write, run, check: every step is a program.** The agent reads back numbers
+  and fresh camera images from each program to choose its next step, whether
+  that is one careful move or both arms working at once.
 - **One agent across simulation and real robots.** Simulated and real robots
   reach the agent as the same devices, so its programs and skills carry over.
 
