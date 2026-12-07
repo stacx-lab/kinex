@@ -2,12 +2,12 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { campaignPython, campaignSandbox, fakeProvider, isolate } from './helpers.mjs'
+import { campaignPython, campaignSandbox, campaignUv, fakeProvider, isolate } from './helpers.mjs'
 
 const exec = promisify(execFile)
 const entry = fileURLToPath(new URL('../bin/kinex.mjs', import.meta.url))
@@ -17,6 +17,7 @@ after(isolation.cleanup)
 // The campaign's own modules, run as Python: what the expression prints as JSON.
 const python = campaignPython('code-as-policy', 'config, controller, programs, sandbox, types')
 await campaignSandbox()
+const uv = await campaignUv(isolation.root)
 
 const KEPT = '.kinex/code-as-policy'
 const WORKER = 'What you are making is one program'
@@ -161,6 +162,8 @@ test('a campaign runs as a command: rounds of trials, every program run by itsel
       assert.match(await readFile(path.join(kept, 'evaluations', job.id, 'e1/output.log'), 'utf8'), /"sorted": true/)
       assert.equal(job.result.usage.cost, 0)
     }
+    // Kinex's Python is the campaign's, shared and read-only to a child: the first job had it built, once.
+    assert.deepEqual((await uv.syncs()).filter(project => project.startsWith(realpathSync(dir))), [path.join(realpathSync(kept), 'python')])
     // The held-out seed was run last: it chose nothing.
     assert.equal(evaluations.at(-1).input.holdout, true)
     const launches = (await readFile(path.join(dir, 'sim-state/calls.log'), 'utf8')).split('\n').filter(line => line.startsWith('launch '))

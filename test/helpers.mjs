@@ -1,6 +1,6 @@
 import { protocolDevice, protocolFramePython } from '../packages/core/test/fixtures/protocol.mjs'
 import { useUv } from '../packages/core/test/fixtures/python.mjs'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createServer } from 'node:http'
@@ -85,4 +85,24 @@ export function campaignPython(mode, modules) {
 export async function campaignSandbox() {
   const sandboxed = await campaignPython('code-as-skill', 'sandbox')('sandbox.sandbox_of(None)').then(() => true, () => false)
   if (!sandboxed) process.env.PATH = [fileURLToPath(new URL('./fixtures/sandbox', import.meta.url)), process.env.PATH].join(path.delimiter)
+}
+
+// A job has Kinex build the Python its children share, with uv here. This stand-in uv, as core's tests use, builds an
+// environment that is the host's python3 and needs no network; the builds it was asked for are what `syncs` reads.
+export async function campaignUv(root) {
+  const [bin, log] = [path.join(root, 'uv-bin'), path.join(root, 'uv-syncs.log')]
+  const real = (await promisify(execFile)('python3', ['-c', 'import sys; print(sys.executable)'])).stdout.trim()
+  await mkdir(bin, { recursive: true })
+  await writeFile(log, '')
+  await writeFile(path.join(bin, 'uv'), `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path')
+const args = process.argv.slice(2)
+if (args[0] !== 'sync' || args[1] !== '--project') process.exit(3)
+const executable = path.join(args[2], '.venv/bin/python3')
+fs.mkdirSync(path.dirname(executable), { recursive: true })
+if (!fs.existsSync(executable)) fs.symlinkSync(${JSON.stringify(real)}, executable)
+fs.appendFileSync(${JSON.stringify(log)}, fs.realpathSync(args[2]) + '\\n')
+`, { mode: 0o755 })
+  process.env.PATH = [bin, process.env.PATH].join(path.delimiter)
+  return { syncs: async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean) }
 }

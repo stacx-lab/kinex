@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { campaignPython, campaignSandbox, fakeProvider, isolate } from './helpers.mjs'
+import { campaignPython, campaignSandbox, campaignUv, fakeProvider, isolate } from './helpers.mjs'
 
 const exec = promisify(execFile)
 const entry = fileURLToPath(new URL('../bin/kinex.mjs', import.meta.url))
@@ -18,6 +18,7 @@ process.env.PI_SUBAGENTS_TEMP_ROOT = path.join(isolation.root, 'subagents')
 // The campaign's own modules, run as Python: what the expression prints as JSON.
 const python = campaignPython('code-as-skill', 'config, controller, sandbox')
 await campaignSandbox()
+await campaignUv(isolation.root)
 
 const KEPT = '.kinex/code-as-skill'
 const SKILL = '---\nname: press\ndescription: How to press and open things\n---\nPush until it clicks.\n'
