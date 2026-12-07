@@ -4,7 +4,7 @@ import { createApplication } from "./application.ts"
 import { executeRoboticsCommand } from "@kinex/core"
 import { exportSession } from "./export.ts"
 import { runPackageCommand } from "./packages.ts"
-import { runCampaignCommand } from "./code-as-skill/command.ts"
+import { runCampaignCommand } from "./campaign/command.ts"
 import { isPrintMode, parseKinexArgs } from "./arguments.ts"
 import { selectSession } from "./sessions.ts"
 import { installResumeHint } from "./resume-hint.ts"
@@ -24,6 +24,7 @@ kinex update --extensions             Update packages; preserve version/ref pins
 kinex update <source>                 Update one installed package
 kinex update --all                    Update Kinex and installed packages
 kinex code-as-skill run campaign.json  Practise sim tasks into a skill library
+kinex code-as-policy run campaign.json Practise one sim task into one program
 
 --model <pattern>                    Pi model matching; accepts provider/model
 --provider <name>                    Limit --model to a provider

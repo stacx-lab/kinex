@@ -10,8 +10,11 @@
   "files": [
     "dist",
     "bin",
+    "src/campaign/*.py",
     "src/code-as-skill/*.py",
     "src/code-as-skill/*.txt",
+    "src/code-as-policy/*.py",
+    "src/code-as-policy/*.txt",
     "assets",
     "README.md",
     "LICENSE",

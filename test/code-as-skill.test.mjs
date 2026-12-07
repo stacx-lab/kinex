@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { fakeProvider, isolate } from './helpers.mjs'
+import { campaignPython, campaignSandbox, campaignUv, fakeProvider, isolate } from './helpers.mjs'
 
 const exec = promisify(execFile)
 const entry = fileURLToPath(new URL('../bin/kinex.mjs', import.meta.url))
@@ -16,13 +16,9 @@ const isolation = await isolate()
 after(isolation.cleanup)
 process.env.PI_SUBAGENTS_TEMP_ROOT = path.join(isolation.root, 'subagents')
 // The campaign's own modules, run as Python: what the expression prints as JSON.
-const python = async expression => JSON.parse((await exec('python3', ['-c', `import json, config, controller, sandbox\nprint(json.dumps(${expression}))`],
-  { env: { ...process.env, PYTHONPATH: fileURLToPath(new URL('../src/code-as-skill', import.meta.url)) } })).stdout)
-
-// Children run only in a sandbox. Where neither bubblewrap nor Docker can start one here, they run under a stand-in
-// bubblewrap that does not isolate them.
-const sandboxed = await python('sandbox.sandbox_of(None)').then(() => true, () => false)
-if (!sandboxed) process.env.PATH = [fileURLToPath(new URL('./fixtures/sandbox', import.meta.url)), process.env.PATH].join(path.delimiter)
+const python = campaignPython('code-as-skill', 'config, controller, sandbox')
+await campaignSandbox()
+await campaignUv(isolation.root)
 
 const KEPT = '.kinex/code-as-skill'
 const SKILL = '---\nname: press\ndescription: How to press and open things\n---\nPush until it clicks.\n'

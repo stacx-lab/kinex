@@ -63,6 +63,8 @@ test('standalone, setup and core tarballs install and relocate without plugin pa
   await mkdir(path.join(relocated, 'library/payload/lib'), { recursive: true })
   await writeFile(path.join(relocated, 'library/payload/lib/images.py'), '"""Images."""\n')
   await assert.rejects(invoke('code-as-skill', 'check', 'library'), error => /images\.py: replaces the builtin kinex\.lib module/.test(error.stdout))
+  // code-as-policy is the same campaign with another mode's Python and prompt.
+  assert.match((await invoke('code-as-policy')).stdout, /kinex code-as-policy install <program>/)
   await exec(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict'
     import { createApplication } from './node_modules/kinex/dist/application.js'

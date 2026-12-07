@@ -7,26 +7,17 @@ principal's (its notes, rows, cards and schedule.json) and never ships. A versio
 import json
 import os
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
-from jobs import copy, entries, now, read_json, write_json
+import store
+from jobs import copy, entries, read_json
 from sandbox import package
+from store import NOT_CACHE, payload, tree
 
 PARTS = ("skills", "lib")
 PLAYBOOK = "playbook"
-CACHE = "__pycache__"
-NOT_CACHE = shutil.ignore_patterns(CACHE)
-DEFINED = Path(__file__).with_name("defined.py")
 # What names a file rather than a function: kitchen.py, kitchen.md.
 SUFFIXES = {"py", "md", "json", "jsonl", "txt", "yaml", "yml", "csv", "log", "png", "jpg", "sh"}
-
-
-def payload(library):
-    return Path(library) / "payload"
 
 
 def memory(library):
@@ -54,28 +45,19 @@ def schedule(library):
 
 
 def versions(libraries):
-    return sorted((name for name in entries(libraries) if re.fullmatch(r"V\d+", name)), key=lambda name: int(name[1:]))
+    return store.versions(libraries, "V")
 
 
 def publish(libraries, source, origin, version=None):
-    """Publishes `source` (empty when None) as the next version, or as `version`, by renaming a complete staging folder."""
-    last = versions(libraries)
-    version = version or f"V{int(last[-1][1:]) + 1 if last else 0}"
-    Path(libraries).mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{version}-", dir=libraries))
-    try:
+    """Publishes `source` (empty when None) as the next version, or as `version`."""
+    def fill(staging):
         for part in PARTS:
             (payload(staging) / part).mkdir(parents=True)
         memory(staging).mkdir()
         for part in (payload, memory):
             if source and part(source).exists():
                 copy(part(source), part(staging), NOT_CACHE)
-        write_json(staging / "manifest.json", {"version": version, "origin": origin, "createdAt": now()})
-        staging.rename(Path(libraries) / version)
-        return version
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+    return store.publish(libraries, "V", fill, {"origin": origin}, version)
 
 
 def task_skill(part):
@@ -86,23 +68,10 @@ def task_skill(part):
 def install(library, workspace, part=None):
     """Installs a version into a worker's workspace, a task part over the global one; returns the skills, of those it
     ships, that a worker reads before acting."""
-    roots = [payload(library)] + ([task_dir(library, part)] if part else [])
-    for root in roots:
-        for kind in PARTS:
-            for name in entries(root / kind):
-                if name != CACHE:
-                    copy(root / kind / name, Path(workspace) / ".kinex" / kind / name, NOT_CACHE)
+    for root in [payload(library)] + ([task_dir(library, part)] if part else []):
+        store.install(root, workspace, PARTS)
     skills = Path(workspace) / ".kinex" / "skills"
     return [name for name in (PLAYBOOK, part and task_skill(part)) if name and (skills / name / "SKILL.md").exists()]
-
-
-def tree(folder):
-    """Every entry below `folder` as a sorted relative path, caches left out."""
-    found = []
-    for root, folders, files in os.walk(folder):
-        folders[:] = [name for name in folders if name != CACHE]
-        found += [os.path.relpath(os.path.join(root, name), folder) for name in folders + files]
-    return sorted(found)
 
 
 def frontmatter(text):
@@ -117,11 +86,7 @@ def _code(payload, python):
     sources = [file for file in tree(payload) if file.endswith(".py")]
     if not sources:
         return []
-    # The workers' interpreter parses: the syntax is theirs.
-    own = [python / bin for bin in (".pixi/envs/default/bin/python3", ".venv/bin/python3")] if python else []
-    interpreter = next((bin for bin in own if bin.exists()), sys.executable)
-    run = subprocess.run([interpreter, "-I", DEFINED, *sources], cwd=payload, capture_output=True, text=True, check=True)
-    parsed = json.loads(run.stdout)
+    parsed = store.parsed(payload, sources, python)
     problems = [f"payload/{file}: does not compile: {parsed[file]['error']}" for file in sources if "error" in parsed[file]]
     texts = [file for file in tree(payload) if os.path.basename(file) == "SKILL.md"]
     for entry in entries(payload / "lib"):

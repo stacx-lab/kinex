@@ -15,8 +15,13 @@ kinex code-as-skill run campaign.json   the driver
 
 No other Kinex session gains a tool, command or context from it.
 
-The command is a Python program, `src/code-as-skill/campaign.py` with its sibling
-modules and prompts (Python 3.10 or later, standard library only). `kinex
+[`kinex code-as-policy`](code-as-policy.md) is a campaign of the same kind, for one
+task and one program.
+
+The command is a Python program (Python 3.10 or later, standard library only):
+`src/campaign/main.py` with its sibling modules, which hold what every
+self-improvement campaign does, and `src/code-as-skill/` with what only this one
+does, its loop's policy, its jobs, its library and its prompts. `kinex
 code-as-skill` becomes the `python3` on `PATH`, and its children run Kinex on the
 Node that `kinex` ran on; edits to it need no build. Building the
 Kinex Python environment that trials share is core's work, so it stays in Kinex:
@@ -152,7 +157,8 @@ never change.
 
 Children run only in a sandbox built from an empty root: bubblewrap's, or a
 Docker container's where bubblewrap cannot run. A child sees the system, Node,
-Python, Kinex, the campaign's shared Python environment (read-only) and Kinex's
+Python, Kinex, the campaign's shared Python environment with the interpreter it
+links to (read-only, so a job builds it before its child starts) and Kinex's
 configuration, and writes its workspace and record. Its Pi sessions and the
 missions pi-subagents keeps for a principal's helpers are its own, empty when it
 starts, so no session reads another's. kinex-sim runs outside, in
