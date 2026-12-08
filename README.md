@@ -47,8 +47,8 @@ the [architecture guide](https://kinex-agent.org/docs/architecture/).
 
 ## Quick start
 
-**1. Install** on Linux x86-64 or macOS. Kinex needs Node.js ≥22.19; the
-installer offers to install it.
+**1. Install** on Linux x86-64 or macOS. Kinex needs Node.js ≥22.19; if it is
+missing or older, the installer offers a private copy that needs no root.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/stacx-lab/kinex/main/install.sh | bash
@@ -63,9 +63,10 @@ kinex
 
 **3. Connect a model** with `/login`, then choose one with `/model`.
 
-Running Python programs also needs [Pixi](https://pixi.sh), or uv without ROS:
-Kinex creates the workspace's isolated Python environment on first use, with
-ROS 2 Jazzy by default on Linux x86-64. No system ROS install is needed. See
+Running Python programs also needs [Pixi](https://pixi.sh), or uv without ROS;
+the installer offers to put the missing ones in `~/.local/bin`. Kinex creates
+the workspace's isolated Python environment on first use, with ROS 2 Jazzy by
+default on Linux x86-64. No system ROS install is needed. See
 [environment setup](docs/communication.md#kinex-python).
 
 From the shell:

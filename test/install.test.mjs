@@ -108,54 +108,51 @@ if confirm 'Install test Node?' 'No terminal'; then printf ACCEPTED; else printf
   }
 })
 
-test('Node installation selects Homebrew, suitable apt/apk, then standalone', async t => {
+test('Node installation uses a private copy, except apk on Alpine', async t => {
   const f = await fixture(t)
-  const choose = async (platform, apt, apk, brew = false) => {
+  const choose = async (platform, apk) => {
     const commands = `
 command() { case "$2" in
-  brew) ${brew ? 'return 0' : 'return 1'} ;;
-  apt-get|apt-cache) ${apt ? 'return 0' : 'return 1'} ;;
+  brew|apt-get|apt-cache) return 0 ;;
   apk) ${apk ? 'return 0' : 'return 1'} ;;
   *) builtin command "$@" ;;
 esac; }
 uname() { printf '%s' ${quote(platform)}; }
-apt-cache() { printf 'Candidate: %s\\n' ${quote(apt || '(none)')}; }
 apk() { printf 'nodejs-%s-r0\\n' ${quote(apk || '')}; }
-node_install_method`
+node_install_method || printf none`
     return (await f.run(commands)).stdout
   }
-  assert.equal(await choose('Darwin', null, null, true), 'homebrew')
-  assert.equal(await choose('Darwin', null, null), 'standalone')
-  assert.equal(await choose('Linux', '22.19.0-1', null), 'apt')
-  assert.equal(await choose('Linux', '18.20.0-1', '24.1.0'), 'apk')
-  assert.equal(await choose('Linux', '18.20.0-1', '20.1.0'), 'standalone')
-  assert.equal(await choose('Linux', '(none)', null), 'standalone')
+  assert.equal(await choose('Darwin', null), 'standalone')
+  assert.equal(await choose('Linux', null), 'standalone')
+  assert.equal(await choose('Linux', '24.1.0'), 'apk')
+  // Alpine cannot run the private glibc Node, so an old apk Node leaves nothing to install.
+  assert.equal(await choose('Linux', '20.1.0'), 'none')
+  await assert.rejects(f.run(`node_ready() { return 1; }
+node_install_method() { return 1; }
+confirm() { exit 99; }
+prepare_node "$KINEX_DATA_DIR"`), /Install Node >=22\.19 and npm/)
 })
 
-test('confirmed package-manager installation routes through the selected manager and rechecks Node', async t => {
+test('confirmed apk installation rechecks Node', async t => {
   const f = await fixture(t)
-  for (const method of ['homebrew', 'apt', 'apk']) {
-    const result = await f.run(`
+  const result = await f.run(`
 checks=0
 node_ready() { checks=$((checks + 1)); (( checks > 1 )); }
-node_install_method() { printf '%s' ${quote(method)}; }
-confirm() { return 0; }
+node_install_method() { printf apk; }
+confirm() { printf '%s\\n' "$1"; }
 as_root() { printf '%s\\n' "$*"; }
-brew() { if [[ $1 == list ]]; then return 1; fi; printf '%s\\n' "brew $*"; }
 prepare_node "$KINEX_DATA_DIR"
 printf 'checks=%s\\n' "$checks"`)
-    assert.match(result.stdout, { homebrew: /brew install node/, apt: /apt-get update\napt-get install -y nodejs npm/, apk: /apk add --update-cache nodejs npm/ }[method])
-    assert.match(result.stdout, /checks=2/)
-  }
+  assert.match(result.stdout, /Install them with apk\?\napk add --update-cache nodejs npm\nchecks=2/)
 })
 
-async function nodeArchive(f) {
+async function nodeArchive(f, node = `#!/bin/sh\nexec ${quote(process.execPath)} "$@"\n`) {
   const platform = os.platform() === 'darwin' ? 'darwin' : 'linux'
   const arch = os.arch() === 'arm64' ? 'arm64' : 'x64'
   const name = `node-v22.19.0-${platform}-${arch}`
   const source = path.join(f.root, 'node-source', name, 'bin')
   await mkdir(source, { recursive: true })
-  await executable(path.join(source, 'node'), `#!/bin/sh\nexec ${quote(process.execPath)} "$@"\n`)
+  await executable(path.join(source, 'node'), node)
   const npm = (await exec('which', ['npm'])).stdout.trim()
   await executable(path.join(source, 'npm'), `#!/bin/sh\nexec ${quote(npm)} "$@"\n`)
   await exec('tar', ['-czf', path.join(f.root, `${name}.tar.gz`), '-C', path.dirname(path.dirname(source)), name])
@@ -184,6 +181,13 @@ test('corrupt standalone Node is rejected before activation', async t => {
   await writeFile(path.join(f.root, `${name}.tar.gz`), 'corrupt')
   await assert.rejects(f.run('install_node_standalone "$KINEX_DATA_DIR"'), /Node checksum mismatch/)
   await assert.rejects(stat(path.join(f.data, 'node/current')), { code: 'ENOENT' })
+})
+
+test('a standalone Node that cannot run on the host leaves nothing behind', async t => {
+  const f = await fixture(t)
+  await nodeArchive(f, '#!/bin/sh\nexit 127\n')
+  await assert.rejects(f.run('install_node_standalone "$KINEX_DATA_DIR"'), /Downloaded Node cannot run on this host/)
+  await assert.rejects(stat(path.join(f.data, 'node')), { code: 'ENOENT' })
 })
 
 for (const failure of ['missing asset', 'checksum', 'download', 'prerelease']) {
@@ -242,6 +246,37 @@ test('PATH configuration honors refusal, supports supported shells and does not 
     assert.equal(contents.match(/# Kinex/g).length, 1)
     assert.match(contents, shell === 'fish' ? /fish_add_path/ : /export PATH/)
   }
+})
+
+test('missing Pixi and uv install beside kinex, unless declined, and a failed one does not stop the other', async t => {
+  const f = await fixture(t)
+  const local = path.join(f.home, '.local/bin')
+  // Each upstream installer records its environment; the one named by FAIL exits non-zero.
+  const run = (code, env = {}) => f.run(`
+command() { case "$2" in pixi|uv) [[ -x $KINEX_TEST_ROOT/commands/$2 ]] ;; *) builtin command "$@" ;; esac; }
+curl() { local host=\${2#https://}; host=\${host%%/*}
+  if [[ $host == "\${FAIL:-}" ]]; then echo 'exit 3'; else printf 'env > "$KINEX_TEST_ROOT/%s.env"\\n' "$host"; fi; }
+${code}
+prepare_python_tools`, { env: { ...f.env, ...env } })
+  const recorded = async host => readFile(path.join(f.root, `${host}.env`), 'utf8')
+  await run('confirm() { return 1; }')
+  await assert.rejects(stat(path.join(f.root, 'pixi.sh.env')), { code: 'ENOENT' })
+  await executable(path.join(f.bin, 'uv'), '#!/bin/sh\n')
+  assert.match((await run('confirm() { printf "%s\\n" "$1"; }')).stdout, /Install pixi in .*\?/)
+  const pixi = await recorded('pixi.sh')
+  assert.ok(pixi.includes(`PIXI_BIN_DIR=${local}\n`) && pixi.includes('PIXI_NO_PATH_UPDATE=1\n'))
+  await assert.rejects(stat(path.join(f.root, 'astral.sh.env')), { code: 'ENOENT' })
+  await rm(path.join(f.bin, 'uv'))
+  await rm(path.join(f.root, 'pixi.sh.env'))
+  const result = await run('confirm() { printf "%s\\n" "$1"; }', { FAIL: 'pixi.sh' })
+  assert.match(result.stdout, /Install pixi and uv in .*\?/)
+  assert.match(result.stderr, /pixi was not installed/)
+  const uv = await recorded('astral.sh')
+  assert.ok(uv.includes(`UV_INSTALL_DIR=${local}\n`) && uv.includes('UV_NO_MODIFY_PATH=1\n'))
+  // A tool already beside kinex counts as installed, even before PATH includes it.
+  await mkdir(local, { recursive: true })
+  for (const tool of ['pixi', 'uv']) await executable(path.join(local, tool), '#!/bin/sh\n')
+  assert.equal((await run('confirm() { exit 99; }')).stdout, '')
 })
 
 test('real npm installation launches, retains archives, avoids downgrades and supports self-upgrade', { timeout: 60000 }, async t => {

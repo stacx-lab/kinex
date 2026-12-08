@@ -29,22 +29,13 @@ node_ready() {
     npm --version >/dev/null 2>&1
 }
 
+# Kinex's own Node needs no root, and the launcher pins it, so no older Node on PATH
+# shadows it. Its builds need glibc: Alpine (musl) uses apk instead.
 node_install_method() {
   local candidate
-  case "$(uname -s)" in
-    Darwin)
-      if command -v brew >/dev/null 2>&1; then printf 'homebrew'; return; fi ;;
-    Linux)
-      if command -v apt-get >/dev/null 2>&1 && command -v apt-cache >/dev/null 2>&1; then
-        candidate=$(apt-cache policy nodejs 2>/dev/null | awk '/Candidate:/ { print $2; exit }')
-        if node_version_ok "$candidate"; then printf 'apt'; return; fi
-      fi
-      if command -v apk >/dev/null 2>&1; then
-        candidate=$(apk search -x nodejs 2>/dev/null | awk -F- '/^nodejs-/ { print $2; exit }')
-        if node_version_ok "$candidate"; then printf 'apk'; return; fi
-      fi ;;
-  esac
-  printf 'standalone'
+  if [[ $(uname -s) != Linux ]] || ! command -v apk >/dev/null 2>&1; then printf 'standalone'; return; fi
+  candidate=$(apk search -x nodejs 2>/dev/null | awk -F- '/^nodejs-/ { print $2; exit }')
+  node_version_ok "$candidate" && printf 'apk'
 }
 
 as_root() {
@@ -81,33 +72,33 @@ install_node_standalone() (
   fi
   [[ ${actual%% *} == "$expected" ]] || fail 'Node checksum mismatch.'
   tar -xzf "$temporary/$filename" -C "$temporary"
+  "$temporary/${filename%.tar.gz}/bin/node" -e 'const [a,b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 19) ? 0 : 1)' || fail 'Downloaded Node cannot run on this host.'
   destination="$data/node/${filename%.tar.gz}"
   if [[ ! -e $destination ]]; then
     mkdir -p "$data/node"
     mv "$temporary/${filename%.tar.gz}" "$destination"
   fi
-  "$destination/bin/node" -e 'const [a,b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 19) ? 0 : 1)' || fail 'Downloaded Node cannot run on this host.'
   if [[ -e $data/node/current && ! -L $data/node/current ]]; then fail "Refusing to replace $data/node/current"; fi
   ln -sfn "${filename%.tar.gz}" "$data/node/current"
 )
 
 prepare_node() {
-  local data=$1 method
+  local data=$1 method where
   if node_ready; then return; fi
   if [[ -x $data/node/current/bin/node && -x $data/node/current/bin/npm ]]; then
     export PATH="$data/node/current/bin:$PATH"
     if node_ready; then return; fi
   fi
-  method=$(node_install_method)
-  confirm "Kinex needs Node >=22.19 and npm. Install them using $method?" \
+  method=$(node_install_method) || fail 'Install Node >=22.19 and npm, then retry.'
+  where="a private copy in $data/node"; [[ $method == standalone ]] || where="them with $method"
+  confirm "Kinex needs Node >=22.19 and npm. Install $where?" \
     'Install Node >=22.19 and npm, then run this installer again.' || fail 'Install Node >=22.19 and npm, then retry.'
-  case "$method" in
-    homebrew)
-      if brew list node >/dev/null 2>&1; then brew upgrade node; else brew install node; fi ;;
-    apt) as_root apt-get update; as_root apt-get install -y nodejs npm ;;
-    apk) as_root apk add --update-cache nodejs npm ;;
-    standalone) install_node_standalone "$data"; export PATH="$data/node/current/bin:$PATH" ;;
-  esac
+  if [[ $method == apk ]]; then
+    as_root apk add --update-cache nodejs npm
+  else
+    install_node_standalone "$data"
+    export PATH="$data/node/current/bin:$PATH"
+  fi
   hash -r
   node_ready || fail 'Node/npm are still unavailable or too old. Check your PATH and retry.'
 }
@@ -213,6 +204,25 @@ try {
 JS
 }
 
+# Kinex Python uses Pixi for its ROS providers and uv for plain Python. Their own
+# installers put them next to kinex and leave shell profiles to configure_path.
+prepare_python_tools() {
+  local bin="$HOME/.local/bin" missing='' tool names
+  for tool in pixi uv; do
+    command -v "$tool" >/dev/null 2>&1 || [[ -x $bin/$tool ]] || missing+=" $tool"
+  done
+  [[ -n $missing ]] || return 0
+  names=${missing# }; names=${names// / and }
+  confirm "Kinex Python uses Pixi (ROS 2) and uv. Install $names in $bin?" \
+    "Install $names before running Python programs." || return 0
+  for tool in $missing; do
+    case "$tool" in
+      pixi) curl -fsSL https://pixi.sh/install.sh | PIXI_BIN_DIR="$bin" PIXI_NO_PATH_UPDATE=1 sh ;;
+      uv) curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR="$bin" UV_NO_MODIFY_PATH=1 sh ;;
+    esac || printf 'Kinex: %s was not installed; install it before running Python programs.\n' "$tool" >&2
+  done
+}
+
 configure_path() {
   local bin="$HOME/.local/bin" shell_name config command
   case ":$PATH:" in *":$bin:"*) return ;; esac
@@ -240,6 +250,7 @@ main() {
   prepare_node "$data"
   node_bin=$(dirname "$(command -v node)")
   install_kinex "$data" "$node_bin"
+  prepare_python_tools
   configure_path
   printf '\nStart Kinex:\n  cd /path/to/project\n  kinex\n'
 }
