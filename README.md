@@ -10,6 +10,7 @@
 <p align="center">
   <a href="https://github.com/stacx-lab/kinex/releases"><img src="https://img.shields.io/github/v/release/stacx-lab/kinex?style=for-the-badge&amp;label=release&amp;color=6159D6&amp;labelColor=17171C" alt="Latest release"></a>
   <a href="https://kinex-agent.org/docs/"><img src="https://img.shields.io/badge/docs-get%20started-1F77BD?style=for-the-badge&amp;labelColor=17171C" alt="Read the documentation"></a>
+  <a href="https://arxiv.org/abs/2612.12448"><img src="https://img.shields.io/badge/report-arXiv%202612.12448-B31B1B?style=for-the-badge&amp;labelColor=17171C" alt="Technical report on arXiv"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-118462?style=for-the-badge&amp;labelColor=17171C" alt="License: Apache 2.0"></a>
 </p>
 
@@ -18,7 +19,8 @@
   <a href="#environments">Environments</a> ·
   <a href="https://kinex-agent.org/">Website</a> ·
   <a href="https://kinex-agent.org/docs/">Documentation</a> ·
-  <a href="https://huggingface.co/spaces/stacx-lab/kinex-benchmark">Benchmark</a>
+  <a href="https://huggingface.co/spaces/stacx-lab/kinex-benchmark">Benchmark</a> ·
+  <a href="https://arxiv.org/abs/2612.12448">Report</a>
 </p>
 
 ## What's New
@@ -239,3 +241,17 @@ maintainers and community.
 Kinex is licensed under the [Apache License, Version 2.0](LICENSE) and provided
 "AS IS", without warranties. Third-party components retain their own licenses;
 see the [third-party notices](THIRD_PARTY_NOTICES.txt).
+
+## Citation
+
+If you use Kinex in your research, please cite the
+[technical report](https://arxiv.org/abs/2612.12448):
+
+```bibtex
+@article{gao2026kinex,
+  title={Kinex: One Self-Improving Agent for Every Robot},
+  author={Gao, Chenxiao and Qiang, Rushi and Ma, Haitong and Zhao, Yizhou and Tang, Huijie and Zhang, Yuyang and Li, Lening and Li, Na and Dai, Bo},
+  journal={arXiv preprint arXiv:2612.12448},
+  year={2026}
+}
+```
