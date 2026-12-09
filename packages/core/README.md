@@ -136,8 +136,9 @@ asyncio.run(main())
   `host.exportTrace(sessionID, range)` supplies a host-specific transcript snapshot;
   without it, recording has no transcript dependency or delayed export wait.
 - `dispose()` is idempotent. It cancels active tool/device calls, finalizes recordings,
-  waits for transcript export and closes child processes. Hosts must call it on
-  workspace switch/shutdown. Custom tools must honor their abort signal.
+  waits for transcript export and closes child processes, unloading the device hosts
+  one at a time. Hosts must call it on workspace switch/shutdown. Custom tools must
+  honor their abort signal.
 
 Construction/import does not connect to hardware, write files, or install process
 handlers. Each runtime owns its ROS hosts, running invocations,

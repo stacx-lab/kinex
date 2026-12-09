@@ -122,6 +122,33 @@ test('host startup, out-of-order results, cancellation and reload preserve opera
  assert.ok((await events(dir)).some(e=>e.action==='unload'))
 })
 
+test('disposal unloads the device hosts one at a time, and goes on once one refuses',async t=>{
+ const directory=await mkdtemp(path.join(tmpdir(),'kinex-protocol-'))
+ await useUv(path.join(directory,'.kinex'))
+ const runtime=createKinexRuntime({directory,host:{ask:async()=>{}}})
+ t.after(async()=>{await runtime.dispose().catch(()=>{});await rm(directory,{recursive:true,force:true})})
+ await runtime.profiles.writeManifest({identity:{id:'protocol',name:'Protocol',kind:'other'}})
+ const log=path.join(directory,'unloads')
+ const unload=(name,leave)=>`import time
+def dispatch(action, args, event):
+    if action == 'unload':
+        mark = lambda phase: open(${JSON.stringify(log)}, 'a').write(${JSON.stringify(name)} + ' ' + phase + ' ' + repr(time.time()) + '\\n')
+        mark('start')
+        ${leave}
+        mark('end')
+    return {'ready': True}
+`
+ await protocolDevice(runtime,directory,'first',{loaded:true,handler:unload('first','event.wait(0.1)')})
+ await protocolDevice(runtime,directory,'second',{loaded:true,handler:unload('second',"mark('refused'); raise RuntimeError('unload refused')")})
+ await protocolDevice(runtime,directory,'third',{loaded:true,handler:unload('third','event.wait(0.1)')})
+ await assert.rejects(runtime.dispose(),error=>error instanceof AggregateError&&error.errors.length===1&&/unload refused/.test(String(error.errors[0])))
+ const marks=(await readFile(log,'utf8')).trim().split('\n').map(line=>{const [name,phase,at]=line.split(' ');return {name,phase,at:Number(at)}})
+ const at=(name,phase)=>marks.find(mark=>mark.name===name&&mark.phase===phase).at
+ assert.equal(marks.length,6)
+ assert.ok(at('second','start')>=at('first','end'),'the second host is asked once the first has left')
+ assert.ok(at('third','start')>=at('second','refused'),'a refusal costs no other host its unload')
+})
+
 test('the device tool manages lifecycle only, asking before it acts',async t=>{
  const {runtime,directory}=await fixture(t)
  const dir=await protocolDevice(runtime,directory,'sensor',{loaded:true})
