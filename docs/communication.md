@@ -381,7 +381,9 @@ second of its cancellation is ended with its runtime, and the host stops its dev
 a device call's `stop` action or the runtime API, also cancels running
 invocations that commanded it. Uncertain commands are not retried. Unload releases
 owned nodes and stops according to the declared device contract, without
-terminating borrowed services.
+terminating borrowed services. Disposal unloads the device hosts one at a time,
+so none deletes its ROS participant while another's departure is still being
+announced in it.
 
 ## Frames and images
 
