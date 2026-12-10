@@ -27,5 +27,9 @@ jobs:
           python-version: '3.12'
       - name: Install Python test dependencies
         run: python3 -m pip install -r packages/core/test/requirements.txt -r packages/setup/test/requirements.txt
+      # macOS's default TMPDIR lies under /var, a symlink to /private/var; tests compare
+      # temporary paths with the real paths that child processes report.
+      - if: runner.os == 'macOS'
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run check
