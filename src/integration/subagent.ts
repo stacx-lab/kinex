@@ -21,6 +21,15 @@ function level(value: string | undefined): Thinking | undefined {
   return found
 }
 
+/** The subagent setting saved in `file`; none means the session's model. */
+export async function subagentSettings(file: string): Promise<SubagentSettings> {
+  const text = await readFile(file, "utf8").catch(() => "")
+  if (!text.trim()) return {}
+  const value: unknown = JSON.parse(text)
+  const field = (name: string) => value && typeof value === "object" && typeof Reflect.get(value, name) === "string" ? String(Reflect.get(value, name)) : undefined
+  return { model: field("model"), thinking: level(field("thinking")) }
+}
+
 /**
  * Subagents for programs: each call is a Pi session of its own, without tools, on the
  * application's model runtime, so every provider and credential the user configured
@@ -28,13 +37,7 @@ function level(value: string | undefined): Thinking | undefined {
  */
 export function createSubagents(options: { modelRuntime: ModelRuntime; agentDir: string; file: string; directory(): string; sessionModel(): Model | undefined }) {
   const { modelRuntime, agentDir, file } = options
-  const read = async (): Promise<SubagentSettings> => {
-    const text = await readFile(file, "utf8").catch(() => "")
-    if (!text.trim()) return {}
-    const value: unknown = JSON.parse(text)
-    const field = (name: string) => value && typeof value === "object" && typeof Reflect.get(value, name) === "string" ? String(Reflect.get(value, name)) : undefined
-    return { model: field("model"), thinking: level(field("thinking")) }
-  }
+  const read = () => subagentSettings(file)
   const named = (reference: string): { model: Model; thinking?: Thinking } => {
     const resolved = resolveCliModel({ cliModel: reference, modelRuntime })
     if (!resolved.model) throw new Error(resolved.error ?? `Unknown model ${reference}`)

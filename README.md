@@ -78,6 +78,7 @@ kinex "Inspect the workspace"          # Start with a prompt
 kinex run "Describe the scene"         # Run a task and exit
 kinex --continue                       # Resume the latest project session
 kinex update                           # Update Kinex
+kinex doctor                           # Check why a workspace would not run
 kinex --help                           # All commands and options
 ```
 
