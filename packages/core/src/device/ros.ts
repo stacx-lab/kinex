@@ -320,25 +320,20 @@ export async function rosCatalog(cwd: string) {
     catalog: Object.fromEntries(ready.flatMap(device => Object.entries(resolvedOperations(device)).map(([name, op]) => [`${device.name}.${name}`, op]))) }
 }
 
-/** A settled promise's outcome: its error, or undefined when it succeeded. */
-const outcome = (work: Promise<unknown>) => work.then(() => undefined, (error: unknown) => error)
-
-// One at a time, the program runtimes last. Deleting a participant while a discovery callback runs in it never
-// returns in the Python environment Kinex prepares, and a process leaving together with others hears of their
-// departures then. A host has announced its own departure when it answers, and the next one tears its nodes
-// down before it deletes its own participant.
+// One process at a time, the program runtimes last. Deleting a participant while a discovery callback runs in it
+// never returns in the Python environment Kinex prepares, and a process leaving together with others hears of their
+// departures then. A ready device host has deleted its participant when it answers its unload, so the next goes
+// while it exits; any other process has left once it has exited.
 export async function closeRos() {
-  const outcomes: Array<Promise<unknown>> = []
-  for (const host of [...hosts().values()]) {
-    const answered = host.ready ? request(host, "unload", {}) : terminate(host, true)
-    outcomes.push(outcome(answered.then(() => terminate(host, true))))
-    await answered.catch(() => {})
+  const errors: unknown[] = []
+  const exits: Array<Promise<void>> = []
+  for (const host of hosts().values()) {
+    if (!host.ready) { await terminate(host, true); continue }
+    await request(host, "unload", {}).catch((error: unknown) => { errors.push(error) })
+    exits.push(terminate(host, true))
   }
-  for (const host of [...runtimes().values()]) {
-    outcomes.push(outcome(terminate(host, true)))
-    await terminate(host, true).catch(() => {})
-  }
-  const errors = (await Promise.all(outcomes)).filter(error => error !== undefined)
+  for (const host of runtimes().values()) await terminate(host, true)
+  await Promise.all(exits)
   hosts().clear()
   runtimes().clear()
   if (errors.length) throw new AggregateError(errors, "ROS disposal failed")
