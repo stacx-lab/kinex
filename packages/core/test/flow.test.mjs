@@ -173,70 +173,75 @@ async function fixture(t) {
 const shape = steps => steps.map(step => {
   FlowStep.parse(step)
   switch (step.kind) {
-    case 'io': return `${step.verb} ${step.operation}${step.dynamic ? ' (dynamic)' : ''}`
-    case 'call': return `call ${step.label}${step.target ? '' : ' (opaque)'}`
+    case 'io': return `${step.verb} ${step.operation}${step.dynamic ? ' (dynamic)' : ''}: ${step.text}`
+    case 'call': return `call ${step.text}${step.target ? '' : ' (opaque)'}`
     case 'subagent': return `subagent ${step.instruction}${step.dynamic ? ' (dynamic)' : ''} <- ${step.shows.join(',')}`
-    case 'compute': return `compute ${step.names.join(',')}`
-    case 'wait': return step.label
-    case 'exit': return `${step.how} ${step.label}`.trim()
-    case 'join': case 'cancel': return `${step.kind} ${step.task}`
+    case 'wait': return `wait ${step.text}`
+    case 'exit': return step.text || step.how
+    case 'join': case 'cancel': return `${step.kind} ${step.text}`
     case 'branch': return { if: step.arms.map(arm => [arm.condition, shape(arm.body)]), else: shape(step.orelse) }
     case 'loop': return { loop: step.header, body: shape(step.body), else: shape(step.orelse) }
     case 'scope': return { scope: step.label, timeout: step.timeout, body: shape(step.body) }
     case 'try': return { try: shape(step.body), on: step.handlers.map(handler => [handler.exception, shape(handler.body)]), else: shape(step.orelse), finally: shape(step.final) }
-    case 'parallel': return { parallel: step.mode, branches: step.branches.map(branch => [branch.each, shape(branch.body)]) }
-    case 'spawn': return { spawn: step.task, body: shape(step.body) }
+    case 'parallel': return { parallel: step.mode, text: step.text, branches: step.branches.map(branch => [branch.each, shape(branch.body)]) }
+    case 'fork': return { fork: shape(step.main), branches: step.branches.map(branch => [branch.end, shape(branch.body)]), join: step.join && `${step.join.kind} ${step.join.text}` }
+    case 'spawn': return { spawn: step.text, body: shape(step.body) }
     default: throw new Error(`unknown step ${step.kind}`)
   }
 })
+// Every step of a block, at any depth.
+const lines = steps => steps.flatMap(step => [step, ...['body', 'orelse', 'final', 'main'].flatMap(key => lines(step[key] ?? [])),
+  ...[...(step.arms ?? []), ...(step.handlers ?? []), ...(step.branches ?? [])].flatMap(item => lines(item.body))])
 const named = (flow, name) => Object.values(flow.functions).find(item => item.path === name)
 
-test('a program charts as device operations, calls, computation and the control flow around them', async t => {
+test('a program charts as device operations, calls and the control flow around them, each as its source', async t => {
   const f = await fixture(t)
   const flow = await f.chart('tasks.tabletop.pick_place')
   assert.deepEqual(flow.problems, [])
   const entry = flow.functions[flow.entry]
   assert.deepEqual([entry.path, entry.name, entry.file, entry.line, entry.signature, entry.doc], ['tasks.tabletop.pick_place', 'pick_place', path.join(f.lib, 'tasks/tabletop.py'), 22,
-    'async def pick_place(object: str, place: list, retries: int=2) -> dict', 'Pick an object and place it at a pose. </script>'])
+    'async def pick_place(object: str, place: list, retries: int = 2) -> dict', 'Pick an object and place it at a pose. </script>'])
   assert.equal(entry.source.split('\n').length, entry.end - entry.line + 1)
   assert.match(entry.source, /^async def pick_place/)
-  assert.deepEqual(shape(entry.body), [
-    { spawn: 'guard', body: ['call watch'] },
+  // The task started without awaiting it runs beside the try until the finally cancels it.
+  assert.deepEqual(shape(entry.body), [{ fork: [
     { try: [
       { loop: 'for attempt in range(retries + 1)', body: [
-        'call frames.lookup_transform',
+        'call found = await lib.frames.lookup_transform("world", object)',
         { if: [['found is None', ['continue']]], else: [] },
-        'compute above',
-        { parallel: 'all', branches: [[null, ['call move']], [null, ['publish gripper.target']]] },
-        'call tasks.grasp.close',
+        { parallel: 'all', text: 'await asyncio.gather(move(above), device("gripper").topic("target").publish({"data": 1.0}))', branches: [
+          [null, ['call move(above)']], [null, ['publish gripper.target: device("gripper").topic("target").publish({"data": 1.0})']]] },
+        'call held = await grasp.close(found)',
         { if: [['held', ['break']]], else: [] },
-      ], else: ["raise RuntimeError(f'could not grasp {object}')"] },
-      { scope: 'timeout 20 s', timeout: true, body: ['call move', 'sleep 0.5 s'] },
-      'next arm.joint_state',
-      "return {'object': object, 'joints': list(state.position)}",
-    ], on: [], else: [], finally: ['cancel guard'] },
-  ])
+      ], else: ['raise RuntimeError(f"could not grasp {object}")'] },
+      { scope: 'async with asyncio.timeout(20)', timeout: true, body: ['call await move(place)', 'wait await asyncio.sleep(0.5)'] },
+      'next arm.joint_state: state = await device("arm").topic("joint_state").next()',
+      'return {"object": object, "joints": list(state.position)}',
+    ], on: [], else: [], finally: ['cancel guard.cancel()'] },
+  ], branches: [[43, [{ spawn: 'guard = asyncio.create_task(watch(30.0))', body: ['call watch(30.0)'] }]]], join: null }])
   // Every step carries the lines it came from, inside its function.
-  const lines = steps => steps.flatMap(step => [step, ...['body', 'orelse', 'final'].flatMap(key => lines(step[key] ?? [])),
-    ...[...(step.arms ?? []), ...(step.handlers ?? []), ...(step.branches ?? [])].flatMap(item => lines(item.body))])
   for (const step of lines(entry.body)) assert.ok(entry.line <= step.line && step.line <= step.end && step.end <= entry.end, JSON.stringify(step))
 
   // A call opens the callee's own chart, across modules and into the builtin library.
-  const call = (fn, label) => lines(fn.body).find(step => step.kind === 'call' && step.label === label)
-  assert.equal(flow.functions[call(entry, 'tasks.grasp.close').target].path, 'tasks.grasp.close')
-  assert.equal(flow.functions[call(entry, 'frames.lookup_transform').target].file, path.join(builtin, 'frames.py'))
+  const call = (fn, text) => lines(fn.body).find(step => step.kind === 'call' && step.text === text)
+  assert.equal(flow.functions[call(entry, 'held = await grasp.close(found)').target].path, 'tasks.grasp.close')
+  assert.equal(flow.functions[call(entry, 'found = await lib.frames.lookup_transform("world", object)').target].file, path.join(builtin, 'frames.py'))
   assert.deepEqual(shape(named(flow, 'tasks.tabletop.watch').body), [
-    { loop: "for sample in each message of arm.wrench", body: ['next arm.wrench', { if: [['abs(sample.force.z) > limit', ["raise RuntimeError('contact')"]]], else: [] }], else: [] },
+    { loop: 'async for sample in device("arm").topic("wrench")', body: ['next arm.wrench: device("arm").topic("wrench")', { if: [['abs(sample.force.z) > limit', ['raise RuntimeError("contact")']]], else: [] }], else: [] },
   ])
-  assert.deepEqual(shape(named(flow, 'tasks.tabletop.move').body), ['call frames.lookup_transform', 'publish arm.pose_target', 'wait duration'])
-  assert.equal(flow.functions[call(named(flow, 'tasks.tabletop.move'), 'frames.lookup_transform').target].path, 'frames.lookup_transform')
+  assert.deepEqual(shape(named(flow, 'tasks.tabletop.move').body), [
+    'call target = await lookup_transform("arm/base", "world") * pose',
+    'publish arm.pose_target: await device("arm").topic("pose_target").publish({"pose": target, "duration": duration})',
+    'wait await world.wait(duration)',
+  ])
+  assert.equal(flow.functions[call(named(flow, 'tasks.tabletop.move'), 'target = await lookup_transform("arm/base", "world") * pose').target].path, 'frames.lookup_transform')
   assert.deepEqual(shape(named(flow, 'tasks.grasp.close').body), [
-    'publish gripper.target',
-    { loop: 'for _ in range(10)', body: ['next gripper.joint_state', 'call _width', { if: [['_width(state) > 0.002', ['return True']]], else: [] }], else: [] },
+    'publish gripper.target: await device("gripper").topic("target").publish({"data": 0.0, "force": force})',
+    { loop: 'for _ in range(10)', body: ['next gripper.joint_state: state = await device("gripper").topic("joint_state").next(timeout_s=1)', 'call _width(state)', { if: [['_width(state) > 0.002', ['return True']]], else: [] }], else: [] },
     'return False',
   ])
-  // Control flow that only computes folds into the computation, with its loop's own continue.
-  assert.deepEqual(shape(named(flow, 'tasks.grasp._width').body), ['compute total,value', 'return total'])
+  // Computation draws nothing, nor does control flow that only computes.
+  assert.deepEqual(shape(named(flow, 'tasks.grasp._width').body), ['return total'])
 })
 
 test('concurrency, dynamic names and unresolved calls have their own steps', async t => {
@@ -244,40 +249,40 @@ test('concurrency, dynamic names and unresolved calls have their own steps', asy
   const flow = await f.chart('tasks.patterns.sweep')
   const entry = flow.functions[flow.entry]
   assert.deepEqual(shape(entry.body), [
-    { parallel: 'all', branches: [['for arm in arms', ['call reach']]] },
-    { loop: 'for arm in arms', body: [{ spawn: null, body: ['call reach'] }], else: [] },
-    { parallel: 'first', branches: [['for each of tasks', []]] },
-    { scope: 'timeout 2 s', timeout: true, body: ['next arm.joint_state'] },
-    'call score',
-    { if: [["mode == 'pick'", ['call tasks.pick_place']], ["mode == 'grip'", ['call tasks.grasp.close']]], else: ['call motion.ready', 'compute total'] },
-    { loop: 'repeat', body: ['sleep 0.1 s', { if: [['total', ['break']]], else: [] }], else: [] },
-    'call missing.program (opaque)',
-    'return await lib.missing.program(total)',
+    { parallel: 'all', text: 'await gather(*(reach(arm) for arm in arms))', branches: [['for arm in arms', ['call reach(arm)']]] },
+    { loop: 'for arm in arms', body: [{ spawn: 'asyncio.create_task(reach(arm))', body: ['call reach(arm)'] }], else: [] },
+    { parallel: 'first', text: 'done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)', branches: [['for each of tasks', []]] },
+    { scope: 'asyncio.wait_for(device("arm").topic("joint_state").next(), 2)', timeout: true, body: ['next arm.joint_state: device("arm").topic("joint_state").next()'] },
+    'call total = await asyncio.to_thread(score, state)',
+    { if: [['mode == "pick"', ['call await pick_place("cup", [0, 0, 0])']], ['mode == "grip"', ['call await grip(None)']]], else: ['call await lib.motion.ready()'] },
+    { loop: 'while True', body: ['wait await asyncio.sleep(0.1)', { if: [['total', ['break']]], else: [] }], else: [] },
+    'call return await lib.missing.program(total) (opaque)',
+    'return',
   ])
-  const targets = Object.fromEntries(entry.body.flatMap(step => step.kind === 'branch' ? [...step.arms.flatMap(arm => arm.body), ...step.orelse] : [step])
-    .filter(step => step.kind === 'call' && step.target).map(step => [step.label, flow.functions[step.target]]))
+  const targets = Object.fromEntries(lines(entry.body).filter(step => step.kind === 'call' && step.target).map(step => [step.text, flow.functions[step.target]]))
   // Library calls are named by their library path however the code imports them: a re-export is
   // followed to its definition, an alias to its function, and a workspace module replaces the builtin.
-  assert.deepEqual(shape(named(flow, 'tasks.patterns.sweep.reach').body), ["publish {arm}.pose_target (dynamic)"])
-  assert.equal(targets['tasks.pick_place'].path, 'tasks.tabletop.pick_place')
-  assert.equal(targets['tasks.grasp.close'].path, 'tasks.grasp.close')
-  assert.equal(targets['motion.ready'].file, path.join(f.lib, 'motion.py'))
-  assert.deepEqual(shape(targets.score.body), ['compute handle,weights', 'return sum(state.position)'])
+  assert.deepEqual(shape(named(flow, 'tasks.patterns.sweep.reach').body), ['publish {arm}.pose_target (dynamic): await device(arm).topic("pose_target").publish({})'])
+  assert.equal(targets['await pick_place("cup", [0, 0, 0])'].path, 'tasks.tabletop.pick_place')
+  assert.equal(targets['await grip(None)'].path, 'tasks.grasp.close')
+  assert.equal(targets['await lib.motion.ready()'].file, path.join(f.lib, 'motion.py'))
+  assert.deepEqual(shape(targets['total = await asyncio.to_thread(score, state)'].body), ['return sum(state.position)'])
 
   // A subagent call is its own step: its instruction's first line and the names of what it is shown.
   assert.deepEqual(shape((await f.chart('tasks.patterns.judged')).functions[`${path.join(f.lib, 'tasks/patterns.py')}::judged`].body), [
     'subagent Is the mug centred in both views? <- front,wrist,object',
-    { if: [["reply.strip() != 'yes'", ['next front.color', "subagent f'Find the {object}.' (dynamic) <- front", "return await subagent(f'Find the {object}.', show={'front': await …"]]], else: [] },
+    { if: [['reply.strip() != "yes"', ['next front.color: await device("front").topic("color").next()', 'subagent f"Find the {object}." (dynamic) <- front',
+      'return await subagent(f"Find the {object}.", show={"front": await device("front").topic("color").ne…']]], else: [] },
     'subagent PROMPT (dynamic) <- ',
-    'return await subagent(PROMPT)',
+    'return',
   ])
 
   // A device and its operations keep their names when a program holds them, and the world's waits are waits.
   assert.deepEqual(shape((await f.chart('tasks.patterns.control')).functions[`${path.join(f.lib, 'tasks/patterns.py')}::control`].body), [
-    'compute arm,states,move,detect',
-    'next arm.joint_state', 'request perception.detect',
-    { parallel: 'all', branches: [[null, ['act arm.move']], [null, ['act gripper.open']], [null, ['wait 0.5']]] },
-    { loop: 'for now in world.rate(20)', body: ['wait for the next tick at 20 Hz', 'publish arm.joint_target'], else: [] },
+    'next arm.joint_state: await states.next()', 'request perception.detect: found = await detect(image=1)',
+    { parallel: 'all', text: 'await asyncio.gather(move(pose=found), device("gripper").action("open")(), world.wait(0.5))', branches: [
+      [null, ['act arm.move: move(pose=found)']], [null, ['act gripper.open: device("gripper").action("open")()']], [null, ['wait world.wait(0.5)']]] },
+    { loop: 'async for now in world.rate(20)', body: ['wait world.rate(20)', 'publish arm.joint_target: await arm.topic("joint_target").publish(policy(states.latest))'], else: [] },
   ])
   const again = await f.chart('tasks.patterns.again')
   assert.deepEqual(Object.keys(again.functions), [again.entry])
@@ -291,9 +296,9 @@ test('a file outside the library charts one of its functions and its sibling mod
   const flow = await f.chart('scripts/run.py:main')
   const entry = flow.functions[flow.entry]
   assert.equal(entry.path, 'run.py:main')
-  assert.deepEqual(shape(entry.body), ['call steps.nudge', 'call tasks.grasp.close', 'return await close(None)'])
+  assert.deepEqual(shape(entry.body), ['call await steps.nudge(arm)', 'call return await close(None)', 'return'])
   assert.deepEqual(Object.values(flow.functions).map(item => item.path).sort(), ['run.py:main', 'steps.py:nudge', 'tasks.grasp._width', 'tasks.grasp.close'])
-  assert.deepEqual(shape(named(flow, 'steps.py:nudge').body), ["publish {arm}.joint_target (dynamic)"])
+  assert.deepEqual(shape(named(flow, 'steps.py:nudge').body), ['publish {arm}.joint_target (dynamic): await device(arm).topic("joint_target").publish({})'])
   assert.equal((await f.chart(`${path.join(f.directory, 'scripts/run.py')}:helper`)).functions[`${path.join(f.directory, 'scripts/run.py')}::helper`].name, 'helper')
 
   await assert.rejects(f.chart('scripts/run.py:absent'), /defines no function absent; it defines main, helper/)
@@ -331,17 +336,81 @@ asyncio.run(main())
   assert.deepEqual(flow.problems, [])
   const entry = flow.functions[flow.entry]
   assert.deepEqual([entry.path, entry.name, entry.line, entry.end, entry.signature, entry.doc], ['look.py', 'look.py', 1, 16, '', 'Look at the arm and report its joints.'])
-  assert.deepEqual(shape(entry.body), ['compute LIMIT', 'call main'])
+  assert.deepEqual(shape(entry.body), ['call asyncio.run(main())'])
   const main = flow.functions[entry.body.at(-1).target]
   assert.equal(main.path, 'look.py:main')
   assert.deepEqual(shape(main.body), [
-    'next arm.joint_state',
-    { if: [['not state.position', ["finish {'seen': False}"]]], else: [] },
-    'call images.camera_frame',
-    "finish {'positions': state.position}, file=[image]",
+    'next arm.joint_state: state = await device("arm").topic("joint_state").next()',
+    { if: [['not state.position', ['finish({"seen": False})']]], else: [] },
+    'call image, _ = await lib.images.camera_frame(args()["camera"])',
+    'finish({"positions": state.position}, file=[image])',
   ])
   // One of the file's functions is still charted by name.
   assert.equal((await f.chart('.kinex/programs/look.py:main')).entry, main.id)
+})
+
+test('goals and coroutines run beside the program until a statement awaits them', async t => {
+  const f = await fixture(t)
+  await f.write('.kinex/programs/pick.py', `import asyncio
+from kinex import args, device, finish, world
+
+
+async def side(arm, gripper, above, lifted):
+    await arm.action("move")(pose=above)
+    await gripper.action("grasp")()
+    return await arm.action("move")(pose=lifted)
+
+
+async def main():
+    left = side(device("left_arm"), device("left_gripper"), *args()["left"])
+    right = side(device("right_arm"), device("right_gripper"), *args()["right"])
+    results = await asyncio.gather(left, right)
+    arm, gripper = device("left_arm"), device("left_gripper")
+    home = arm.action("move")(pose=args()["home"])
+    release = gripper.action("release")()
+    await asyncio.gather(home, release)
+    lift = arm.action("move")(pose=args()["lift"])
+    async for now in world.rate(10):
+        if (await arm.topic("joint_state").next()).position[2] > 0.5:
+            break
+    await lift.cancel()
+    done = await lift
+    device("right_arm").action("move")(pose=args()["rest"])
+    await world.wait(1)
+    finish({"results": results, "done": done})
+
+
+asyncio.run(main())
+`)
+  const flow = await f.chart('.kinex/programs/pick.py')
+  const main = named(flow, 'pick.py:main')
+  // A bound coroutine is drawn once, as the statement that bound it, where it is gathered. Goals sent
+  // without awaiting them run in their own columns; the statement that awaits or cancels them joins.
+  assert.deepEqual(shape(main.body), [
+    { parallel: 'all', text: 'results = await asyncio.gather(left, right)', branches: [
+      [null, ['call left = side(device("left_arm"), device("left_gripper"), *args()["left"])']],
+      [null, ['call right = side(device("right_arm"), device("right_gripper"), *args()["right"])']]] },
+    { fork: [], branches: [
+      ['join', ['act left_arm.move: home = arm.action("move")(pose=args()["home"])']],
+      ['join', ['act left_gripper.release: release = gripper.action("release")()']]], join: 'join await asyncio.gather(home, release)' },
+    { fork: [{ loop: 'async for now in world.rate(10)', body: ['wait world.rate(10)', 'next left_arm.joint_state: await arm.topic("joint_state").next()',
+      { if: [['(await arm.topic("joint_state").next()).position[2] > 0.5', ['break']]], else: [] }], else: [] }],
+    branches: [['join', ['act left_arm.move: lift = arm.action("move")(pose=args()["lift"])']]], join: 'cancel await lift.cancel()' },
+    'join done = await lift',
+    { fork: ['wait await world.wait(1)', 'finish({"results": results, "done": done})'],
+      branches: [['open', ['act right_arm.move: device("right_arm").action("move")(pose=args()["rest"])']]], join: null },
+  ])
+  // Each call charts side with the devices it passes, and its lines are the binding's.
+  const [left, right] = main.body[0].branches.map(branch => branch.body[0])
+  assert.deepEqual([left.line, right.line], [12, 13])
+  assert.deepEqual([flow.functions[left.target].bound, flow.functions[right.target].bound], ['arm=left_arm, gripper=left_gripper', 'arm=right_arm, gripper=right_gripper'])
+  assert.deepEqual(shape(flow.functions[right.target].body), [
+    'act right_arm.move: await arm.action("move")(pose=above)',
+    'act right_gripper.grasp: await gripper.action("grasp")()',
+    'act right_arm.move: return await arm.action("move")(pose=lifted)',
+    'return',
+  ])
+  assert.deepEqual(lines(flow.functions[left.target].body).filter(step => step.kind === 'io').map(step => step.device), ['left_arm', 'left_gripper', 'left_arm'])
 })
 
 test('/visualize writes a self-contained page that carries the chart', async t => {

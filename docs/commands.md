@@ -61,8 +61,9 @@ paths; the images themselves are drawn under the row where the terminal can.
 `/visualize` reads source without running it and writes one self-contained page, by
 default under `.kinex/flow/`. `/visualize path/to/program.py` charts a whole program,
 `path/to/file.py:function` one of a file's functions and `module.function` a library
-function. Each device operation, wait and call is a node; clicking a call opens that
-function's own chart in place, and clicking any node shows its source lines. See
+function. Each device operation, wait and call is a node showing its statement as
+written; clicking a call opens that function's own chart in place, and clicking any
+node shows its source lines. See
 [flow charts](tools-and-skills.md#flow-charts).
 
 `/subagent` shows the model that [subagents in programs](tools-and-skills.md#subagents-in-programs)
