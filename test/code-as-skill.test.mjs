@@ -163,6 +163,20 @@ test('the gate refuses what would not load or would cost every trial, and passes
   assert.match(await check(), /payload\/skills\/playbook\/SKILL\.md: missing; every worker reads it before acting/)
 })
 
+test('a job costs what its sessions and its helpers\' record, as Pi\'s /session counts it', async () => {
+  const dir = await mkdtemp(path.join(isolation.root, 'job-'))
+  const put = async (file, entries) => { await mkdir(path.dirname(path.join(dir, file)), { recursive: true }); await writeFile(path.join(dir, file), entries.map(entry => typeof entry === 'string' ? entry : JSON.stringify(entry)).join('\n')) }
+  const spent = (input, output, cacheRead, cacheWrite, cost) => ({ input, output, cacheRead, cacheWrite, cost: { total: cost } })
+  const reply = usage => ({ type: 'message', message: { role: 'assistant', usage } })
+  // Replies, tool results, model calls beside the conversation and compactions; a line half-written at a deadline is skipped.
+  await put('record/session.jsonl', [{ type: 'message', message: { role: 'user', content: 'go' } }, reply(spent(10, 2, 100, 5, 0.5)),
+    { type: 'message', message: { role: 'toolResult', usage: spent(1, 0, 0, 0, 0.25) } }, { type: 'usage', kind: 'subagent', usage: spent(3, 4, 0, 0, 0.125) },
+    { type: 'compaction', usage: spent(50, 5, 0, 0, 0.0625) }, '{"type": "message"'])
+  await put('record/session/run/run-0/session.jsonl', [reply(spent(7, 1, 0, 0, 0.5))])
+  await put('workspace/session.jsonl', [reply(spent(1000, 0, 0, 0, 9))])
+  assert.deepEqual(await python(`__import__('jobs').usage(${JSON.stringify(dir)})`), { input: 71, output: 12, cacheRead: 100, cacheWrite: 5, cost: 1.4375 })
+})
+
 test('a principal\'s pi-subagents reads the configuration its campaign wrote, bound read-only over the user\'s', async () => {
   // After the agent folder it lies in, at a mount point the host user made.
   const own = await mkdtemp(path.join(isolation.root, 'subagent-'))
