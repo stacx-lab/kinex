@@ -139,6 +139,14 @@ principal's) and `notes/`. Its prompt is H13's distillation prior with Kinex's
 folder names; it is told to leave `runs/` and `reference/` as they are, which are
 its own copies.
 
+Its helpers are pi-subagents' `delegate`, started as the `subagent` tool's
+description and the `pi-subagents` skill say: the prompt adds only the agent,
+how many may run at once and where they write. A headless Kinex waits for them,
+and each result comes back to the principal as it finishes. pi-subagents reads
+the configuration the campaign writes beside the workspace (`subagent/`) in place
+of the user's: no helper's session is shared outside the campaign or runs on
+another machine, and one call runs at most `principal.helpers` at once.
+
 ## The gate
 
 `kinex code-as-skill check <library>` reads the library without loading or
