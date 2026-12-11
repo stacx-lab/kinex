@@ -222,20 +222,27 @@ def sessions(file):
             pass
 
 
-def usage(dir):
-    """Tokens and cost as Kinex recorded them in the job's sessions: its own and those of the helpers its session started."""
-    total = {"input": 0, "output": 0, "cost": 0}
-    for root, folders, files in os.walk(dir):
-        folders[:] = [folder for folder in folders if folder != "workspace"]
-        for entry in sessions(os.path.join(root, "session.jsonl")) if "session.jsonl" in files else []:
-            message = entry.get("message") or {}
-            if entry.get("type") != "message" or message.get("role") != "assistant":
-                continue
-            spent = message.get("usage") or {}
-            total["input"] += spent.get("input", 0) + spent.get("cacheRead", 0)
-            total["output"] += spent.get("output", 0)
-            total["cost"] += (spent.get("cost") or {}).get("total", 0)
+def spent(entries):
+    """Tokens and cost that session entries record, counted as Pi's /session counts them: replies and tool results,
+    compactions and branch summaries, and model calls beside the conversation, such as a program's sub-agent's."""
+    total = dict.fromkeys(("input", "output", "cacheRead", "cacheWrite", "cost"), 0)
+    for entry in entries:
+        message = entry.get("message") or {}
+        usage = (entry.get("usage") if entry.get("type") in ("usage", "compaction", "branch_summary")
+                 else message.get("usage") if entry.get("type") == "message" and message.get("role") in ("assistant", "toolResult")
+                 else None) or {}
+        for key in total:
+            total[key] += (usage.get("cost") or {}).get("total", 0) if key == "cost" else usage.get(key, 0)
     return total
+
+
+def usage(dir):
+    """What the job's sessions spent: its own and those of the helpers its session started."""
+    files = []
+    for root, folders, names in os.walk(dir):
+        folders[:] = [folder for folder in folders if folder != "workspace"]
+        files += [os.path.join(root, "session.jsonl")] if "session.jsonl" in names else []
+    return spent(entry for file in files for entry in sessions(file))
 
 
 def finish_job(dir, result):

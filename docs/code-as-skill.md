@@ -31,7 +31,7 @@ before each worker starts, the trial runs `kinex code-as-skill prepare-python
 | Command | Effect |
 | --- | --- |
 | `kinex code-as-skill run <campaign.json>` | Run the campaign until it ends; run it again to continue it. |
-| `kinex code-as-skill status` | Tasks solved, episodes, cost, versions and principals. |
+| `kinex code-as-skill status` | Tasks solved, episodes, cost (what every session recorded, as Pi's `/session` counts it), versions and principals. |
 | `kinex code-as-skill stop [--jobs]` | Stop the driver; with `--jobs`, its trials and principal too. |
 | `kinex code-as-skill install <version> [--task <id>]` | Install a version into the workspace, as a trial ships it. |
 | `kinex code-as-skill check <library> [--tasks <json>] [--python <dir>]` | The gate, as the controller runs it. |

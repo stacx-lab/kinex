@@ -8,7 +8,7 @@ import base64
 import json
 import re
 
-from jobs import sessions
+from jobs import sessions, spent
 
 INPUT_CHARS, OUTPUT_CHARS = 1200, 2000
 
@@ -32,14 +32,11 @@ def _input(call):
 def _read(record):
     """What each turn said, or one tool call with what it returned; a result joins the call it answers, so a call
     reads as one unit however many ran at once."""
-    entries, calls, tokens, images = [], {}, {"input": 0, "output": 0}, 0
-    for entry in sessions(record / "session.jsonl"):
+    entries, calls, images, records = [], {}, 0, list(sessions(record / "session.jsonl"))
+    for entry in records:
         message = entry.get("message") if entry.get("type") == "message" else None
         if not message or message.get("role") == "system":
             continue
-        spent = message.get("usage") or {}
-        tokens["input"] += spent.get("input", 0) + spent.get("cacheRead", 0) + spent.get("cacheWrite", 0)
-        tokens["output"] += spent.get("output", 0)
         content = message.get("content") or []
         answered = calls.get(message.get("toolCallId") or "") if message["role"] == "toolResult" else None
         if answered and message.get("isError"):
@@ -63,7 +60,7 @@ def _read(record):
                     answered["images"].append(name)
                 else:
                     entries.append({"role": message["role"], "text": "", "images": [name]})
-    return entries, tokens
+    return entries, spent(records)
 
 
 def _history(entries):
@@ -101,7 +98,7 @@ def _summary(facts, entries, tokens):
         None if facts.get("steps") is None else f"{facts['steps']} steps"])))
     return "\n".join([
         f"# {facts['id']} — {facts['task']}", "",
-        f"Verdict: {verdict}. Cost: {len(calls)} tool calls, {facts.get('wallS', '?')} s, {tokens['input']} input / {tokens['output']} output tokens.",
+        f"Verdict: {verdict}. Cost: {len(calls)} tool calls, {facts.get('wallS', '?')} s, {tokens['input'] + tokens['cacheRead'] + tokens['cacheWrite']} input / {tokens['output']} output tokens.",
         f"{facts['shipped'] + '. ' if facts.get('shipped') else ''}Skills loaded: [{', '.join(loaded)}].",
         "", f"## Tools called ({len(calls)})", ", ".join(f"{name} ×{count}" for name, count in sorted(counts.items(), key=lambda item: -item[1])) or "none",
         "", f"## Errors ({len(errors)})", *([line(call, 160, 200) for call in errors[:12]] or ["none"]),
