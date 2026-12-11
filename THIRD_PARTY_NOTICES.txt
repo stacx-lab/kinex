@@ -1,7 +1,7 @@
 Third-party notices for Kinex
 
-Pi v1.9.1
-https://github.com/earendil-works/pi/tree/v1.9.1
+Pi v1.10.0
+https://github.com/earendil-works/pi/tree/v1.10.0
 
 Kinex uses @earendil-works/pi-ai,
 @earendil-works/pi-coding-agent and @earendil-works/pi-tui.
