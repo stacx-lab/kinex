@@ -60,6 +60,7 @@ export async function createApplication(options: ApplicationOptions) {
   owner.subagents = createSubagents({
     modelRuntime, agentDir: storage.agent, file: path.join(storage.config, "subagent.json"),
     directory: () => owner.runtime?.directory ?? cwd, sessionModel: () => owner.model,
+    usage: record => owner.appendUsage?.(record),
   })
   const sessionDir = sessionDirectory(cwd)
   const manager = sessionPath ? SessionManager.open(sessionPath, sessionDir)
