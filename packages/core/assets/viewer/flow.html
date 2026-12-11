@@ -11,6 +11,7 @@
   --ask: #a21caf; --ask-bg: #fbeafd;
   --warn: #a8570a; --warn-bg: #fcf1df; --bad: #b42318; --bad-bg: #fdecea; --good: #17663a; --good-bg: #e6f4ea;
   --select: #2563eb; --mark: #fff3bf;
+  --d0: #0f766e; --d1: #1d4ed8; --d2: #be123c; --d3: #4d7c0f; --d4: #0e7490; --d5: #9a3412;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -19,6 +20,7 @@
     --ask: #f0abfc; --ask-bg: #3a1540;
     --warn: #fbbf24; --warn-bg: #3a2d10; --bad: #fca5a5; --bad-bg: #3b1b1b; --good: #86efac; --good-bg: #143021;
     --select: #7aa7ff; --mark: #4a4216;
+    --d0: #5eead4; --d1: #93c5fd; --d2: #fda4af; --d3: #bef264; --d4: #67e8f9; --d5: #fdba74;
   }
 }
 * { box-sizing: border-box; }
@@ -37,12 +39,13 @@ header { padding: 12px 20px; background: var(--panel); border-bottom: 1px solid 
 .tools button:hover { border-color: var(--line); }
 .legend { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 12px; align-items: center; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+#devices { flex-wrap: wrap; gap: 6px 12px; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid; display: inline-block; }
 #problems { flex-basis: 100%; color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 6px 10px; font-size: 12px; white-space: pre-wrap; }
 
 main { flex: 1; min-height: 0; display: flex; }
 #chart { flex: 1; min-width: 0; overflow: auto; }
-.canvas { display: inline-flex; flex-direction: column; align-items: center; min-width: 100%; padding: 28px 32px 48px; }
+.canvas { display: flex; flex-direction: column; align-items: center; width: max-content; min-width: 100%; padding: 28px 32px 48px; }
 aside { width: 440px; max-width: 45%; border-left: 1px solid var(--border); background: var(--panel); overflow: auto; padding: 16px; }
 aside h2 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 aside .where { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; margin: 2px 0 10px; }
@@ -67,13 +70,14 @@ aside .doc p.kept { white-space: pre-wrap; }
 .stub { flex: none; width: 2px; height: 12px; background: var(--line); }
 .fill { flex: 1 0 12px; width: 2px; background: var(--line); }
 
-.node { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; max-width: 380px; text-align: left; padding: 6px 12px; border: 1.5px solid var(--border); border-radius: 8px; background: var(--panel); cursor: pointer; }
+.node { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; max-width: 460px; text-align: left; padding: 6px 12px; border: 1.5px solid var(--border); border-radius: 8px; background: var(--panel); cursor: pointer; }
 .node code { overflow-wrap: anywhere; }
 .node:hover { border-color: var(--line); }
 .selected { outline: 2px solid var(--select); outline-offset: 2px; }
 .tag { font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
-.io { background: var(--io-bg); border-color: var(--io); }
-.io .tag { color: var(--io); }
+.io { --d: var(--io); background: color-mix(in srgb, var(--d) 11%, var(--panel)); border-color: var(--d); }
+.io .tag, .io .dev { color: var(--d); }
+.dev { font-size: 11px; font-weight: 600; }
 .io.dynamic code { font-style: italic; }
 .subagent { background: var(--ask-bg); border-color: var(--ask); max-width: 420px; }
 .subagent .tag { color: var(--ask); }
@@ -82,10 +86,10 @@ aside .doc p.kept { white-space: pre-wrap; }
 .call { background: var(--call-bg); border-color: var(--call); font-weight: 600; }
 .call .mark { color: var(--call); }
 .call.opaque { background: var(--panel); border-style: dashed; font-weight: 400; cursor: default; }
-.compute { background: var(--quiet); color: var(--muted); border-color: transparent; font-size: 13px; }
-.wait, .task { background: var(--warn-bg); border-color: var(--warn); }
-.wait .tag, .task .tag { color: var(--warn); }
+.wait, .task, .join { background: var(--warn-bg); border-color: var(--warn); }
+.wait .tag, .task .tag, .join .tag { color: var(--warn); }
 .exit { border-radius: 16px; padding: 5px 14px; }
+.exit > .tag { color: inherit; }
 .exit.return, .exit.finish { background: var(--good-bg); border-color: var(--good); }
 .exit.return .tag, .exit.finish .tag { color: var(--good); }
 .exit.raise { background: var(--bad-bg); border-color: var(--bad); }
@@ -111,6 +115,17 @@ aside .doc p.kept { white-space: pre-wrap; }
 .rail { position: absolute; height: 2px; background: var(--line); left: var(--from, 50%); width: var(--span, 0); }
 .rail.top { top: 0; }
 .rail.bottom { bottom: 0; }
+.rail.thick { height: 5px; border-radius: 3px; background: var(--ink); }
+.rail.top.thick { top: -2px; }
+.rail.bottom.thick { bottom: -2px; }
+.fork { display: flex; flex-direction: column; align-items: center; }
+.fork > .arms > .arm { padding: 0 18px; }
+.onward { flex: 1 0 30px; width: 0; border-left: 2px dashed var(--line); position: relative; margin-top: 4px; }
+.onward::after { content: ""; position: absolute; left: -6px; bottom: -2px; border: 5px solid transparent; border-top: 7px solid var(--line); border-bottom: 0; }
+.ended { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.ended.unawaited { color: var(--bad); font-weight: 600; }
+.onward.unawaited { border-color: var(--bad); }
+.onward.unawaited::after { border-top-color: var(--bad); }
 .chip { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); color: var(--muted); font-size: 12px; max-width: 280px; overflow-wrap: anywhere; text-align: center; }
 .bar { align-self: stretch; height: 5px; border-radius: 3px; background: var(--ink); }
 .caption { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 4px; }
@@ -154,11 +169,11 @@ aside .doc p.kept { white-space: pre-wrap; }
     <button id="collapse" type="button">Close all</button>
   </div>
   <div class="legend">
-    <span><i class="swatch" style="background:var(--io-bg);border-color:var(--io)"></i>device operation</span>
+    <span id="devices"></span>
     <span><i class="swatch" style="background:var(--ask-bg);border-color:var(--ask)"></i>subagent: a model's judgment</span>
     <span><i class="swatch" style="background:var(--call-bg);border-color:var(--call)"></i>call: click to open its chart</span>
-    <span><i class="swatch" style="background:var(--quiet);border-color:var(--border)"></i>computation</span>
-    <span><i class="swatch" style="background:var(--warn-bg);border-color:var(--warn)"></i>waiting and tasks</span>
+    <span><i class="swatch" style="background:var(--warn-bg);border-color:var(--warn)"></i>waiting</span>
+    <span><i class="swatch" style="background:var(--ink);border-color:var(--ink);height:5px"></i>starts together · waits for all</span>
     <span>Click any step to see its source.</span>
   </div>
   <div id="problems" hidden></div>
@@ -192,7 +207,14 @@ function h(spec, ...children) {
 const tag = text => h("span.tag", text)
 const code = text => h("code", text)
 const wire = () => h("div.wire")
-const ends = steps => steps.length > 0 && steps.at(-1).kind === "exit"
+// A block ends when its last step leaves, or is a fork whose program side leaves and nothing joins.
+const ends = steps => steps.length > 0 && (steps.at(-1).kind === "exit" || (steps.at(-1).kind === "fork" && !steps.at(-1).join && ends(steps.at(-1).main)))
+// One colour per device, in the order devices first appear.
+const colours = new Map()
+const visit = steps => steps.forEach(step => {
+  if (step.device && !colours.has(step.device)) colours.set(step.device, `var(--d${colours.size % 6})`)
+  for (const value of Object.values(step)) if (Array.isArray(value)) value.forEach(inner => inner?.kind ? visit([inner]) : inner?.body && visit(inner.body))
+})
 
 // Show a function's source beside the chart, with a step's lines marked.
 function show(element, id, line, end) {
@@ -244,33 +266,49 @@ function frame(spec, head, step, context, ...children) {
   return h(spec, node("button.head", step, context, ...head), ...children)
 }
 
-const VERBS = { next: "next message", act: "goal" }
-const EXITS = { break: "leave the loop", continue: "next iteration", finish: "the program ends" }
+const VERBS = { next: "read", act: "goal", request: "request", publish: "publish" }
 
 function exit(step) {
-  return [tag(step.how), step.label ? code(step.label) : EXITS[step.how] ? h("span.note", EXITS[step.how]) : null]
+  return [step.text ? code(step.text) : tag(step.how)]
+}
+
+// A device operation: its kind, its source, and its device when the source does not name it.
+function io(step, context) {
+  const element = node(`button.node.io${step.dynamic ? ".dynamic" : ""}`, step, context, tag(VERBS[step.verb] ?? step.verb), code(step.text),
+    step.device && !step.text.includes(`"${step.device}"`) ? h("span.dev", step.device) : null)
+  if (step.device) element.style.setProperty("--d", colours.get(step.device))
+  element.title = step.dynamic ? "The operation is computed when the program runs" : step.operation
+  return element
+}
+
+// A column of concurrent work, headed only by a gather's per-item loop: each node's text already
+// names what it binds. It stops at the join, ends elsewhere, or runs on.
+function forkArm(branch, context) {
+  const column = h("div.arm", h("div.stub"), branch.each ? h("div.chip", branch.each) : null)
+  const [first] = branch.body
+  if (branch.body.length === 1 && first.kind === "spawn")
+    column.append(wire(), node("button.node.task", first, context, tag("task"), code(first.text)), wire(), block(first.body, context))
+  else if (branch.body.length) column.append(wire(), block(branch.body, context))
+  if (branch.end === "join") column.append(h("div.fill"))
+  else {
+    column.classList.add("ends")
+    column.append(...(branch.end === "open" ? [h("div.onward.unawaited"), h("div.ended.unawaited", "not awaited")] : [h("div.ended", `ends at line ${branch.end}`)]))
+  }
+  return column
 }
 
 const draw = (step, context) => DRAW[step.kind](step, context)
 const DRAW = {
-  io: (step, context) => {
-    const element = node(`button.node.io${step.dynamic ? ".dynamic" : ""}`, step, context, tag(VERBS[step.verb] ?? step.verb), code(step.operation))
-    if (step.dynamic) element.title = "The operation is computed when the program runs"
-    return element
-  },
+  io,
   subagent: (step, context) => {
     const element = node(`button.node.subagent${step.dynamic ? ".dynamic" : ""}`, step, context, tag("subagent"),
       step.shows.length ? h("span.note", `sees ${step.shows.join(", ")}`) : null, h("span.said", step.instruction))
     element.title = "A model answers this instruction; the program parses its reply"
     return element
   },
-  compute: (step, context) => {
-    const names = step.names.slice(0, 4).join(", ") + (step.names.length > 4 ? ", …" : "")
-    return node("button.node.compute", step, context, "compute", names ? code(names) : null)
-  },
-  wait: (step, context) => node("button.node.wait", step, context, tag("wait"), step.label),
-  join: (step, context) => node("button.node.task", step, context, tag("wait for task"), code(step.task)),
-  cancel: (step, context) => node("button.node.task", step, context, tag("cancel task"), code(step.task)),
+  wait: (step, context) => node("button.node.wait", step, context, tag("wait"), code(step.text)),
+  join: (step, context) => node("button.node.join", step, context, tag("join"), code(step.text)),
+  cancel: (step, context) => node("button.node.join", step, context, tag("cancel"), code(step.text)),
   exit: (step, context) => node(`button.node.exit.${step.how}`, step, context, ...exit(step)),
   call,
   branch: (step, context) => {
@@ -279,7 +317,7 @@ const DRAW = {
     if (step.arms.length === 1 && !step.orelse.length && first.body.length === 1 && first.body[0].kind === "exit")
 {
       const guard = node("button.node.guard", step, context, tag("if"), code(first.condition), h(`span.then.${first.body[0].how}`, "→ ", ...exit(first.body[0])))
-      guard.title = `if ${first.condition}: ${first.body[0].how} ${first.body[0].label}`
+      guard.title = `if ${first.condition}: ${first.body[0].text || first.body[0].how}`
       return guard
     }
     const single = step.arms.length === 1
@@ -292,22 +330,31 @@ const DRAW = {
   loop: (step, context) => frame("div.frame.loop", ["↻ ", code(step.header)], step, context,
     h("div.round", h("div.back"), block(step.body, context)),
     ...(step.orelse.length ? [h("div.section", "when the loop ends without a break"), block(step.orelse, context)] : [])),
-  scope: (step, context) => frame("div.frame.scope", [step.label, step.timeout ? h("span.note", "raises TimeoutError when exceeded") : null], step, context, block(step.body, context)),
+  scope: (step, context) => frame("div.frame.scope", [code(step.label), step.timeout ? h("span.note", "raises TimeoutError when exceeded") : null], step, context, block(step.body, context)),
   try: (step, context) => frame("div.frame.try", ["try"], step, context,
     block(step.body, context),
     ...(step.handlers.length ? [h("div.section", "if it fails"), h("div.handlers", ...step.handlers.map(handler =>
       frame("div.frame.handler", [`on ${handler.exception}`], step, context, block(handler.body, context))))] : []),
     ...(step.orelse.length ? [h("div.section", "if it does not fail"), block(step.orelse, context)] : []),
     ...(step.final.length ? [h("div.section", "finally, in every case"), block(step.final, context)] : [])),
-  parallel: (step, context) => h("div.parallel",
-    h("div.bar"),
-    h("div.arms", ...step.branches.map(branch => arm(branch.each, branch.body, context))),
-    h("div.bar"),
-    node("button.caption", step, context, step.mode === "all" ? "at the same time; continues when all finish" : "at the same time; continues when the first finishes")),
+  // gather and wait run their arguments side by side; the statement is the join, as for goals sent first.
+  parallel: (step, context) => h("div.fork",
+    h("div.arms.railed", h("div.rail.top.thick"),
+      ...step.branches.map(branch => forkArm({ each: branch.each, body: branch.body, end: "join" }, context)),
+      h("div.rail.bottom.thick")),
+    h("div.stub"),
+    node("button.node.join", step, context, tag("join"), code(step.text)),
+    step.mode === "first" ? h("div.ended", "continues when the first finishes") : null),
+  // Work started without awaiting it runs beside the program until a statement awaits it.
+  fork: (step, context) => {
+    const main = step.main.length || !step.join ? [arm(null, step.main, context)] : []
+    const arms = h("div.arms.railed", h("div.rail.top.thick"), ...main, ...step.branches.map(branch => forkArm(branch, context)),
+      h(`div.rail.bottom${step.join ? ".thick" : ""}`))
+    return h("div.fork", arms, ...(step.join ? [h("div.stub"), node(`button.node.join`, step.join, context, tag(step.join.kind), code(step.join.text))] : []))
+  },
   spawn: (step, context) => {
-    const name = step.task ? ` ${step.task}` : ""
-    const lane = frame("div.frame", [`task${name}`, h("span.note", "keeps running alongside")], step, context, block(step.body, context))
-    const start = node("button.node.task", step, context, tag("start task"), step.task ? code(step.task) : null)
+    const lane = frame("div.frame", [code(step.text)], step, context, block(step.body, context))
+    const start = node("button.node.task", step, context, tag("task"), code(step.text))
     return h("div.spawn", h("div"), h("div.axis", start, h("div.fill")), h("div.lane", lane))
   },
 }
@@ -316,18 +363,18 @@ const DRAW = {
 function call(step, context) {
   const target = functions[step.target]
   if (!target) {
-    const element = node("button.node.call.opaque", step, context, code(`${step.label}()`))
+    const element = node("button.node.call.opaque", step, context, code(step.text))
     element.title = "Not charted: outside the library, or chosen when the program runs"
     return element
   }
   const holder = h("div.holder")
   const recursive = context.chain.includes(step.target)
-  const closed = node("button.node.call.closed", step, context, h("span.mark", "▸"), code(`${step.label}()`), recursive ? h("span.note", "recursive") : null)
+  const closed = node("button.node.call.closed", step, context, h("span", h("span.mark", "▸ "), code(step.text)), recursive ? h("span.note", "recursive") : null)
   closed.title = target.doc.split("\n")[0] || target.signature
   closed.setAttribute("aria-expanded", "false")
   const open = () => {
     const inner = { fn: step.target, chain: [...context.chain, step.target] }
-    const head = h("button.head", "▾ ", target.path, h("span.mono", target.signature))
+    const head = h("button.head", h("span", "▾ ", code(step.text)), h("span.mono", target.signature))
     head.setAttribute("aria-expanded", "true")
     head.addEventListener("click", () => { holder.replaceChildren(closed); rails() })
     const focus = h("button.focus", "open ⤢")
@@ -353,13 +400,15 @@ function rails() {
       return { x: bounds.left - box.left + bounds.width / 2, open: !child.classList.contains("ends") }
     })
     const span = (rail, points) => {
-      rail.hidden = points.length < 2
-      rail.style.setProperty("--from", `${Math.min(...points) - 1}px`)
-      rail.style.setProperty("--span", `${Math.max(...points) - Math.min(...points) + 2}px`)
+      const pad = rail.classList.contains("thick") ? 18 : 1
+      rail.hidden = points.length < (rail.classList.contains("thick") ? 1 : 2)
+      rail.style.setProperty("--from", `${Math.min(...points) - pad}px`)
+      rail.style.setProperty("--span", `${Math.max(...points) - Math.min(...points) + 2 * pad}px`)
     }
     const open = columns.filter(column => column.open).map(column => column.x)
     span(arms.querySelector(":scope > .rail.top"), columns.map(column => column.x))
-    span(arms.querySelector(":scope > .rail.bottom"), open.length ? [...open, box.width / 2] : [])
+    const bottom = arms.querySelector(":scope > .rail.bottom")
+    span(bottom, open.length ? (bottom.classList.contains("thick") ? open : [...open, box.width / 2]) : [])
   }
 }
 
@@ -377,9 +426,19 @@ function render() {
   $("chart").replaceChildren(canvas)
   show(null, fn.id)
   rails()
+  $("chart").scrollLeft = ($("chart").scrollWidth - $("chart").clientWidth) / 2
 }
 
 if (FLOW) {
+  Object.values(functions).forEach(fn => visit(fn.body))
+  $("devices").replaceChildren(...[...colours].map(([name, colour]) =>
+    h("span", h("i.swatch", ""), h("code.dev", name))))
+  $("devices").querySelectorAll(".swatch").forEach((swatch, index) => {
+    const colour = [...colours.values()][index]
+    swatch.style.background = `color-mix(in srgb, ${colour} 11%, var(--panel))`
+    swatch.style.borderColor = colour
+    swatch.nextSibling.style.color = colour
+  })
   if (FLOW.problems.length) {
     $("problems").hidden = false
     $("problems").textContent = FLOW.problems.join("\n")

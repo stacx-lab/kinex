@@ -10,25 +10,30 @@ import { libNode, libRoots } from "./catalog.ts"
 
 // The flow chart of a program or of a lib function: itself and every function it can
 // reach, each a tree of steps. A call step names the function it opens, so a viewer
-// shows one node per call and unfolds the callee's own chart on demand.
-// kinex/host/flow.py derives it from source alone.
+// shows one node per call and unfolds the callee's own chart on demand; a function
+// called with devices is charted once for each set of them. A step's text is the
+// source it comes from. kinex/host/flow.py derives it from source alone.
 const at = { line: z.number().int(), end: z.number().int() }
+const text = z.string().describe("the source the step comes from, on one line")
 // Steps nest, so the block's static type stops at unknown; parsing still checks every level.
 const Block: z.ZodType<unknown[]> = z.lazy(() => z.array(FlowStep))
 const Io = z.strictObject({
   kind: z.literal("io"), verb: z.enum(["request", "act", "publish", "next"]),
-  operation: z.string().describe("the operation's name, or its expression when dynamic"), dynamic: z.boolean(), ...at,
+  operation: z.string().describe("device.operation, with a computed part as {expression}"),
+  device: z.string().nullable().describe("the device's name; null when it is computed"), dynamic: z.boolean(), text, ...at,
 })
-const Call = z.strictObject({ kind: z.literal("call"), label: z.string(), target: z.string().nullable().describe("the called function's id; null when it is not charted"), ...at })
-const Compute = z.strictObject({ kind: z.literal("compute"), names: z.array(z.string()).describe("the names these statements assign"), ...at })
+const Call = z.strictObject({ kind: z.literal("call"), text, target: z.string().nullable().describe("the called function's id; null when it is not charted"), ...at })
 const Subagent = z.strictObject({
   kind: z.literal("subagent"), instruction: z.string().describe("the instruction's first line, or its expression when dynamic"), dynamic: z.boolean(),
-  shows: z.array(z.string()).describe("the names of the items shown to the subagent"), ...at,
+  shows: z.array(z.string()).describe("the names of the items shown to the subagent"), text, ...at,
 })
-const Wait = z.strictObject({ kind: z.literal("wait"), label: z.string(), ...at })
-const Exit = z.strictObject({ kind: z.literal("exit"), how: z.enum(["return", "raise", "break", "continue", "finish"]), label: z.string(), ...at })
-const Join = z.strictObject({ kind: z.literal("join"), task: z.string(), ...at })
-const Cancel = z.strictObject({ kind: z.literal("cancel"), task: z.string(), ...at })
+const Wait = z.strictObject({ kind: z.literal("wait"), text, ...at })
+const Exit = z.strictObject({
+  kind: z.literal("exit"), how: z.enum(["return", "raise", "break", "continue", "finish"]),
+  text: z.string().describe("the statement; empty when the step before it shows it"), ...at,
+})
+const Join = z.strictObject({ kind: z.literal("join"), handle: z.string().describe("the awaited goal or task"), text, ...at })
+const Cancel = z.strictObject({ kind: z.literal("cancel"), handle: z.string(), text, ...at })
 const Branch = z.strictObject({
   kind: z.literal("branch"), ...at,
   arms: z.array(z.strictObject({ condition: z.string(), body: Block })),
@@ -43,19 +48,31 @@ const Try = z.strictObject({
   orelse: Block,
   final: Block,
 })
+const Each = z.string().nullable().describe("set when the branch runs once per item")
 const Parallel = z.strictObject({
-  kind: z.literal("parallel"), mode: z.enum(["all", "first"]).describe("continues when all branches finish, or when the first does"), ...at,
-  branches: z.array(z.strictObject({ each: z.string().nullable().describe("set when the branch runs once per item"), body: Block })),
+  kind: z.literal("parallel"), mode: z.enum(["all", "first"]).describe("continues when all branches finish, or when the first does"), text, ...at,
+  branches: z.array(z.strictObject({ each: Each, body: Block })),
 })
-const Spawn = z.strictObject({ kind: z.literal("spawn"), task: z.string().nullable(), ...at, body: Block })
-export const FlowStep = z.discriminatedUnion("kind", [Io, Subagent, Call, Compute, Wait, Exit, Join, Cancel, Branch, Loop, Scope, Try, Parallel, Spawn])
+// Goals and tasks started without awaiting them run beside the program until a statement awaits or cancels them.
+const Fork = z.strictObject({
+  kind: z.literal("fork"), ...at,
+  main: Block.describe("the program's own steps meanwhile"),
+  branches: z.array(z.strictObject({
+    each: Each, body: Block,
+    end: z.union([z.enum(["join", "open"]), z.number().int()]).describe("joined below, never awaited or cancelled here, or the line that does"),
+  })),
+  join: z.strictObject({ kind: z.enum(["join", "cancel"]), text, ...at }).nullable().describe("the statement that awaits or cancels the last of them"),
+})
+const Spawn = z.strictObject({ kind: z.literal("spawn"), task: z.string().nullable(), text, ...at, body: Block })
+export const FlowStep = z.discriminatedUnion("kind", [Io, Subagent, Call, Wait, Exit, Join, Cancel, Branch, Loop, Scope, Try, Parallel, Fork, Spawn])
 export const FlowFunction = z.strictObject({
   id: z.string(),
   path: z.string().describe("module.function in kinex.lib, file:function outside it, or the file's name for a whole program"),
   name: z.string(),
   file: z.string(),
   ...at,
-  signature: z.string().describe("empty for a whole program"),
+  signature: z.string().describe("its def line as written; empty for a whole program"),
+  bound: z.string().describe("the devices this chart's parameters are bound to, as parameter=device; empty for none"),
   doc: z.string(),
   source: z.string(),
   body: Block,
