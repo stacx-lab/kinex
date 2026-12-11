@@ -161,7 +161,12 @@ test('resume output adapter changes only the exact current-session hint', async 
   assert.match(changed, /kinex --session/)
   assert.doesNotMatch(changed, /--session-dir/)
   assert.equal((await exec('bash', ['-c', `kinex() { printf '%s' "$2"; }; ${changed.replace(/\x1b\[[0-9;]*m/g, '').split('\n')[1]}`])).stdout, file)
-  for (const text of ['pi --session first', 'model mentioned pi', 'To resume this session:\npi --session other\n', 'To resume this session: pi --session first\n', `reply\n${hint(id)}`, hint(id) + 'more']) {
+  // Pi adds the agent directory Kinex moved, and names a session outside its directory by path, quoted when needed.
+  const quoted = `'${file.replaceAll("'", "'\\''")}'`
+  for (const value of [`--agent-dir /config/agent --session-dir /sessions --session ${id}`, `--agent-dir /config/agent --session ${quoted}`, `--session ${file}`]) {
+    assert.equal(rewriteResumeHint(`To resume this session:\npi ${value}\n`, manager), `To resume this session:\nkinex --session ${quoted}\n`, value)
+  }
+  for (const text of ['pi --session first', 'model mentioned pi', 'To resume this session:\npi --session other\n', 'To resume this session:\npi --session /elsewhere.jsonl\n', 'To resume this session: pi --session first\n', `reply\n${hint(id)}`, hint(id) + 'more']) {
     assert.equal(rewriteResumeHint(text, manager), text)
   }
   const output = [], original = process.stdout.write
