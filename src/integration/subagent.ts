@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import {
   createAgentSession, DefaultResourceLoader, resolveCliModel, SessionManager, SettingsManager,
-  type CreateAgentSessionOptions, type ModelRuntime,
+  type CreateAgentSessionOptions, type ModelRuntime, type UsageRecord,
 } from "@earendil-works/pi-coding-agent"
 import type { Subagent } from "@kinex/core"
 import SYSTEM from "./subagent.txt"
@@ -33,9 +33,9 @@ export async function subagentSettings(file: string): Promise<SubagentSettings> 
 /**
  * Subagents for programs: each call is a Pi session of its own, without tools, on the
  * application's model runtime, so every provider and credential the user configured
- * for Kinex serves it.
+ * for Kinex serves it. What it spends goes to `usage`, which the session in front of the user counts.
  */
-export function createSubagents(options: { modelRuntime: ModelRuntime; agentDir: string; file: string; directory(): string; sessionModel(): Model | undefined }) {
+export function createSubagents(options: { modelRuntime: ModelRuntime; agentDir: string; file: string; directory(): string; sessionModel(): Model | undefined; usage(record: UsageRecord): void }) {
   const { modelRuntime, agentDir, file } = options
   const read = () => subagentSettings(file)
   const named = (reference: string): { model: Model; thinking?: Thinking } => {
@@ -81,6 +81,7 @@ export function createSubagents(options: { modelRuntime: ModelRuntime; agentDir:
       return { text, model: name(model) }
     } finally {
       signal.removeEventListener("abort", abort)
+      for (const message of session.messages) if (message.role === "assistant") options.usage({ kind: "subagent", provider: message.provider, model: message.model, usage: message.usage })
       session.dispose()
     }
   }

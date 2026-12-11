@@ -1,6 +1,6 @@
 import path from "node:path"
 import { createKinexRuntime, type KinexRuntime, type RuntimeOptions } from "@kinex/core"
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent"
+import type { ExtensionContext, UsageRecord } from "@earendil-works/pi-coding-agent"
 import { Interaction, type Mode } from "./interaction.ts"
 import type { Subagents } from "./subagent.ts"
 
@@ -18,6 +18,8 @@ export class RoboticsOwner {
   failure?: Error
   // Set by the application once its model runtime exists; programs reach it through the runtime.
   subagents?: Subagents
+  // Set by the session in front of the user, which counts what subagents spend.
+  appendUsage?: (record: UsageRecord) => void
   private context?: ExtensionContext
   private trace?: ExtensionContext["sessionManager"]
   private observed = new Set<string>()

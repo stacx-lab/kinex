@@ -46,7 +46,7 @@ export class Interaction {
       const action = kinexPermissionAction(request.permission, await loadPermissionRules(ctx.cwd), setupPermissionDefaults)
       if (action === "allow") return
       if (action === "ask" && ctx.hasUI) {
-        const choice = await this.dialog(() => ctx.ui.select(`Kinex: ${request.permission}\n${request.description}`, ["Allow once", "Allow for this session", "Deny"], { signal }))
+        const choice = await this.dialog(() => ctx.ui.select(`Kinex: ${request.permission}\n${request.description}`, ["Allow once", "Allow for this session", "Deny"], { signal, blockedKind: "permission" }))
         signal.throwIfAborted()
         if (choice === "Allow for this session") this.grants.add(key)
         if (choice === "Allow once" || choice === "Allow for this session") return

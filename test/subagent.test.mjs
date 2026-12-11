@@ -70,6 +70,9 @@ test('a program asks a subagent that runs as its own Pi session on the model /su
   const images = parts.filter(part => part.type === 'image_url').map(part => part.image_url.url)
   assert.equal(images.length, 1)
   assert.match(images[0], /^data:image\/png;base64,iVBORw0KGgo/)
+  // What it spent counts in the session in front of the user.
+  assert.deepEqual(app.host.session.sessionManager.getEntries().filter(entry => entry.type === 'usage')
+    .map(({ kind, provider, model }) => [kind, provider, model]), [['subagent', 'fake', 'test']])
 
   // /subagent chooses the model for every later call; a call may still name its own.
   assert.equal(await command('/subagent fake/small'), 'Subagents use fake/small, thinking off.')
