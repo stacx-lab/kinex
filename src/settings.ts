@@ -31,7 +31,7 @@ export function settings(cwd: string): SettingsManager {
         }
         return JSON.stringify({ ...(scope === "global" ? {
           defaultTools: ["read", "write", "edit", "bash", "grep", "find", "ls"],
-          quietStartup: true, lastChangelogVersion: VERSION, radiusIntroShown: true, enableAnalytics: false,
+          quietStartup: true, lastChangelogVersion: VERSION, enableAnalytics: false,
         } : {}), ...parsed })
       }
       // Reading settings must not create .kinex in a nested directory and

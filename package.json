@@ -43,9 +43,9 @@
     "check": "npm run build && node --test test/*.test.mjs packages/core/test/*.test.mjs packages/setup/test/*.test.mjs && node script/release.mjs --check"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.9.1",
-    "@earendil-works/pi-coding-agent": "1.9.1",
-    "@earendil-works/pi-tui": "1.9.1",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
     "@kinex/core": "1.2.0",
     "@kinex/setup": "1.2.0",
     "pi-btw": "0.9.1",
