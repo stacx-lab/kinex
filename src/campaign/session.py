@@ -1,8 +1,8 @@
 """The one place a campaign starts a Kinex: a stock headless `kinex run` in a sandbox,
 recorded in its own folder (prompt.md, session.jsonl, output.log). A child starts no
 sub-agents unless it has helpers, which keep their sessions beside its own: such a child
-may write its whole record folder. A child without an agent is sent a direct command,
-which calls no model."""
+may write its whole record folder, and its pi-subagents reads the configuration given
+it. A child without an agent is sent a direct command, which calls no model."""
 import os
 import time
 from dataclasses import dataclass
@@ -18,10 +18,11 @@ class Exit:
     wall_s: int
 
 
-def run_session(agent, cwd, record, prompt, deadline, sandbox, python, resume=False, helpers=False):
+def run_session(agent, cwd, record, prompt, deadline, sandbox, python, resume=False, helpers=None):
     """Runs the child to its end or its deadline; a child stopped with its job raises Stopped, since it ended nothing.
     `agent` is the model it runs on and how hard that thinks, or None for a direct command. `cwd` is the only folder it
-    writes besides its record; `python` the campaign's shared environment, which it reads."""
+    writes besides its record; `python` the campaign's shared environment, which it reads. `helpers`, for a child that
+    has them, is the folder of their pi-subagents configuration."""
     record.mkdir(parents=True, exist_ok=True)
     session = record / "session.jsonl"
     if not resume:
@@ -39,7 +40,7 @@ def run_session(agent, cwd, record, prompt, deadline, sandbox, python, resume=Fa
     started = time.time()
     with open(record / "output.log", "ab") as log:
         try:
-            code = run_group(sandboxed(sandbox, argv, cwd, own, python, name, env), deadline, cwd=cwd, env=env, stdout=log, stderr=log)
+            code = run_group(sandboxed(sandbox, argv, cwd, own, python, name, env, helpers), deadline, cwd=cwd, env=env, stdout=log, stderr=log)
         finally:
             if name:
                 remove_containers(name)

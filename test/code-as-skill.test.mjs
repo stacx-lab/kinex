@@ -28,12 +28,19 @@ const WORKER = 'Work only in this directory'
 const text = content => typeof content === 'string' ? content : (content ?? []).map(part => part.text ?? '').join('')
 const call = (name, args) => ({ tool: name, args })
 
-// What a principal does in the fake: each turn is a list of steps, chosen by the turn's last user message.
-function principal(request, { badFirst, next, press = 'library/payload/skills/press/SKILL.md' }) {
+const HELPER = 'Read the records of'
+
+// What a principal does in the fake: each turn is a list of steps, chosen by the turn's last user message. With helpers,
+// its first turn starts them as pi-subagents recommends and ends; their results start the turn that writes the library.
+function principal(request, { badFirst, next, press = 'library/payload/skills/press/SKILL.md', helpers }) {
   const messages = request.messages
   const lastUser = messages.findLastIndex(message => message.role === 'user')
   const step = messages.slice(lastUser).filter(message => message.role === 'tool').length
   const repair = text(messages[lastUser]?.content).includes('did not pass')
+  if (helpers && !repair && !messages.some(message => text(message.content).includes('subagent-notify'))) {
+    const tasks = helpers.map(task => ({ agent: 'delegate', label: `Read ${task}`, task: `${HELPER} ${task} and write notes/${task.split('/').pop()}.md.` }))
+    return [call('subagent', { workflow: 'parallel', args: { tasks } }), { text: 'Helpers started.' }][Math.min(step, 1)]
+  }
   const steps = repair ? [call('write', { path: 'library/payload/skills/press/SKILL.md', content: SKILL }), { text: 'Fixed.' }] : [
     call('write', { path: 'library/payload/skills/playbook/SKILL.md', content: PLAYBOOK }),
     call('write', { path: press, content: badFirst ? '---\nname: press\n---\nPush.\n' : SKILL }),
@@ -43,6 +50,12 @@ function principal(request, { badFirst, next, press = 'library/payload/skills/pr
     { text: 'The library is ready.' },
   ]
   return steps[Math.min(step, steps.length - 1)]
+}
+
+// What a helper does in the fake: writes the notes its task names, then ends.
+function helper(request) {
+  const notes = text(request.messages.find(message => message.role === 'user').content).match(/notes\/\S+\.md/)[0]
+  return request.messages.at(-1).role === 'tool' ? { text: 'Noted.' } : call('write', { path: notes, content: `Findings for ${notes}\n` })
 }
 
 async function campaignDir(t, campaign) {
@@ -150,6 +163,18 @@ test('the gate refuses what would not load or would cost every trial, and passes
   assert.match(await check(), /payload\/skills\/playbook\/SKILL\.md: missing; every worker reads it before acting/)
 })
 
+test('a principal\'s pi-subagents reads the configuration its campaign wrote, bound read-only over the user\'s', async () => {
+  // After the agent folder it lies in, at a mount point the host user made.
+  const own = await mkdtemp(path.join(isolation.root, 'subagent-'))
+  const target = path.join(process.env.KINEX_CONFIG_DIR, 'agent/extensions/subagent')
+  const argv = kind => python(`sandbox.sandboxed('${kind}', ['true'], '/', [], None, subagents=${JSON.stringify(own)})`)
+  const bwrap = await argv('bwrap')
+  const at = bwrap.findIndex((word, index) => word === '--ro-bind' && bwrap[index + 1] === own && bwrap[index + 2] === target)
+  assert.ok(at > bwrap.indexOf(path.dirname(path.dirname(target))) && existsSync(target), bwrap.join(' '))
+  assert.ok((await argv('docker')).includes(`type=bind,source=${own},target=${target},readonly`))
+  assert.ok(!(await python(`sandbox.sandboxed('bwrap', ['true'], '/', [], None)`)).includes(target))
+})
+
 test('a campaign runs as a command: trials, a principal, the next version, until every task is solved; the driver can be stopped and continued', { timeout: 300000 }, async t => {
   const fake = await fakeProvider(t, isolation.root)
   const firstWorker = Promise.withResolvers()
@@ -158,7 +183,8 @@ test('a campaign runs as a command: trials, a principal, the next version, until
   let workers = 0
   fake.respond = request => {
     const said = JSON.stringify(request.messages)
-    if (said.includes(PRINCIPAL)) return principal(request, { next: [] })
+    if (said.includes(PRINCIPAL)) return principal(request, { next: [], helpers: ['sim/open-door', 'sim/press-button'] })
+    if (said.includes(HELPER)) return helper(request)
     if (said.includes(WORKER)) {
       if (++workers === 1) { firstWorker.resolve(); return { wait: release.promise, text: 'Done.\n\n## For the library\n- observed: the button needs a press' } }
       return { text: 'Done.\n\n## For the library\n- observed: the door opens with a press' }
@@ -206,11 +232,25 @@ test('a campaign runs as a command: trials, a principal, the next version, until
   assert.ok(!existsSync(path.join(workspace, 'runs', v0[0].id, 'e1/workspace')))
   assert.match((await json(path.join(workspace, '.kinex/agent/settings.json'))).packages[0], /node_modules\/pi-subagents$/)
   assert.ok(existsSync(path.join(workspace, 'reference/check')))
-  assert.equal((await json(path.join(dir, KEPT, 'principals/p0001/result.json'))).version, 'V1')
+  const result = await json(path.join(dir, KEPT, 'principals/p0001/result.json'))
+  assert.equal(result.version, 'V1')
   // The principal ran the gate itself, as a command in its sandbox.
-  assert.match(await readFile(path.join(dir, KEPT, 'principals/p0001/record/session.jsonl'), 'utf8'), /No problems: the library may ship/)
-  // Only workers and the principal ever asked the model: the loop is code.
-  assert.ok(fake.requests.every(request => JSON.stringify(request.messages).includes(WORKER) || JSON.stringify(request.messages).includes(PRINCIPAL)))
+  const record = path.join(dir, KEPT, 'principals/p0001/record')
+  const session = await readFile(path.join(record, 'session.jsonl'), 'utf8')
+  assert.match(session, /No problems: the library may ship/)
+  // Its helpers ran as pi-subagents recommends: started together, with no wait, they wrote their notes and their results
+  // came back to it, the headless session waiting for them; their sessions lie beside its own and their cost counts in its.
+  assert.deepEqual(await json(path.join(dir, KEPT, 'principals/p0001/subagent/config.json')), { disabledFeatures: ['session-sharing', 'external-machines'], globalConcurrencyLimit: 2 })
+  assert.deepEqual(await Promise.all(['open-door', 'press-button'].map(name => readFile(path.join(workspace, `notes/${name}.md`), 'utf8'))),
+    ['Findings for notes/open-door.md\n', 'Findings for notes/press-button.md\n'])
+  assert.match(session, /subagent-notify/)
+  const helpers = (await readdir(record, { recursive: true })).filter(file => file.endsWith(`${path.sep}session.jsonl`))
+  assert.equal(helpers.length, 2, helpers.join(' '))
+  const asked = fake.requests.filter(request => [PRINCIPAL, HELPER].some(marker => JSON.stringify(request.messages).includes(marker)))
+  assert.ok(asked.some(request => !JSON.stringify(request.messages).includes(PRINCIPAL)))
+  assert.equal(result.usage.output, 20 * asked.length)
+  // Only workers, the principal and its helpers ever asked the model: the loop is code.
+  assert.ok(fake.requests.every(request => [WORKER, PRINCIPAL, HELPER].some(marker => JSON.stringify(request.messages).includes(marker))))
   const { stdout } = await exec(process.execPath, [entry, 'code-as-skill', 'status'], { cwd: dir })
   assert.match(stdout, /Solved 2\/2 tasks after 6 episodes/)
   assert.match(stdout, /p0001 from V0: published V1/)

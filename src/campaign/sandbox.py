@@ -3,7 +3,8 @@ empty root: bubblewrap's, or where that cannot run a Docker container's; there i
 other way to run one. It sees the system, Node, Kinex, Python, the campaign's shared
 Kinex Python environment and Kinex's configuration, and writes its workspace, its record
 and Kinex's agent folders, where credentials are refreshed under a lock every child
-shares. The campaign's other files, kinex-sim and the verdicts have no name inside. It shares
+shares; a principal's pi-subagents reads the configuration its campaign wrote for it.
+The campaign's other files, kinex-sim and the verdicts have no name inside. It shares
 the host's network, which DDS to a worker's simulator and the model's API need."""
 import os
 import re
@@ -19,6 +20,8 @@ NODE = os.environ.get("KINEX_NODE") or shutil.which("node")
 PYTHON = os.path.realpath(sys.executable)
 CONFIG = Path(os.environ.get("KINEX_CONFIG_DIR") or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "kinex")
 DATA = Path(os.environ.get("KINEX_DATA_DIR") or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "kinex")
+# Where pi-subagents reads its configuration: the agent folder Kinex gives Pi.
+SUBAGENTS = CONFIG / "agent" / "extensions" / "subagent"
 # A container's root is its image's, under the host's system folders bound over it.
 IMAGE = "ubuntu:24.04"
 
@@ -75,21 +78,27 @@ def _binds(python, folders):
     return readonly, [str(target) for target in (agent, state) if target.exists()], [str(folder) for folder in private]
 
 
-def sandboxed(kind, argv, cwd, own, python, name=None, env=None):
-    """`argv` run inside the sandbox in `cwd`, which may write `own` (the child's workspace and record)."""
+def sandboxed(kind, argv, cwd, own, python, name=None, env=None, subagents=None):
+    """`argv` run inside the sandbox in `cwd`, which may write `own` (the child's workspace and record). `subagents` is
+    the folder whose configuration its pi-subagents reads, in place of the user's."""
+    if subagents:
+        SUBAGENTS.mkdir(parents=True, exist_ok=True)
     folders, links = _system()
     readonly, writable, private = _binds(python, folders)
     writable += map(str, own)
+    # Bound last, over the agent folder it lies in.
+    covers = [(str(subagents), str(SUBAGENTS))] if subagents else []
     home = str(Path.home())
     if kind == "docker":
-        mount = lambda target, flag="": ["--mount", f"type=bind,source={target},target={target}{flag}"]
+        mount = lambda source, flag="", target=None: ["--mount", f"type=bind,source={source},target={target or source}{flag}"]
         # No --init: Docker puts its init at /sbin, which here is the host's.
         return ["docker", "run", "--rm", *(["--name", name] if name else []), "--network", "host", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges", "--user", f"{os.getuid()}:{os.getgid()}",
                 "--tmpfs", "/tmp:exec,mode=1777", "--tmpfs", f"{home}:exec,mode=1777",
                 *[word for target in folders + readonly for word in mount(target, ",readonly")],
                 *[word for target in writable for word in mount(target)],
-                *[word for folder in private for word in ("--tmpfs", f"{folder}:exec,mode=1777")], "--workdir", str(cwd),
+                *[word for folder in private for word in ("--tmpfs", f"{folder}:exec,mode=1777")],
+                *[word for source, target in covers for word in mount(source, ",readonly", target)], "--workdir", str(cwd),
                 # A container starts with the image's environment, so the child's own is named variable by variable.
                 *[word for variable in (env or {}) if re.fullmatch(r"[A-Za-z_]\w*", variable) for word in ("--env", variable)],
                 # /dev/shm is the sandbox's own, so DDS reaches the simulator over UDP rather than shared memory.
@@ -101,7 +110,8 @@ def sandboxed(kind, argv, cwd, own, python, name=None, env=None):
             "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", home,
             *[word for target in readonly for word in ("--ro-bind", target, target)],
             *[word for target in writable for word in ("--bind", target, target)],
-            *[word for folder in private for word in ("--tmpfs", folder)], "--chdir", str(cwd), "--setenv", "FASTDDS_BUILTIN_TRANSPORTS", "UDPv4", "--", *map(str, argv)]
+            *[word for folder in private for word in ("--tmpfs", folder)],
+            *[word for source, target in covers for word in ("--ro-bind", source, target)], "--chdir", str(cwd), "--setenv", "FASTDDS_BUILTIN_TRANSPORTS", "UDPv4", "--", *map(str, argv)]
 
 
 def sandbox_of(python):

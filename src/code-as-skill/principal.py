@@ -117,6 +117,10 @@ def _prepare(campaign, layout, workspace, input, trials):
     write_json(workspace / ".kinex/agent/settings.json", {"packages": [str(package("pi-subagents"))]})
     delegate = {"disabled": False, **({"thinking": campaign.principal.thinking} if campaign.principal.thinking else {})}
     write_json(workspace / ".pi/settings.json", {"subagents": {"disableBuiltins": True, "agentOverrides": {"delegate": delegate}}})
+    # pi-subagents' own configuration, which the sandbox shows it in place of the user's: no helper's session is shared
+    # outside the campaign or runs on another machine, and one call runs at most the campaign's helpers at once.
+    write_json(workspace.parent / "subagent/config.json", {"disabledFeatures": ["session-sharing", "external-machines"],
+                                                           "globalConcurrencyLimit": campaign.principal.helpers})
 
 
 def _run(campaign, layout, dir, input):
@@ -126,7 +130,7 @@ def _run(campaign, layout, dir, input):
     sandbox = sandbox_of(layout.python)
     deadline = time.time() + campaign.principal.hours * 3600
     turn = lambda prompt, resume: run_session(campaign.principal, workspace, dir / "record", prompt, deadline + GRACE_S,
-                                              sandbox, layout.python, resume, helpers=True)
+                                              sandbox, layout.python, resume, dir / "subagent")
     ended = turn(fill(f"{FRAME.strip()}\n\n{RULES.strip()}", {
         "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS), "HELPERS": str(campaign.principal.helpers),
         # Named with its base too: a library inherited from another campaign may hold rows of a principal of the same id.
