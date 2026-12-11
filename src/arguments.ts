@@ -4,7 +4,7 @@ import type { Mode } from "./integration/interaction.ts"
 const valued = new Set(["--model", "--provider", "--thinking", "--session", "--mode", "--export"])
 const supported = new Set([
   "messages", "fileArgs", "unknownFlags", "diagnostics", "help", "version", "model", "provider",
-  "thinking", "session", "continue", "resume", "mode", "print", "export",
+  "thinking", "session", "continue", "resume", "mode", "print", "export", "resumeFlags",
 ])
 const replacements: Record<string, string> = { seed: 'kinex "prompt"', json: "--mode json", effort: "--thinking" }
 

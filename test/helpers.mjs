@@ -16,7 +16,6 @@ export async function isolate() {
   process.env.KINEX_DATA_DIR = path.join(root, 'data')
   process.env.PI_CODING_AGENT_DIR = path.join(root, 'config', 'agent')
   process.env.PI_SKIP_VERSION_CHECK = '1'
-  process.env.PI_TELEMETRY = '0'
   for (const name of Object.keys(process.env)) if (name.endsWith('API_KEY') || name.endsWith('API_TOKEN')) delete process.env[name]
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) }
 }

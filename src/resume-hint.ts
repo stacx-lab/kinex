@@ -9,11 +9,11 @@ function quote(value: string): string {
 
 /** Match only the complete hint Pi emits, its command on a line of its own, never text inside a rendered reply. */
 export function rewriteResumeHint(chunk: string, manager: SessionManager): string {
-  const text = stripTerminalSequences(chunk)
-  if (!/^To resume this session:\npi (?:--session-dir .+ )?--session [\w-]+\n$/.test(text)) return chunk
-  if (!text.endsWith(`--session ${manager.getSessionId()}\n`)) return chunk
+  const named = /^To resume this session:\npi (?:--(?:agent|session)-dir .+ )?--session (.+)\n$/.exec(stripTerminalSequences(chunk))?.[1]
   const file = manager.getSessionFile()
-  if (!manager.isPersisted() || !file || !existsSync(file)) return chunk
+  if (!named || !manager.isPersisted() || !file || !existsSync(file)) return chunk
+  // Pi names a session in its directory by ID and one opened from elsewhere by its path, quoted when needed.
+  if (named !== manager.getSessionId() && named !== file && named !== quote(file)) return chunk
   const start = chunk.indexOf("pi ")
   return `${chunk.slice(0, start)}kinex --session ${quote(path.resolve(file))}\n`
 }
