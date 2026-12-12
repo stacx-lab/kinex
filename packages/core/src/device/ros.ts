@@ -320,16 +320,21 @@ export async function rosCatalog(cwd: string) {
     catalog: Object.fromEntries(ready.flatMap(device => Object.entries(resolvedOperations(device)).map(([name, op]) => [`${device.name}.${name}`, op]))) }
 }
 
+// One process at a time, the program runtimes last. Deleting a participant while a discovery callback runs in it
+// never returns in the Python environment Kinex prepares, and a process leaving together with others hears of their
+// departures then. A ready device host has deleted its participant when it answers its unload, so the next goes
+// while it exits; any other process has left once it has exited.
 export async function closeRos() {
-  const results = await Promise.allSettled([
-    ...[...hosts().values()].map(async host => {
-      try { if (host.ready) await request(host, "unload", {}) }
-      finally { await terminate(host, true) }
-    }),
-    ...[...runtimes().values()].map(host => terminate(host, true)),
-  ])
+  const errors: unknown[] = []
+  const exits: Array<Promise<void>> = []
+  for (const host of hosts().values()) {
+    if (!host.ready) { await terminate(host, true); continue }
+    await request(host, "unload", {}).catch((error: unknown) => { errors.push(error) })
+    exits.push(terminate(host, true))
+  }
+  for (const host of runtimes().values()) await terminate(host, true)
+  await Promise.all(exits)
   hosts().clear()
   runtimes().clear()
-  const errors = results.filter(result => result.status === "rejected").map(result => result.reason)
   if (errors.length) throw new AggregateError(errors, "ROS disposal failed")
 }

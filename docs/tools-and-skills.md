@@ -206,7 +206,8 @@ program went the way it did. A failed call raises `kinex.RPCError` with code
 
 Core defines only the exchange; the host answers it. Standalone runs each call as
 a Pi session of its own, without tools, on the application's model runtime, so
-every provider and credential configured for Kinex serves it. `/subagent
+every provider and credential configured for Kinex serves it; what it spends counts
+in the session's cost and `/session` usage. `/subagent
 <provider/model> [thinking]` chooses the model for all later calls and
 `/subagent session` returns to the session's model, which is also the default; the
 choice is kept in `subagent.json` of the Kinex configuration directory. A call's
@@ -221,25 +222,26 @@ and no device is touched. It is a user command, not a model tool.
 
 A program's chart is its top-level statements, with the `main` that
 `asyncio.run(main())` starts opened in place. A chart is a tree of steps rather
-than a graph of statements:
+than a graph of statements. Each step shows the source it comes from as written,
+the whole statement when that is all it does, with a tag for its kind; computation,
+assignments and device bindings draw nothing:
 
 | Step | From |
 | --- | --- |
 | Subagent | `subagent(...)`, with the first line of its instruction and the names of what it is shown |
-| Device operation | A topic's `next` or `publish`, a service call and an action's goal, labelled with the operation; a computed name shows its expression |
-| Wait | `world.wait` with its seconds, and each tick of `world.rate` |
-| Call | A call to a library function, a function of the same file or, for a file outside the library, of a sibling module. One node, which opens into the callee's chart |
-| Computation | Consecutive statements that touch no device and call no charted function, folded into one node; branches and loops that only compute fold with them |
+| Device operation | A topic's `next` or `publish`, a service call and an action's goal, coloured by its device |
+| Wait | `world.wait`, `asyncio.sleep` and each tick of `world.rate` |
+| Call | A call to a library function, a function of the same file or, for a file outside the library, of a sibling module. One node, folded until clicked, which opens into the callee's chart. A function called with devices is charted once for each set of them, so its operations show the devices the call passed |
 | Branch, loop, try, scope | `if`/`match`, `for`/`while`, `try`, `with`; a test that only leaves (`if error: raise`) is one guard node |
-| Concurrency | `asyncio.gather` and `asyncio.wait` as branches between two bars, `create_task` as a task running alongside until it is awaited or cancelled, `asyncio.timeout`/`wait_for` as scopes |
+| Concurrency | `asyncio.gather` and `asyncio.wait`: their arguments as columns between two bars, the statement as the join below. A goal or `asyncio.create_task` started without awaiting it: its own column beside the program's, joined by the statement that awaits or cancels it; one that nothing in its block awaits or cancels runs on, marked not awaited. A coroutine bound to a name, such as `left = side(...)`, runs nothing until awaited, so its statement is drawn where it is gathered or awaited. `asyncio.timeout`/`wait_for` as scopes |
 | Exit | `finish`, `return`, `raise`, `break`, `continue` |
 
 An `await` on its own is an ordinary step: only the constructs above run things at
 the same time. The chart shows what the source says. A function passed as a
 value, a method of an object and anything in `kinex.common` cannot be opened: it
-is a plain node where the program awaits it and part of the computation otherwise.
-Failure cleanup (stopping the commanded devices) is not drawn. Calls are named by
-library path however the code imports them. `kinex.host.flow` produces the
+is a plain node where the program awaits it and draws nothing otherwise.
+Failure cleanup (stopping the commanded devices) is not drawn. An opened function is
+named by its library path however the code imports it. `kinex.host.flow` produces the
 chart as the `Flow` schema of `@kinex/core/lib/flow`; the page is the viewer asset
 with that data embedded.
 

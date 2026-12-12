@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import {
   createAgentSession, DefaultResourceLoader, resolveCliModel, SessionManager, SettingsManager,
-  type CreateAgentSessionOptions, type ModelRuntime,
+  type CreateAgentSessionOptions, type ModelRuntime, type UsageRecord,
 } from "@earendil-works/pi-coding-agent"
 import type { Subagent } from "@kinex/core"
 import SYSTEM from "./subagent.txt"
@@ -21,20 +21,23 @@ function level(value: string | undefined): Thinking | undefined {
   return found
 }
 
+/** The subagent setting saved in `file`; none means the session's model. */
+export async function subagentSettings(file: string): Promise<SubagentSettings> {
+  const text = await readFile(file, "utf8").catch(() => "")
+  if (!text.trim()) return {}
+  const value: unknown = JSON.parse(text)
+  const field = (name: string) => value && typeof value === "object" && typeof Reflect.get(value, name) === "string" ? String(Reflect.get(value, name)) : undefined
+  return { model: field("model"), thinking: level(field("thinking")) }
+}
+
 /**
  * Subagents for programs: each call is a Pi session of its own, without tools, on the
  * application's model runtime, so every provider and credential the user configured
- * for Kinex serves it.
+ * for Kinex serves it. What it spends goes to `usage`, which the session in front of the user counts.
  */
-export function createSubagents(options: { modelRuntime: ModelRuntime; agentDir: string; file: string; directory(): string; sessionModel(): Model | undefined }) {
+export function createSubagents(options: { modelRuntime: ModelRuntime; agentDir: string; file: string; directory(): string; sessionModel(): Model | undefined; usage(record: UsageRecord): void }) {
   const { modelRuntime, agentDir, file } = options
-  const read = async (): Promise<SubagentSettings> => {
-    const text = await readFile(file, "utf8").catch(() => "")
-    if (!text.trim()) return {}
-    const value: unknown = JSON.parse(text)
-    const field = (name: string) => value && typeof value === "object" && typeof Reflect.get(value, name) === "string" ? String(Reflect.get(value, name)) : undefined
-    return { model: field("model"), thinking: level(field("thinking")) }
-  }
+  const read = () => subagentSettings(file)
   const named = (reference: string): { model: Model; thinking?: Thinking } => {
     const resolved = resolveCliModel({ cliModel: reference, modelRuntime })
     if (!resolved.model) throw new Error(resolved.error ?? `Unknown model ${reference}`)
@@ -78,6 +81,7 @@ export function createSubagents(options: { modelRuntime: ModelRuntime; agentDir:
       return { text, model: name(model) }
     } finally {
       signal.removeEventListener("abort", abort)
+      for (const message of session.messages) if (message.role === "assistant") options.usage({ kind: "subagent", provider: message.provider, model: message.model, usage: message.usage })
       session.dispose()
     }
   }

@@ -31,7 +31,7 @@ before each worker starts, the trial runs `kinex code-as-skill prepare-python
 | Command | Effect |
 | --- | --- |
 | `kinex code-as-skill run <campaign.json>` | Run the campaign until it ends; run it again to continue it. |
-| `kinex code-as-skill status` | Tasks solved, episodes, cost, versions and principals. |
+| `kinex code-as-skill status` | Tasks solved, episodes, cost (what every session recorded, as Pi's `/session` counts it), versions and principals. |
 | `kinex code-as-skill stop [--jobs]` | Stop the driver; with `--jobs`, its trials and principal too. |
 | `kinex code-as-skill install <version> [--task <id>]` | Install a version into the workspace, as a trial ships it. |
 | `kinex code-as-skill check <library> [--tasks <json>] [--python <dir>]` | The gate, as the controller runs it. |
@@ -138,6 +138,14 @@ gate), `library/` (the newest version: `payload/` ships, `memory/` is the
 principal's) and `notes/`. Its prompt is H13's distillation prior with Kinex's
 folder names; it is told to leave `runs/` and `reference/` as they are, which are
 its own copies.
+
+Its helpers are pi-subagents' `delegate`, started as the `subagent` tool's
+description and the `pi-subagents` skill say: the prompt adds only the agent,
+how many may run at once and where they write. A headless Kinex waits for them,
+and each result comes back to the principal as it finishes. pi-subagents reads
+the configuration the campaign writes beside the workspace (`subagent/`) in place
+of the user's: no helper's session is shared outside the campaign or runs on
+another machine, and one call runs at most `principal.helpers` at once.
 
 ## The gate
 

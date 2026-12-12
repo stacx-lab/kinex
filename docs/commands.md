@@ -61,8 +61,9 @@ paths; the images themselves are drawn under the row where the terminal can.
 `/visualize` reads source without running it and writes one self-contained page, by
 default under `.kinex/flow/`. `/visualize path/to/program.py` charts a whole program,
 `path/to/file.py:function` one of a file's functions and `module.function` a library
-function. Each device operation, wait and call is a node; clicking a call opens that
-function's own chart in place, and clicking any node shows its source lines. See
+function. Each device operation, wait and call is a node showing its statement as
+written; clicking a call opens that function's own chart in place, and clicking any
+node shows its source lines. See
 [flow charts](tools-and-skills.md#flow-charts).
 
 `/subagent` shows the model that [subagents in programs](tools-and-skills.md#subagents-in-programs)
@@ -120,6 +121,7 @@ rate or leave it out when it is not needed. See
 | `kinex update`                               | Update Kinex and its bundled Pi SDK.         |
 | `kinex update --extensions`                  | Update installed packages, preserving pins.  |
 | `kinex update --all`                         | Update both Kinex and installed packages.    |
+| `kinex doctor [--json]`                      | Check why a workspace would not run.         |
 | `kinex code-as-skill run campaign.json`      | Practise sim tasks into a skill library.     |
 | `kinex code-as-policy run campaign.json`     | Practise one sim task into one program.      |
 
@@ -143,6 +145,15 @@ it, stop it, install a library version into the workspace and gate a library. Se
 kept in `.kinex/code-as-policy/`; `status`, `stop` and `install P<n>` inspect it,
 stop it and install a program into the workspace. See
 [self-improvement of one program](code-as-policy.md).
+
+`kinex doctor` checks, without changing the workspace, what most often stops Kinex
+from running: the Kinex and Node versions, which `.kinex` the current directory
+uses and its configuration, whether the Python provider's Pixi or uv is on PATH,
+whether `.kinex/python` is built and current (for ROS, with `custom_interfaces`),
+whether device profiles parse, and whether the default and subagent models have
+credentials. When `kinex-sim` is on PATH it also lists GPUs and the campaign sandbox.
+It never builds Python, starts devices or calls a model. Each line is `ok`, `warn`
+or `fail` with a fix; it exits 1 when a check fails, and `--json` prints the checks.
 
 See [device contracts](devices.md), [recording](agent-integration.md#recording) and
 [setup and calibration](setup.md) for the underlying contracts.

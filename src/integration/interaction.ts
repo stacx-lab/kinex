@@ -2,6 +2,8 @@ import { setupPermissionDefaults } from "@kinex/setup"
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { PermissionDeniedError, QuestionDeclinedError, kinexPermissionAction, loadPermissionRules, type RuntimeOptions, type Question } from "@kinex/core"
+import YOLO from "./yolo-answer.txt"
+import UNATTENDED from "./unattended-answer.txt"
 
 export type Mode = "ask" | "auto" | "yolo"
 export class Interaction {
@@ -44,7 +46,7 @@ export class Interaction {
       const action = kinexPermissionAction(request.permission, await loadPermissionRules(ctx.cwd), setupPermissionDefaults)
       if (action === "allow") return
       if (action === "ask" && ctx.hasUI) {
-        const choice = await this.dialog(() => ctx.ui.select(`Kinex: ${request.permission}\n${request.description}`, ["Allow once", "Allow for this session", "Deny"], { signal }))
+        const choice = await this.dialog(() => ctx.ui.select(`Kinex: ${request.permission}\n${request.description}`, ["Allow once", "Allow for this session", "Deny"], { signal, blockedKind: "permission" }))
         signal.throwIfAborted()
         if (choice === "Allow for this session") this.grants.add(key)
         if (choice === "Allow once" || choice === "Allow for this session") return
@@ -56,8 +58,7 @@ export class Interaction {
 
   async questions(questions: Question[]): Promise<Record<string, string>> {
     const { ctx, signal } = this.current()
-    if (this.mode === "yolo") return Object.fromEntries(questions.map(question => [question.question, "you are in yolo mode, process without answer, do not ask further questions, keep going until the task is solved."]))
-    if (!ctx.hasUI) return Object.fromEntries(questions.map(question => [question.question, "No user answer is available. Use existing evidence and keep unknown facts unknown."]))
+    if (this.mode === "yolo" || !ctx.hasUI) return Object.fromEntries(questions.map(question => [question.question, (this.mode === "yolo" ? YOLO : UNATTENDED).trim()]))
     const answers: Record<string, string> = {}
     for (const question of questions) {
       const choices = question.options.map(option => `${option.label}${option.description ? ` — ${option.description}` : ""}`)

@@ -9,7 +9,7 @@ How the system works:
   - library/payload/tasks/<part>/ is a task part, for the trials of the tasks it serves only: skills/ and lib/ installed over the global ones. A task's part is named as the task unless TASKS names another, shared by every task naming it. Its skill named as the part's last component (skills/<name>/SKILL.md) is read right after the playbook.
 - library/memory/ is your memory: it never ships, and the next session starts from the whole of library/ as you leave it. The controller reads library/memory/schedule.json. notes/ is scratch for this session only.
 - reference/ and runs/ are copies for you to read: leave them as they are. reference/INDEX.md lists what reference/ holds, including the gate that decides whether a library may ship.
-- Helpers: start sub-agents with the `subagent` tool (if it is not listed, call `subagents_enable` first): agent `delegate`, `async: true`, and a self-contained task, which is all a helper knows. A helper shares this workspace and writes its findings in notes/. Run at most [[HELPERS]] at once, join them with `bg_wait`, and read their notes before you write the library.
+- Helpers: sub-agents of agent `delegate`, started with the `subagent` tool as its description and the `pi-subagents` skill say (if it is not listed, call `subagents_enable` first). A helper knows only the task you give it, shares this workspace and writes its findings in notes/. Run at most [[HELPERS]] at once, and read their notes before you write the library.
 - This session is [[SESSION]]; it ends at [[DEADLINE]] (about [[HOURS]] h from now).
 Tasks (id, task):
 [[TASKS]]

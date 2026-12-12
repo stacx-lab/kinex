@@ -316,7 +316,7 @@ test('SDK configuration reload keeps isolation and nested cwd preserves the ance
   await app.host.session.prompt('inspect')
   assert.doesNotMatch(JSON.stringify(fake.requests), /PI_PROMPT_MUST_NOT_APPEAR/)
   for (const name of ['read', 'bash', 'write', 'edit', 'find', 'grep', 'ls']) assert.ok(fake.requests[0].tools.some(tool => tool.function.name === name), name)
-  assert.equal(app.host.services.settingsManager.getEnableInstallTelemetry(), false)
+  assert.equal(app.host.services.settingsManager.getEnableAnalytics(), false)
 })
 
 

@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -23,5 +27,10 @@ jobs:
           python-version: '3.12'
       - name: Install Python test dependencies
         run: python3 -m pip install -r packages/core/test/requirements.txt -r packages/setup/test/requirements.txt
+      # macOS's default TMPDIR lies under /var, a symlink to /private/var; tests compare
+      # temporary paths with the real paths that child processes report. Resolve it,
+      # keeping it outside $HOME, which the TUI footer shows as ~.
+      - if: runner.os == 'macOS'
+        run: echo "TMPDIR=$(cd "${TMPDIR:-/tmp}" && pwd -P)" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run check

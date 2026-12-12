@@ -128,6 +128,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     pi.on("session_start", async (_event, ctx) => {
       active = true
       owner.bind(ctx)
+      owner.appendUsage = record => { if (active) pi.appendUsage(record) }
       time.restore(ctx.sessionManager.getEntries())
       if (ctx.hasUI) {
         ctx.ui.setHeader((_tui, theme) => new Text(`${theme.fg("accent", "Kinex")} · robotics coding agent`, 1, 1))
