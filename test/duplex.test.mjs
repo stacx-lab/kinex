@@ -5,8 +5,6 @@ import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isolate, fakeProvider, workspace, bind, seed } from './helpers.mjs'
 const isolation = await isolate()
-const both = {interruptGeneration:true, interruptExec:true}
-const neither = {interruptGeneration:false, interruptExec:false}
 const { PythonSource } = await import('../dist/integration/duplex/source.js')
 after(isolation.cleanup)
 const { createApplication } = await import('../dist/application.js')
@@ -66,7 +64,7 @@ test('Pi starts Python before closing the tool JSON and joins exactly once', {ti
 })
 
 test('interrupt during unfinished tool call, preserve only location and one user message', {timeout:16000}, async t => {
-  const {session, fake, file} = await setup(t, async () => both)
+  const {session, fake, file} = await setup(t, async () => 'INTERRUPT_EXEC')
   const release = Promise.withResolvers()
   t.after(release.resolve)
   fake.steps.push(streaming('print("hidden")\nopen("running","w").close()\nawait asyncio.sleep(30)\nopen("old","w").close()\n', () => release.promise))
@@ -84,7 +82,7 @@ test('interrupt during unfinished tool call, preserve only location and one user
 
 test('explicit stop during the tool pauses without invoking the judge', {timeout:16000}, async t => {
   let decisions = 0
-  const {session, fake, file} = await setup(t, async () => { decisions++; return neither })
+  const {session, fake, file} = await setup(t, async () => { decisions++; return 'CONTINUE' })
   fake.steps.push({tool:'exec', args:{python:'open("live","w").close()\nawait asyncio.sleep(30)'}})
   const work = session.prompt('start')
   assert.ok(await exists(file('live')))
@@ -99,7 +97,7 @@ test('generation alone can stop before any tool is admitted', {timeout:16000}, a
   const seen = []
   const {session, fake} = await setup(t, async snapshot => {
     seen.push(snapshot)
-    return {...neither,interruptGeneration:true}
+    return 'INTERRUPT_GENERATION'
   })
   const started = Promise.withResolvers()
   fake.steps.push({stream:async (send,res) => {
@@ -119,7 +117,7 @@ test('generation alone can stop before any tool is admitted', {timeout:16000}, a
 })
 
 test('generation cut drains complete Python without sealing a partial line or suite', {timeout:16000}, async t => {
-  const {session, fake, file} = await setup(t, async () => ({...neither,interruptGeneration:true}))
+  const {session, fake, file} = await setup(t, async () => 'INTERRUPT_GENERATION')
   const release = Promise.withResolvers()
   t.after(release.resolve)
   const python = 'open("running","w").close()\nawait asyncio.sleep(.3)\nx = 40\nx + 2\nif True:\n    open("bad","w").close()\n    print('
@@ -133,11 +131,12 @@ test('generation cut drains complete Python without sealing a partial line or su
   await assert.rejects(stat(file('bad')), {code:'ENOENT'})
 })
 
-test('exec-only interrupt accepts late tokens for history without executing them', {timeout:16000}, async t => {
+test('camera interruption stops generation and excludes late tokens from the call', {timeout:16000}, async t => {
+  const ready = captureCell(t)
   const release = Promise.withResolvers()
   const {session, fake, file} = await setup(t, async () => {
     release.resolve()
-    return {...neither,interruptExec:true}
+    return 'INTERRUPT_EXEC'
   })
   const before = 'open("running","w").close()\nawait asyncio.sleep(30)\n'
   const after = 'open("forbidden","w").close()\n'
@@ -150,11 +149,12 @@ test('exec-only interrupt accepts late tokens for history without executing them
   }})
   const work = session.prompt('start')
   assert.ok(await exists(file('running')))
-  await session.prompt('cancel motion',{streamingBehavior:'steer'})
+  const cell = await ready
+  cell.onFrames({wrist:'moved'})
   await work
   const messages = fake.requests[1].messages
   const call = messages.find(m=>m.tool_calls)?.tool_calls[0]
-  assert.equal(JSON.parse(call.function.arguments).python,before+after)
+  assert.equal(JSON.parse(call.function.arguments).python,before)
   assert.equal(messages.find(m=>m.tool_call_id==='live_2').content,'interrupted at line 2')
   await assert.rejects(stat(file('forbidden')),{code:'ENOENT'})
 })
@@ -176,7 +176,7 @@ test('camera checks do not freeze, overlap, leak into history or apply to a late
   const {session, fake, file} = await setup(t, async snapshot => {
     seen.push(snapshot)
     if (seen.length===1) return late.promise
-    return both
+    return 'INTERRUPT_EXEC'
   })
   const ready = captureCell(t)
   fake.steps.push({tool:'exec',args:{python:'open("running","w").close()\nawait asyncio.sleep(.4)\nopen("next","w").close()\nawait asyncio.sleep(30)'}})
@@ -186,7 +186,7 @@ test('camera checks do not freeze, overlap, leak into history or apply to a late
   cell.onFrames({wrist:'one'})
   cell.onFrames({wrist:'skipped'})
   assert.ok(await exists(file('next')))
-  late.resolve(both)
+  late.resolve('INTERRUPT_EXEC')
   await delay(50)
   cell.onFrames({wrist:'two'})
   await work
@@ -204,8 +204,8 @@ test('user input supersedes a camera decision and can keep both streams running'
   const started = Promise.withResolvers()
   const {session, fake, file} = await setup(t, async snapshot => {
     if (!snapshot.user) { started.resolve(); return late.promise }
-    late.resolve(both)
-    return neither
+    late.resolve('INTERRUPT_EXEC')
+    return 'CONTINUE'
   })
   const ready = captureCell(t)
   fake.steps.push(streaming('open("running","w").close()\nawait asyncio.sleep(.4)\n42\n', () => delay(900)))
@@ -240,29 +240,35 @@ test('changed streamed arguments fail without replaying any prefix', {timeout:16
   assert.match(fake.requests[1].messages.at(-1).content, /Invalid streamed arguments/)
 })
 
-test('Luna asks only active questions, labels camera pairs and falls back independently', async t => {
+test('Luna asks one question with the available actions and labeled camera pairs', async t => {
   const { luna } = await import('../dist/integration/duplex/decision.js')
   const key = process.env.OPENAI_API_KEY
   t.after(() => { if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key })
   process.env.OPENAI_API_KEY = 'fake'
   const bodies = []
+  const answer = {name:'interruption',type:'choice',choice:'INTERRUPT_GENERATION',confidence:.95}
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     assert.equal(url, 'https://api.openai.com/v1/decisions')
     bodies.push(JSON.parse(opts.body))
-    return Response.json({answers:[
-      {name:'execution',type:'choice',choice:'CONTINUE',confidence:.5},
-      {name:'generation',type:'choice',choice:'INTERRUPT',confidence:.95},
-    ]})
+    return Response.json({answers:[answer]})
   })
   const snapshot = {task:'pick',source:'await grip()',line:1,generating:true,executing:true,
     previous:{cam:'prev'},current:{cam:'now',wrist:'hand'}}
   const signal = AbortSignal.timeout(500)
-  assert.deepEqual(await luna(snapshot,signal), {...neither,interruptGeneration:true})
-  assert.deepEqual(await luna({...snapshot,user:'change'},signal), both)
-  assert.deepEqual(await luna({...snapshot,generating:false},signal), neither)
+  assert.equal(await luna(snapshot,signal), 'INTERRUPT_GENERATION')
+  answer.choice = 'INTERRUPT_EXEC'
+  assert.equal(await luna({...snapshot,generating:false},signal), 'INTERRUPT_EXEC')
+  assert.equal(await luna({...snapshot,executing:false,user:'change'},signal), 'INTERRUPT_GENERATION')
   assert.equal(bodies[0].model,'gpt-6-luna')
-  assert.deepEqual(bodies[0].questions.map(q=>q.name),['generation','execution'])
-  assert.deepEqual(bodies[2].questions.map(q=>q.name),['execution'])
+  assert.deepEqual(bodies.map(b=>b.questions.map(q=>q.choices.map(c=>c.value))),[
+    [['CONTINUE','INTERRUPT_GENERATION','INTERRUPT_EXEC']],
+    [['CONTINUE','INTERRUPT_EXEC']],
+    [['CONTINUE','INTERRUPT_GENERATION']],
+  ])
+  answer.confidence = .5
+  assert.equal(await luna(snapshot,signal), 'CONTINUE')
+  answer.choice = 'CONTINUE'
+  assert.equal(await luna({...snapshot,user:'change'},signal), 'INTERRUPT_EXEC')
   assert.deepEqual(bodies[0].input[0].content.slice(1).map(c=>c.text??c.image_url),[
     'Previous cam','data:image/jpeg;base64,prev','Current cam','data:image/jpeg;base64,now','Current wrist','data:image/jpeg;base64,hand'])
 })
@@ -298,7 +304,7 @@ test('existing asyncio.run scripts keep their own event loop', {timeout:16000}, 
 })
 
 test('Responses API preserves the interrupted call ID and the received prefix', {timeout:16000}, async t => {
-  const {session, fake, file} = await setup(t,async () => both,{api:'openai-responses'})
+  const {session, fake, file} = await setup(t,async () => 'INTERRUPT_EXEC',{api:'openai-responses'})
   const python = 'open("running","w").close()\nawait asyncio.sleep(30)\n'
   const reply = (res, data) => res.write('data: '+JSON.stringify(data)+'\n\n')
   fake.steps.push({stream:async (_,res) => {

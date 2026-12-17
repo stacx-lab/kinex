@@ -21,27 +21,25 @@ another top-level statement rules out further branches or the call ends.
 Pi joins the running call by ID. Changed arguments or a truncated stream
 after dispatch stop the call without replaying its effects.
 
-## Two independent decisions
+## Interruption decisions
 
 A user message during generation or inline execution takes priority over any
 camera check. Kinex holds new output and freezes new Python statements and
 device sends while deciding. Already issued commands follow device semantics.
 Camera checks run in the background and never freeze execution while waiting.
 
-Luna answers one question per active process in a single request. Should
-generation stop? Should inline Python stop, including its queued statements?
+Luna makes one choice from the actions available at the time. A custom
+`judge` returns the same string values.
 
-| Stop generation | Stop exec | What happens |
-| --- | --- | --- |
-| No | No | Keep generating and executing. |
-| Yes | No | End the response. Run already submitted complete statements and discard the unfinished tail. |
-| No | Yes | Interrupt Python. Keep the rest of the generated call in the transcript without executing it. |
-| Yes | Yes | End the response and interrupt Python. Discard all pending actions. |
+| Decision | What happens |
+| --- | --- |
+| `CONTINUE` | Keep all active work running. |
+| `INTERRUPT_GENERATION` | Stop generation. Run submitted complete statements and discard the unfinished tail. |
+| `INTERRUPT_EXEC` | Interrupt Python, discard pending actions and stop any ongoing generation. |
 
-For example, changing the destination while the gripper closes can stop
-generation alone if the submitted code contains only the grasp. If it already
-contains the old placement, stopping generation alone would still allow the
-placement. The judge must also interrupt execution to discard that code.
+For example, when the user changes the destination, stop generation alone
+if the submitted code contains only the grasp. If the old placement is
+already queued, choose `INTERRUPT_EXEC` to cancel it.
 
 Before an exec starts, a generation cut produces no tool call. Once Python
 has started, Pi keeps one call and its original ID. When only generation is
@@ -77,9 +75,9 @@ simulator. No fresh frames, no camera request. A busy judge skips ticks.
 Changing execution lines invalidates a pending camera decision.
 
 Missing credentials disable the default camera monitor. For a user correction,
-a missing key, error, two-second timeout or uncertain answer stops the affected
-process. A failed camera check leaves it running. Each answer needs confidence
-of at least 0.8. A newer user message supersedes the previous decision.
+a missing key, error, two-second timeout or confidence below 0.8 stops all
+active generation and inline execution. A failed or uncertain camera check
+leaves both running. A newer user message supersedes the previous decision.
 
 ## Verification
 

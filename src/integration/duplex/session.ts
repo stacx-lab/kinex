@@ -97,10 +97,10 @@ export class DuplexSession {
         void this.decide()
       }
     }
-    // finish() and failures may close a stream early. An exec-only interruption must let it finish.
+    // finish() and errors can end Python before the model closes the tool call.
     const settled = () => {
       run.done = true
-      if (this.current === run && !cell.interrupted) this.generation?.cut()
+      if (this.current === run) this.generation?.cut()
     }
     void result.then(settled, settled)
     return run
@@ -164,8 +164,8 @@ export class DuplexSession {
     this.decision = undefined
     if (run !== this.current || (user === undefined && (run?.done || line !== cell?.line))) return
 
-    if (choice.interruptExec && executing && run && !run.done) this.interrupt(run)
-    if (choice.interruptGeneration && generation && this.generation === generation) {
+    if (choice === "INTERRUPT_EXEC" && run) return this.interrupt(run)
+    if (choice === "INTERRUPT_GENERATION" && generation && this.generation === generation) {
       cell?.seal(true)
       generation.cut()
     }
@@ -175,6 +175,7 @@ export class DuplexSession {
   private interrupt(run: Run) {
     this.revoked = true
     run.cell.control("interrupt")
+    this.generation?.cut()
   }
 
   stop(deviceID?: string) {
@@ -183,7 +184,6 @@ export class DuplexSession {
     this.paused = true
     this.decision?.abort()
     this.interrupt(run)
-    this.generation?.cut()
     // The independent device host is reachable even if Python is stuck in native code.
     run.stopping ??= this.tools.call("device_stop", { deviceID }, {
       sessionID: this.ctx.sessionManager.getSessionId(), directory: this.ctx.cwd,
@@ -196,7 +196,6 @@ export class DuplexSession {
     const run = this.current
     if (run) {
       this.interrupt(run)
-      this.generation?.cut()
       await Promise.allSettled([run.result, run.stopping])
       if (run === this.current) this.current = undefined
     }

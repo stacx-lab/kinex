@@ -40,7 +40,7 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
       generation.abort()
       return
     }
-    if (fault && !active.cell.interrupted) {
+    if (fault) {
       active.fault = fault
       active.cell.control("interrupt")
     }

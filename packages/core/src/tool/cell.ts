@@ -20,8 +20,7 @@ export class ExecCell {
   get interrupted() { return this.mode === "interrupt" }
 
   append(text: string) {
-    // Even after execution stops, Pi needs the full arguments if generation continues.
-    if (this.end || !text) return
+    if (this.end || this.interrupted || !text) return
     if (this.prefix.length + text.length > 1_048_576) {
       this.control("interrupt")
       throw new Error("Inline Python exceeds the source limit")

@@ -71,7 +71,9 @@ test('hard interruption is location only and does not flush incomplete tails or 
   const {cell, result} = start('x = 17\nprint("do not expose this")\nawait asyncio.sleep(30)\nx = 9')
   await wait(() => cell.line === 3)
   cell.control('interrupt')
+  const prefix = cell.source
   cell.append('99\n')
+  assert.equal(cell.source, prefix)
   const reply = await result
   assert.equal(reply.output, 'interrupted at line 3')
   assert.ok(!reply.attachments && !reply.isError)
