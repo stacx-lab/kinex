@@ -45,9 +45,10 @@ Decisions API using `gpt-6-luna`, regardless of the main provider. Missing
 credentials, errors, a two-second timeout or confidence below 0.8 trigger
 interruption. Embedders may pass a custom `judge` to `createApplication`.
 
-Filter observations locally. Python can call
-`await kinex.notify_change("destination moved", image=frame)` with an optional
-image message or path. Pi extensions can emit `kinex:environment` with
+Kinex does not monitor camera feeds automatically. A Python loop can
+filter observations locally and report a relevant change with
+`await kinex.notify_change("destination moved", image=frame)`. The optional
+image can be a message or a path. Pi extensions can emit `kinex:environment` with
 `{ text, image?: { data, mimeType } }` using base64 data. Only the latest
 pending environment event is kept. Events and decisions stay out of the
 main model's transcript. Ordinary mode ignores monitor events.

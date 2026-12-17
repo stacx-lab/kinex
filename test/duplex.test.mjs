@@ -266,7 +266,7 @@ test('stop failures are surfaced instead of reporting an ordinary interruption',
   assert.equal(fake.requests.length,1)
 })
 
-test('ordinary and Duplex exec send identical model inputs while execution starts at different times', {timeout:30000}, async t => {
+test('Duplex starts exec early and adds only one system prompt paragraph', {timeout:30000}, async t => {
   const scripts = [
     'values = []\nawait asyncio.sleep(0)\nvalues.append(41)\nopen("started","w").close()\nvalues.pop() + 1\n# trailing comment\n',
     'await asyncio.sleep(0, result=[len(values), lib is kinex.lib, device is kinex.device, world is kinex.world])',
@@ -300,5 +300,13 @@ test('ordinary and Duplex exec send identical model inputs while execution start
   const description = requests[0][0].tools.find(t=>t.function.name==='exec').function.description
   assert.match(description, /top-level await/)
   assert.doesNotMatch(description, /notify_change|Duplex/)
+  const guidance = (await readFile(new URL('../src/integration/duplex/instructions.txt', import.meta.url), 'utf8')).trim()
+  assert.match(guidance, /Duplex is enabled.*stream.*interrupted/)
+  assert.doesNotMatch(guidance, /notify_change|fast (loop|judge)|\n/i)
+  for (const {messages} of requests[1]) {
+    const system = messages.find(m=>m.role==='system')
+    assert.ok(system.content.includes(guidance))
+    system.content = system.content.replace('\n\n' + guidance, '')
+  }
   assert.deepEqual(requests[1], requests[0])
 })

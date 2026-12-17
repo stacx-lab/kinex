@@ -44,8 +44,9 @@ Design history and progress belong in git.
   (the `kinex` root and `kinex.lib`) apart from `kinex.node`, `kinex.common` and
   `kinex.host`. Inline exec uses the same session globals, top-level await and
   final expression result in ordinary and Duplex modes. Duplex adds streaming
-  and a fast decision loop. Keep the main model's instructions, tool descriptions
-  and schemas identical across modes. Saved scripts run independently. Keep `finish` for
+  and a fast decision loop. Group streaming and interruption guidance in one
+  Duplex system prompt paragraph. Keep tool descriptions and schemas identical
+  across modes. Saved scripts run independently. Keep `finish` for
   explicit returns and image attachments. Exec never calls a library function
   itself. `kinex.lib` holds reusable functions. Its tree is what Python imports,
   and the `lib` tool reads it without starting Python. No per-program model tools or manifests.

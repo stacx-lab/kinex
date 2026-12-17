@@ -14,6 +14,7 @@ import { footerIndicator } from "./footer.ts"
 import { formatElapsed, sessionTime, sessionTimeEntry } from "./session-time.ts"
 import type { CompactionControl } from "./compaction.ts"
 import INSTRUCTIONS from "./instructions.txt"
+import DUPLEX_INSTRUCTIONS from "./duplex/instructions.txt"
 
 export interface SessionControl {
   prompt(text: string): Promise<void>
@@ -188,6 +189,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       const problems = await bridge.refreshActive()
       const context = await contextUpdate(capabilities, ctx, problems)
       event.systemPromptOptions.sections.kinex = `${INSTRUCTIONS}\n\n${context.instructions}`
+      if (duplex) event.systemPromptOptions.sections.kinex += `\n\n${DUPLEX_INSTRUCTIONS.trim()}`
       const failure = session.compaction.recover()
       if (failure && owner.failure === failure) owner.failure = undefined
       return { message: context.message }

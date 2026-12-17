@@ -99,7 +99,7 @@ test('Anthropic receives exec images as normal tool results', async t => {
 })
 
 for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages']) {
-  test(`${api}: full request prefixes survive device/skill changes and reopening with Duplex`, async t => {
+  test(`${api}: full request prefixes survive device/skill state changes and session reopen`, async t => {
     const cwd = await workspace(t)
     const requests = await wireProvider(t, api)
     const app = await createApplication({cwd,model:'fake/test',mode:'auto'})
@@ -117,7 +117,7 @@ for (const api of ['openai-completions', 'openai-responses', 'anthropic-messages
     await app.host.session.prompt('unloaded')
     const session = app.host.session.sessionFile
     await app.dispose()
-    const resumed = await createApplication({ cwd, session, model: 'fake/test', mode: 'auto', duplex: true })
+    const resumed = await createApplication({ cwd, session, model: 'fake/test', mode: 'auto' })
     t.after(() => resumed.dispose())
     await bind(resumed)
     await resumed.host.session.prompt('resumed')

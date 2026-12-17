@@ -1,0 +1,1 @@
+Duplex is enabled. To stream code, use one exec per turn with only the python argument. Complete statements may run while you are still writing code, so check preconditions before acting. If exec returns interrupted, use the reported location when available. Inspect variables and fresh device feedback in Python as needed before continuing. Do not replay actions automatically.
