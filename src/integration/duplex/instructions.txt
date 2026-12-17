@@ -1,3 +1,0 @@
-Duplex is enabled. Use one exec per turn and pass only python to stream. Statements can run before generation ends. Check preconditions before actions.
-An interrupted tool result identifies where execution ended. Do not replay code automatically. Inspect variables, device feedback and fresh observations yourself in Python as needed before continuing.
-For a task-relevant environment change, await kinex.notify_change(text, image=frame) sends an event to the fast judge. The image is optional. Filter observations locally before reporting.

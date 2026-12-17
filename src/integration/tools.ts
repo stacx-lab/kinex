@@ -5,7 +5,6 @@ import { PermissionDeniedError, QuestionDeclinedError, type Result } from "@kine
 import type { KinexCapabilities } from "@kinex/core/integration"
 import type { Interaction } from "./interaction.ts"
 import type { DuplexSession } from "./duplex/session.ts"
-import DUPLEX from "./duplex/instructions.txt"
 import { toolRenderers } from "./render.ts"
 
 /** Attached images as the bytes a host shows. */
@@ -45,8 +44,7 @@ export function toolBridge(pi: ExtensionAPI, runtime: Pick<KinexCapabilities, "t
         const fingerprint = JSON.stringify(tool)
         if (registered.get(name) === fingerprint) continue
         pi.registerTool({
-          name, label: `Kinex ${name}`,
-          description: duplex && name === "exec" ? tool.description + "\n" + DUPLEX : tool.description,
+          name, label: `Kinex ${name}`, description: tool.description,
           ...toolRenderers(name),
           parameters: Unsafe<Record<string, unknown>>(tool.inputSchema), executionMode: "sequential",
           async execute(callID, args, signal, _update, ctx) {

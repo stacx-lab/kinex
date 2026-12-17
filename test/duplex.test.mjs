@@ -1,6 +1,6 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isolate, fakeProvider, workspace, bind, seed } from './helpers.mjs'
@@ -9,8 +9,8 @@ const { PythonSource } = await import('../dist/integration/duplex/source.js')
 after(isolation.cleanup)
 const { createApplication } = await import('../dist/application.js')
 
-async function setup(t, judge, mode='auto', api, duplex=true) {
-  const cwd = await workspace(t)
+async function setup(t, judge, {mode='auto', api, duplex=true, cwd}={}) {
+  cwd ??= await workspace(t)
   const fake = await fakeProvider(t, isolation.root, api)
   const app = await createApplication({ cwd, model:'fake/test', mode, duplex, judge })
   t.after(() => app.dispose())
@@ -134,7 +134,7 @@ test('a superseded continue cannot release the old action', {timeout:16000}, asy
 })
 
 test('approval-required streams cannot dispatch unreviewed code', {timeout:16000}, async t => {
-  const {session, fake, file} = await setup(t, undefined, 'ask')
+  const {session, fake, file} = await setup(t, undefined, {mode:'ask'})
   fake.steps.push(streaming('open("denied", "w").close()\n', () => delay(100)))
   await session.prompt('try')
   await assert.rejects(stat(file('denied')), {code:'ENOENT'})
@@ -205,7 +205,7 @@ test('existing asyncio.run scripts keep their own event loop', {timeout:16000}, 
 })
 
 test('Responses API preserves the interrupted call ID and the received prefix', {timeout:16000}, async t => {
-  const {session, fake, file} = await setup(t,async () => 'INTERRUPT','auto','openai-responses')
+  const {session, fake, file} = await setup(t,async () => 'INTERRUPT',{api:'openai-responses'})
   const python = 'open("running","w").close()\nawait asyncio.sleep(30)\n'
   const reply = (res, data) => res.write('data: '+JSON.stringify(data)+'\n\n')
   fake.steps.push({stream:async (_,res) => {
@@ -266,16 +266,17 @@ test('stop failures are surfaced instead of reporting an ordinary interruption',
   assert.equal(fake.requests.length,1)
 })
 
-test('ordinary and Duplex exec share the inline language, results and session globals', {timeout:30000}, async t => {
+test('ordinary and Duplex exec send identical model inputs while execution starts at different times', {timeout:30000}, async t => {
   const scripts = [
     'values = []\nawait asyncio.sleep(0)\nvalues.append(41)\nopen("started","w").close()\nvalues.pop() + 1\n# trailing comment\n',
     'await asyncio.sleep(0, result=[len(values), lib is kinex.lib, device is kinex.device, world is kinex.world])',
     'print("done")\n123\nx = 4',
     'finish(x)\nraise RuntimeError("unreachable")',
   ]
-  const descriptions = []
+  const cwd = await workspace(t)
+  const requests = []
   for (const duplex of [false,true]) {
-    const {session, fake, file} = await setup(t,undefined,'auto',undefined,duplex)
+    const {session, fake, file} = await setup(t,undefined,{duplex,cwd})
     let early = false
     fake.steps.push(streaming(scripts[0], async () => {
       if (duplex) early = await exists(file('started'))
@@ -286,7 +287,8 @@ test('ordinary and Duplex exec share the inline language, results and session gl
     }), ...scripts.slice(1).map(python=>({tool:'exec',args:{python}})))
     await session.prompt('inspect')
     assert.equal(early,duplex)
-    descriptions.push(fake.requests[0].tools.find(t=>t.function.name==='exec').function.description)
+    await unlink(file('started'))
+    requests.push(fake.requests.map(({messages,tools})=>({messages,tools})))
     const results = session.messages.filter(m=>m.role==='toolResult').map(m=>JSON.parse(m.content[0].text))
     assert.deepEqual(results,[
       {output:'',result:42},
@@ -295,7 +297,8 @@ test('ordinary and Duplex exec share the inline language, results and session gl
       {output:'',result:4},
     ])
   }
-  assert.match(descriptions[0], /top-level await/)
-  assert.ok(descriptions[1].startsWith(descriptions[0]))
-  assert.doesNotMatch(descriptions[0], /notify_change|Duplex/)
+  const description = requests[0][0].tools.find(t=>t.function.name==='exec').function.description
+  assert.match(description, /top-level await/)
+  assert.doesNotMatch(description, /notify_change|Duplex/)
+  assert.deepEqual(requests[1], requests[0])
 })
