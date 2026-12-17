@@ -12,6 +12,7 @@ import contextlib
 import heapq
 import itertools
 import math
+import weakref
 from collections import namedtuple
 from numbers import Real
 
@@ -26,8 +27,9 @@ class World:
         self.scope = scope
         self.deadlines, self.order = [], itertools.count()  # (world time, order, future), earliest first
         self.fresh = []  # (seconds, future): waits for time the driver has yet to place on the world's clock
-        self.waits = []  # for each task that waits, its futures and the goal each one awaits, if any
-        self.holds = 0  # commands and requests in flight, and tick bodies: a stepped world rests
+        self.waits = {}  # task -> its futures and the goal each one awaits, if any
+        self.bodies = {}  # active tick -> task running its body
+        self.holds = 0  # commands and requests in flight
         self.kick = asyncio.Event()  # what the driver considers has changed
         self.driver = self.broken = self.device = None
 
@@ -57,8 +59,8 @@ class World:
         return await self._until(seconds=seconds)
 
     def rate(self, hz):
-        """Ticks hz times a second of world time: `async for now in world.rate(20)`. A tick whose time has
-        passed is skipped. A stepped simulator rests while a tick's body runs."""
+        """Tick at hz in world time: `async for now in world.rate(20)`. A late tick runs once, then
+        resumes on the original schedule. A stepped world rests during the body unless it awaits the world."""
         return Rate(self, hz)
 
     @contextlib.contextmanager
@@ -81,16 +83,34 @@ class World:
             heapq.heappush(self.deadlines, (until, next(self.order), future))
         return future
 
+    def _body(self, iterator):
+        """Release once on the next tick, loop exit or task completion. Never retain the iterator."""
+        owner = asyncio.current_task()
+
+        def done(_):
+            close()
+
+        def release():
+            del self.bodies[done]
+            owner.remove_done_callback(done)
+            self.kick.set()
+
+        close = weakref.finalize(iterator, release)
+        self.bodies[done] = owner
+        owner.add_done_callback(done)
+        return close
+
     @contextlib.contextmanager
     def _blocked(self, waiting):
         """A task waits on these futures, each with the goal it awaits, if any: until the task resumes, one that
         is done keeps a stepped world resting."""
-        self.waits.append(waiting)
+        task = asyncio.current_task()
+        self.waits[task] = waiting
         self._changed()
         try:
             yield
         finally:
-            self.waits.remove(waiting)
+            del self.waits[task]
             for future, goal in waiting.items():
                 if goal is None and future is not self.broken:
                     future.cancel()  # its own deadline
@@ -130,9 +150,11 @@ class World:
     def _wanted(self):
         """What to ask of the world's wait, (world time, goals, waits yet to place): None while the world must
         rest, since a command is in flight or a task has yet to resume, or while nothing waits on it."""
-        waiting = [item for wait in self.waits for item in wait.items()]
+        if self.holds or any(owner not in self.waits for owner in self.bodies.values()):
+            return None
+        waiting = [item for wait in self.waits.values() for item in wait.items()]
         goals = tuple(dict.fromkeys(goal for _, goal in waiting if goal is not None))
-        if self.holds or any(future.done() for future, _ in waiting) or any(goal.status != "executing" for goal in goals):
+        if any(future.done() for future, _ in waiting) or any(goal.status != "executing" for goal in goals):
             return None
         while self.deadlines and self.deadlines[0][2].done():
             heapq.heappop(self.deadlines)
@@ -231,37 +253,45 @@ class World:
             await asyncio.gather(self.driver, return_exceptions=True)
 
 
+class _Ticks:
+    """Each loop owns its tick even if the program keeps the rate."""
+
+    def __init__(self, rate):
+        self.rate = rate
+
+    def __aiter__(self):
+        return self
+
+    def __anext__(self):
+        return self.rate._next(self)
+
+
 class Rate:
     def __init__(self, world, hz):
-        self.world, self.start, self.last, self.ticks, self.held = world, None, None, 0, False
+        self.world, self.start, self.ticks, self.release = world, None, 0, None
         if not hz > 0:
             raise ValueError("a rate is a positive number of ticks a second")
         self.period = 1 / hz
 
     def __aiter__(self):
-        return self
+        return _Ticks(self)
 
-    async def __anext__(self):
-        self._release()
+    def __anext__(self):
+        return self._next(self)
+
+    async def _next(self, iterator):
+        if self.release is not None:
+            self.release()
         if self.start is None:
-            self.start = self.last = await self.world._until(seconds=0)
-            asyncio.current_task().add_done_callback(lambda _: self._release())
+            self.start = now = await self.world._until(seconds=0)
         else:
-            # The next tick still ahead of the last one's time: those whose time had passed by then are skipped.
-            self.ticks = max(self.ticks + 1, math.ceil((self.last - self.start) / self.period - 1e-9))
-            self.last = await self.world._until(until=self.start + self.ticks * self.period)
-        self.world.holds += 1
-        self.held = True
-        return self.last
-
-    def _release(self):
-        """The tick's body has ended: by asking for the next tick, leaving the loop or ending its task."""
-        if self.held:
-            self.held = False
-            self.world.holds -= 1
-            self.world.kick.set()
-
-    __del__ = _release
+            now = await self.world._until(until=self.start + self.ticks * self.period)
+        # Compare absolute deadlines as in _advance: subtracting epoch timestamps can lose precision.
+        self.ticks = max(self.ticks + 1, math.ceil((now - self.start) / self.period))
+        if self.start + self.ticks * self.period <= now + 1e-9:
+            self.ticks += 1
+        self.release = self.world._body(iterator)
+        return now
 
 
 class _Ambient:

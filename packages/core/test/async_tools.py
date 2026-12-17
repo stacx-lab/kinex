@@ -351,7 +351,7 @@ class WorldTime(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(TypeError, "nonnegative seconds"):
                 await world.wait(bad)
         await asyncio.sleep(.01)  # the driver ends once nothing waits
-        self.assertEqual((world.holds, world.waits, world.driver), (0, [], None))
+        self.assertEqual((world.holds, world.waits, world.bodies, world.driver), (0, {}, {}, None))
 
     async def test_loops_at_different_rates_share_the_world_which_rests_while_a_body_runs(self):
         stub = StubWorld()
@@ -369,7 +369,64 @@ class WorldTime(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ticks, {10: [0., .1, .2, .3, .4, .5], 4: [0., .25, .5]})
         # One wait for each deadline, earliest first, and none while a tick's body ran.
         self.assertEqual(stub.asked, [(until, 0) for until in (0., .1, .2, .25, .3, .4, .5)])
-        self.assertEqual((world.holds, world.waits, world.driver), (0, [], None))
+        self.assertEqual((world.holds, world.waits, world.bodies, world.driver), (0, {}, {}, None))
+
+    async def test_break_releases_the_tick_even_if_the_rate_is_kept(self):
+        world = StubWorld().io.world
+        rate = world.rate(10)
+        async with asyncio.timeout(1):
+            async for now in rate:
+                if now >= .2:
+                    break
+            self.assertAlmostEqual(await world.wait(0), .2)
+            self.assertAlmostEqual(await asyncio.create_task(world.wait(.5)), .7)
+
+    async def test_tick_waits_for_time_and_a_goal_then_holds_until_return(self):
+        stub = StubWorld()
+        world = stub.io.world
+
+        async def control():
+            async for _ in world.rate(10):
+                peer = asyncio.create_task(world.wait(.5))
+                await asyncio.sleep(0)  # register both waits before the driver samples the clock
+                self.assertAlmostEqual(await world.wait(.05), .05)
+                self.assertAlmostEqual(await stub.io.act("arm.move", .1), .1)
+                self.assertFalse(peer.done())
+                self.assertIsNone(world._wanted())  # the peer still waits while this body runs
+                return peer
+
+        async with asyncio.timeout(1):
+            peer = await control()
+            self.assertAlmostEqual(await peer, .5)
+            self.assertAlmostEqual(await world.wait(.1), .6)
+
+    async def test_late_tick_runs_once_even_on_an_exact_later_deadline(self):
+        for start in (0., 1_700_000_000.):  # simulated and system clocks
+            stub = StubWorld()
+            stub.time = start
+            rate = stub.io.world.rate(10)
+            self.assertEqual(await anext(rate), start)
+            stub.late = .2
+            self.assertAlmostEqual(await anext(rate), start + .3)
+            self.assertAlmostEqual(await anext(rate), start + .4)
+
+    async def test_cancelled_owner_releases_a_retained_iterator(self):
+        world = StubWorld().io.world
+        ticks = aiter(world.rate(10))
+        ready = asyncio.Event()
+
+        async def control():
+            await anext(ticks)
+            ready.set()
+            await asyncio.Future()
+
+        async with asyncio.timeout(1):
+            task = asyncio.create_task(control())
+            await ready.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(await world.wait(.5), .5)
 
     async def test_a_tick_whose_time_has_passed_is_skipped(self):
         stub = StubWorld()
