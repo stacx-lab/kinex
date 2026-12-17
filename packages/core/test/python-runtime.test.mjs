@@ -20,9 +20,13 @@ test('one Python runtime serves a domain\'s programs across device loads, and a 
     return {...JSON.parse(result.output), isError: result.isError}
   }
   const pid = 'import os\nfrom kinex import finish\nfinish(os.getpid())'
-  // A program leaves nothing behind for the next: neither its modules' state nor its names.
+  // Inline calls share session globals, including the __main__ module.
   const first = (await program('import os, sys\nfrom kinex import finish\nsys.modules["__main__"].kept = 1\nvalue = 1\nfinish(os.getpid())')).result
-  assert.equal((await program('import os, sys\nfrom kinex import finish\nassert "value" not in globals() and not hasattr(sys.modules["__main__"], "kept")\nfinish(os.getpid())')).result, first)
+  assert.equal((await program('import os, sys\nfrom kinex import finish\nassert value == 1 and sys.modules["__main__"].kept == 1\nfinish(os.getpid())')).result, first)
+  assert.equal((await program('await kinex.notify_change("moved")\nawait asyncio.sleep(0, result=value + args()["n"])', {args:{n:2}})).result, 3)
+  const isolated = await runtime.tools.call('exec', {python:'"value" in globals()'}, {sessionID:'other',ask:async()=>{}})
+  assert.equal(JSON.parse(isolated.output).result, false)
+  assert.equal((await program('value = 42\nvalue')).result, 42)
   await (await runtime.devices.load('sensor')).ready
   assert.equal((await program(pid)).result, first)
   await runtime.devices.unload('sensor')
@@ -34,6 +38,7 @@ test('one Python runtime serves a domain\'s programs across device loads, and a 
   assert.throws(() => process.kill(first, 0), {code:'ESRCH'})
   const second = (await program(pid)).result
   assert.notEqual(second, first)
+  assert.equal((await program('"value" in globals()')).result, false)
   await runtime.dispose()
   assert.throws(() => process.kill(second, 0), {code:'ESRCH'})
 })

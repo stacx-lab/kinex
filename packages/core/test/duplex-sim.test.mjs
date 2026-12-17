@@ -9,13 +9,9 @@ test('LIBERO: interrupt after a gripper command, before the old target, then exp
   t.after(() => runtime.dispose())
   assert.ok((await runtime.python.status()).present)
   for (const name of ['world','gripper']) await (await runtime.devices.load(name)).ready
-  const start = python => {
-    const cell = new ExecCell('libero')
-    cell.append(python)
-    const work = runtime.tools.call('exec',{python, timeout_s:25},{sessionID:'libero',cell,ask:async()=>{}})
-    return {cell,work}
-  }
-  const {cell,work} = start(`grip = device("gripper")
+  const exec = (python, cell) => runtime.tools.call('exec',{python,timeout_s:25},{sessionID:'libero',cell,ask:async()=>{}})
+  const cell = new ExecCell()
+  const python = `grip = device("gripper")
 async def close_grip():
     await grip.topic("target").publish({"data":0.})
     await kinex.notify_change("target changed")
@@ -23,27 +19,26 @@ async def close_grip():
 await close_grip()
 await grip.topic("target").publish({"data":.04})
 await world.wait(1.5)
-`)
+`
+  cell.append(python)
   cell.onChange = () => {
     cell.control('freeze')
     cell.control('finish')
   }
-  assert.equal((await work).output,'interrupted after line 6')
-  const next = start(`await world.wait(.3)
+  assert.equal((await exec(python,cell)).output,'interrupted after line 6')
+  // An ordinary call can read session names and return fresh feedback without a wrapper.
+  const result = await exec(`assert callable(close_grip)
+await world.wait(.3)
 state = await device("gripper").topic("joint_state").next()
-finish(float(state.position[0]))`)
-  next.cell.seal()
-  const result = await next.work
+float(state.position[0])`)
   assert.ok(!result.isError,result.output)
   const position = JSON.parse(result.output).result
   t.diagnostic('Measured grip position in metres: '+position)
   assert.ok(position < .01)
-  const redirect = start(`await device("gripper").topic("target").publish({"data":.02})
+  const moved = await exec(`await device("gripper").topic("target").publish({"data":.02})
 await world.wait(1.5)
 state = await device("gripper").topic("joint_state").next()
-finish(float(state.position[0]))`)
-  redirect.cell.seal()
-  const moved = await redirect.work
+float(state.position[0])`)
   assert.ok(!moved.isError,moved.output)
   const measured = JSON.parse(moved.output).result
   t.diagnostic('Measured redirected position in metres: '+measured)

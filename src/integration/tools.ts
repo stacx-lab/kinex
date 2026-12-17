@@ -45,9 +45,8 @@ export function toolBridge(pi: ExtensionAPI, runtime: Pick<KinexCapabilities, "t
         const fingerprint = JSON.stringify(tool)
         if (registered.get(name) === fingerprint) continue
         pi.registerTool({
-          name, label: `Kinex ${name}`, description: duplex && name === "exec"
-            ? DUPLEX + "\n" + tool.description.slice(tool.description.indexOf("finish(result="))
-            : tool.description,
+          name, label: `Kinex ${name}`,
+          description: duplex && name === "exec" ? tool.description + "\n" + DUPLEX : tool.description,
           ...toolRenderers(name),
           parameters: Unsafe<Record<string, unknown>>(tool.inputSchema), executionMode: "sequential",
           async execute(callID, args, signal, _update, ctx) {

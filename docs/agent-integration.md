@@ -8,10 +8,11 @@ setup guidance only, and agents read device and operation descriptions from
 profiles; see [device contracts](devices.md#profiles).
 Workspace keep-out zones remain manifest data, outside robot context.
 
-`exec` is a core tool alongside the `device` lifecycle tool. It runs a complete program,
-given as source or as a file, in a fresh process, returning the printed output and
-either the JSON-ready result the program finished with or an error; an uncaught
-exception's traceback appears once, in the error. Its optional `description` is
+`exec` is a core tool alongside the `device` lifecycle tool. It runs inline Python
+or a saved script in the workspace runtime. Inline calls share session globals
+and return their final expression. Both forms return bounded output and support
+explicit results and attachments via `finish`. An uncaught exception's traceback
+appears once, in the error. Its optional `description` is
 the display subject; standalone shows the highlighted inline source or the file
 beneath it, then the printed output followed by the result or the failure. `lib`
 is read-only and asks no permission: it returns one module or function of the

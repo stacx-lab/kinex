@@ -1,3 +1,5 @@
+import { ExecCell } from "@kinex/core"
+
 /** Only an inline python string with fixed invocation defaults may stream.
  * Consume actual argument deltas, never a provider's repaired partial object. */
 export class PythonSource {
@@ -8,7 +10,7 @@ export class PythonSource {
   invalid = false
 
   get ready() {
-    if (this.closed || this.invalid || script(this.source)) return false
+    if (this.closed || this.invalid || !ExecCell.supports(this.source)) return false
     // Keep a legacy script's import preamble buffered until we see how it runs.
     const lines = this.source.slice(0, this.source.lastIndexOf("\n") + 1)
     return lines.split("\n").some(line => /^(?!#|import\s|from\s|async\s+def\s|def\s|class\s|@)\S/.test(line))
@@ -50,8 +52,4 @@ export class PythonSource {
     return !this.invalid && this.closed && this.buffer.trim() === "}" && input.python === this.source &&
       Object.keys(input).every(key => key === "python" || key === "description" && typeof input.description === "string")
   }
-}
-
-export function script(source: string) {
-  return /^\s*(?:async\s+def\s+main\s*\(|asyncio\.run\s*\()/m.test(source)
 }

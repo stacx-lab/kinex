@@ -42,11 +42,12 @@ Design history and progress belong in git.
   [calibration](docs/setup.md) contracts.
 - Python reaches devices only through `kinex.communication`. Keep the exec API
   (the `kinex` root and `kinex.lib`) apart from `kinex.node`, `kinex.common` and
-  `kinex.host`. A program is a complete script that ends with `finish`, the only
-  way it returns a result and attaches images; exec runs programs, given as source
-  or by path, and never calls a library function itself. `kinex.lib` holds reusable
-  functions: its tree is what Python imports, and the `lib` tool reads it without
-  starting Python. No per-program model tools or manifests.
+  `kinex.host`. Inline exec uses the same session globals, top-level await and
+  final expression result in ordinary and Duplex modes. Duplex adds streaming
+  and a fast decision loop. Saved scripts run independently. Keep `finish` for
+  explicit returns and image attachments. Exec never calls a library function
+  itself. `kinex.lib` holds reusable functions. Its tree is what Python imports,
+  and the `lib` tool reads it without starting Python. No per-program model tools or manifests.
   A program's subagent is a host capability without tools; core never calls a model.
 - Keep dynamic state out of stable prompt prefixes. Refresh capabilities within
   tasks and restore context after compaction without bypassing host permissions.

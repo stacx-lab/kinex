@@ -24,39 +24,43 @@ built-ins complement the host's coding tools, such as shell and file editing.
 
 | Tool | Purpose |
 | --- | --- |
-| `exec` | Run a complete Python program in Kinex Python, given as source or as a saved file. |
+| `exec` | Run inline Python or a saved script in Kinex Python. |
 | `lib` | Browse the function library one level at a time: modules, then a module's functions, then a function's signature and docstring. Read-only; no approval. |
 
-A **program** is a complete Python script that ends with `finish`. It is what
-`exec` runs, and the same text whether the agent passes it inline or saves it as a
-file, by convention under `.kinex/programs`. The **library** is what programs
-import: reusable functions in the `kinex.lib` package. A program is an entry
-point; a library function is a part of one.
+A **program** can be an inline cell or a saved script, conventionally under
+`.kinex/programs`. The **library** holds reusable functions in the `kinex.lib`
+package.
 
 ### Running with `exec`
 
-Supply exactly one of:
-
-- `python`: the program's source.
-- `file`: the path of a saved program, relative to the working directory or
-  absolute.
-
-`args` supplies values the program reads with `kinex.args()`, and `argv` fills
-`sys.argv[1:]`.
+Use `python` for inline code. Kinex supplies `asyncio`, `kinex`, `args`, `device`,
+`finish`, `lib` and `world`, and runs top-level `await`. The last top-level
+expression provides the result. A final assignment or block returns `null`.
 
 ```python
-import asyncio
-from kinex import args, device, finish, lib
-
-async def main():
-    state = await device("arm").topic("joint_state").next()
-    image, depth = await lib.images.camera_frame(args()["camera"])
-    finish({"positions": state.position}, file=[image])
-
-asyncio.run(main())
+state = await device("arm").topic("joint_state").next()
+{"positions": state.position}
 ```
 
-`finish(result=None, file=None)` ends the program and is the only way it returns:
+Ordinary mode waits for the complete tool call. [Duplex mode](duplex.md) adds
+streaming and a fast decision loop. In either mode names persist across inline
+calls in the current session while the runtime and world stay active. A later
+error cannot undo effects of earlier statements. Check current feedback before
+acting on stored values.
+
+Use `file` instead of `python` to run a standalone script by absolute path or
+relative to the working directory. Scripts use their own imports and event
+loop. Existing inline scripts with an explicit `asyncio.run(...)` entry point
+also follow the script path. Both forms accept `args` through `kinex.args()`
+and `argv` through `sys.argv[1:]`.
+
+Use `finish(result=None, file=None)` for early return or to attach images.
+For example, an inline cell can read a frame and return it with metadata.
+
+```python
+image, depth = await lib.images.camera_frame(args()["camera"])
+finish({"camera": args()["camera"]}, file=image)
+```
 
 - `result` is JSON-ready data. ROS messages, poses, NumPy values, dataclasses and
   tuples are converted: a pose to seven numbers, a time to seconds and a
@@ -65,16 +69,16 @@ asyncio.run(main())
   list of them, in order. Images are never data, so an image in `result` is an
   error, and nothing outside `file` is attached.
 
-A program that ends without `finish` returns `null`. Failure is an uncaught
-exception; its traceback appears once, in the error. Printed text comes back as
+A standalone script that ends without `finish` returns `null`. An uncaught
+exception produces a traceback in the error. Printed text comes back as
 bounded output.
 
 `device(name)` is a loaded device, with the topics, services and actions its profile
 declares, and `world` is the world device's time: `now`, `wait` and the ticks made
 of it; a goal is awaited to wait for its end. Library functions use the same ones, so they take no scope
 parameter and compose with ordinary Python, `asyncio.gather` included. A program
-attaches to the workspace's Python runtime, where its devices are already loaded, and
-runs one `asyncio.run(main())`; Kinex releases what it made when it ends. See
+attaches to the workspace's Python runtime. Kinex releases subscriptions and
+tasks when the call ends. See
 [devices in a program](communication.md#devices-in-a-program) and
 [world time](communication.md#world-time).
 
@@ -106,7 +110,7 @@ load/unload devices or control recording. A failed, timed-out or cancelled
 invocation stops every device it commanded, and a device stop cancels the
 invocations that commanded it; see
 [commands and cleanup](communication.md#commands-and-cleanup). Each invocation
-uses a fresh process with a default 120-second wall-clock `timeout_s` and returns
+has a default 120-second wall-clock `timeout_s` and returns
 its bounded printed output with the result or an error.
 
 See [Python scripting](../packages/core/README.md#python-scripting) for all inputs,

@@ -161,6 +161,7 @@ class Cell:
             self.loop, self.task = asyncio.get_running_loop(), asyncio.current_task()
         names = self.module.__dict__
         names["__kinex_checkpoint__"] = self.checkpoint
+        value = None
         source, index, offset = "", 0, 0
         try:
             while True:
@@ -175,7 +176,7 @@ class Cell:
                 length = boundary(source[index:], sealed)
                 if not length:
                     if sealed:
-                        return
+                        kinex.finish(value)
                     await self.changed.wait()
                     continue
                 part = source[index:index + length]
@@ -188,15 +189,26 @@ class Cell:
                         error.end_lineno += offset
                     raise
                 ast.increment_lineno(tree, offset)
+                # The final expression may have run long before EOF. Capture it once
+                # and discard it if another statement follows. Comments do not count.
+                if tree.body:
+                    value = None
+                    last = tree.body[-1]
+                    if isinstance(last, ast.Expr):
+                        target = ast.Name("__kinex_result__", ast.Store())
+                        tree.body[-1] = ast.copy_location(ast.Assign([target], last.value), last)
                 Checkpoints().visit(tree)
                 code = compile(ast.fix_missing_locations(tree), filename, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, True)
                 result = eval(code, names)
                 if result is not None:
                     await result
+                if tree.body:
+                    value = names.pop("__kinex_result__", None)
                 offset += part.count("\n")
                 index += length
         finally:
             names.pop("__kinex_checkpoint__", None)
+            names.pop("__kinex_result__", None)
             with self.lock:
                 self.closed = True
                 self.loop = self.task = None

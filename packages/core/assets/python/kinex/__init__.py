@@ -1,6 +1,6 @@
 """Kinex API for exec programs.
 
-A program imports what it uses: device for a device's profile and description and a
+Inline cells preload common helpers. Saved scripts import what they use: device for a device's profile and description and a
 loaded device's topics, services and actions, world for time and waits, lib for reusable
 functions, subagent for a judgment only a model can make, args for its arguments and
 finish to end with its result. Programs compute with NumPy arrays, poses (pose) and
@@ -191,7 +191,7 @@ def args():
 
 
 def finish(result=None, file=None):
-    """End the program with its result; call it from main().
+    """End execution early, return explicit data or attach images.
 
     result is JSON-ready data: messages, poses, arrays and times are converted. Images
     are never data: file attaches an image path or image message, or a list of them.

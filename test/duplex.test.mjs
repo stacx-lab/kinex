@@ -4,15 +4,15 @@ import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isolate, fakeProvider, workspace, bind, seed } from './helpers.mjs'
-import { PythonSource } from '../dist/integration/duplex/source.js'
 const isolation = await isolate()
+const { PythonSource } = await import('../dist/integration/duplex/source.js')
 after(isolation.cleanup)
 const { createApplication } = await import('../dist/application.js')
 
-async function setup(t, judge, mode='auto', api) {
+async function setup(t, judge, mode='auto', api, duplex=true) {
   const cwd = await workspace(t)
   const fake = await fakeProvider(t, isolation.root, api)
-  const app = await createApplication({ cwd, model:'fake/test', mode, duplex:true, judge })
+  const app = await createApplication({ cwd, model:'fake/test', mode, duplex, judge })
   t.after(() => app.dispose())
   await seed(app.owner.runtime)
   await bind(app)
@@ -264,4 +264,38 @@ test('stop failures are surfaced instead of reporting an ordinary interruption',
   const result = session.messages.find(m => m.role === 'toolResult')
   assert.match(result.content[0].text, /STOP FAILED.*refused stop/)
   assert.equal(fake.requests.length,1)
+})
+
+test('ordinary and Duplex exec share the inline language, results and session globals', {timeout:30000}, async t => {
+  const scripts = [
+    'values = []\nawait asyncio.sleep(0)\nvalues.append(41)\nopen("started","w").close()\nvalues.pop() + 1\n# trailing comment\n',
+    'await asyncio.sleep(0, result=[len(values), lib is kinex.lib, device is kinex.device, world is kinex.world])',
+    'print("done")\n123\nx = 4',
+    'finish(x)\nraise RuntimeError("unreachable")',
+  ]
+  const descriptions = []
+  for (const duplex of [false,true]) {
+    const {session, fake, file} = await setup(t,undefined,'auto',undefined,duplex)
+    let early = false
+    fake.steps.push(streaming(scripts[0], async () => {
+      if (duplex) early = await exists(file('started'))
+      else {
+        await delay(250)
+        early = !!await stat(file('started')).catch(()=>false)
+      }
+    }), ...scripts.slice(1).map(python=>({tool:'exec',args:{python}})))
+    await session.prompt('inspect')
+    assert.equal(early,duplex)
+    descriptions.push(fake.requests[0].tools.find(t=>t.function.name==='exec').function.description)
+    const results = session.messages.filter(m=>m.role==='toolResult').map(m=>JSON.parse(m.content[0].text))
+    assert.deepEqual(results,[
+      {output:'',result:42},
+      {output:'',result:[0,true,true,true]},
+      {output:'done\n',result:null},
+      {output:'',result:4},
+    ])
+  }
+  assert.match(descriptions[0], /top-level await/)
+  assert.ok(descriptions[1].startsWith(descriptions[0]))
+  assert.doesNotMatch(descriptions[0], /notify_change|Duplex/)
 })

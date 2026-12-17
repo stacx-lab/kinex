@@ -15,7 +15,7 @@ async function setup(t) {
   t.after(async () => { await runtime.dispose(); await rm(directory, {recursive:true, force:true}) })
   await protocolFramePython(runtime)
   function start(python, sessionID = 's', ask = async () => {}) {
-    const cell = new ExecCell(sessionID)
+    const cell = new ExecCell()
     cell.append(python)
     const result = runtime.tools.call('exec', {python, timeout_s: 10}, {sessionID, cell, ask})
     return { cell, result }

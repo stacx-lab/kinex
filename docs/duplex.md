@@ -1,9 +1,10 @@
 # Duplex mode
 
 Start the standalone agent with `kinex --duplex`. The main model still sends
-ordinary tool calls. Kinex can run the beginning of a Python program while
-the model generates its remaining lines. You can steer the task in the same
-session while the program runs.
+ordinary tool calls. Both modes use the same [inline Python](tools-and-skills.md#running-with-exec)
+and return rules. Duplex adds two capabilities. Execution can start while the
+model is still generating, and a fast loop can respond to steering or environment
+events during execution.
 
 Use a simulator for first trials. A complete statement can have side effects
 before you see the rest of the program. A later error cannot undo those effects.
@@ -23,7 +24,7 @@ guarantee.
   additional tool approval or message rewriting hooks, or when the provider
   delivers the arguments all at once.
 - Use `file` for standalone scripts. Existing scripts with a visible
-  `async def main()` or `asyncio.run(...)` keep their script path. Avoid mixing
+  `asyncio.run(...)` entry point keep their script path. Avoid mixing
   top-level operations and a later script wrapper. Once a prefix starts running,
   Kinex never restarts it as a script. Changed arguments, a second call or a
   truncated stream after early dispatch end that execution with an error.
@@ -38,20 +39,20 @@ samples = []
 for i in range(3):
     samples.append(await world.now())
     await world.wait(0.1)
-finish(samples)
+samples
 ```
 
-Inline programs can use top-level `await`. The runtime supplies `asyncio`,
+Both modes return `samples` from the final expression and accept top-level `await`. The runtime supplies `asyncio`,
 `kinex`, `lib`, `device`, `world`, `args` and `finish`. Each logical line waits
 for a real line ending or the end of the call. A compound statement waits
 until another top-level statement rules out a following branch or the call
 ends. One operation per line gives the clearest interruption location.
 
-Global names persist across Duplex calls within the Python runtime and session.
+Global names persist across inline calls within the Python runtime and session.
 After switching sessions, a world reset or a runtime restart, check what still
 exists. A call owns its tasks, goals and subscriptions. Acquire fresh handles
 in each call. To inspect the previous example's result, the model can submit
-`finish(globals().get("samples"))` in a new call.
+`globals().get("samples")` in a new call.
 
 ## Steering and stopping
 
@@ -87,7 +88,8 @@ A Python monitor can submit a filtered event with
 `await kinex.notify_change("destination moved", image=frame)`. The optional
 image can be an image message or a path. Pi extensions can emit
 `kinex:environment` with `{ text, image?: { data, mimeType } }` using base64
-data. Only the latest pending environment event is retained during a decision.
+data. Without the fast loop, the host ignores monitor events. Only the latest
+pending environment event is retained during a decision.
 Camera sampling and visual servoing stay in the application. Monitor events
 and decisions stay out of the main model's transcript.
 

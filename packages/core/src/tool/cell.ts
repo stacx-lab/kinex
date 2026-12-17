@@ -12,7 +12,17 @@ export class ExecCell {
   end?: number
   onChange?: (text: string, image?: { mimeType: string; data: string }) => void
 
-  constructor(readonly namespace: string) {}
+  // A legacy script that starts its own event loop must run outside the cell loop.
+  static supports(source: string) {
+    return !/(?:^|;)[ \t]*asyncio\.run\s*\(/m.test(source)
+  }
+
+  static complete(source: string) {
+    const cell = new ExecCell()
+    cell.append(source)
+    cell.seal()
+    return cell
+  }
 
   get interrupted() { return this.mode === "interrupt" || this.mode === "finish" }
 
@@ -21,7 +31,7 @@ export class ExecCell {
     this.length += text.length
     if (this.length > 1_048_576) {
       this.control("interrupt")
-      throw new Error("Duplex cell exceeds the source limit")
+      throw new Error("Inline Python exceeds the source limit")
     }
     if (this.send) this.send("append", text)
     else this.buffered += text

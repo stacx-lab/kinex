@@ -14,6 +14,7 @@ import { PermissionDeniedError, failure, failureMetadata } from "./errors.ts"
 import { NamedError } from "../util/error.ts"
 import { create } from "../util/log.ts"
 import type { Context, Result } from "./tool.ts"
+import { ExecCell } from "./cell.ts"
 import { SubagentCall, type SubagentItem } from "./subagent.ts"
 
 const log = create("exec")
@@ -41,7 +42,8 @@ interface Returned { result: unknown; files: string[]; interrupted?: string; can
 async function dispatch(cwd: string, request: Request, ctx: InvocationContext): Promise<Record<string, unknown>> {
   const call = request["call"]
   if (call === "environment") {
-    if (!ctx.cell?.onChange) return { ok: false, error: "environment events require Duplex mode" }
+    // A monitor can run unchanged when the host has no fast loop.
+    if (!ctx.cell?.onChange) return { ok: true }
     const text = z.string().max(4000).parse(request["text"])
     let image
     if (request["image"] != null) {
@@ -126,8 +128,7 @@ async function invoke(cwd: string, input: ExecInput, ctx: ExecutionContext): Pro
   }
 }
 
-// What finish returned, including null; a program that ends without finish returns null. The
-// program runs in the Python runtime its devices are loaded in, which serves its calls here.
+// Both streamed and complete cells run in the resident interpreter with the same session identity.
 async function dialog(cwd: string, input: ExecInput, ctx: InvocationContext): Promise<Returned> {
   const timeout = AbortSignal.timeout(Math.ceil(input.timeout_s * 1000))
   const signal = AbortSignal.any([ctx.abort, timeout])
@@ -136,7 +137,7 @@ async function dialog(cwd: string, input: ExecInput, ctx: InvocationContext): Pr
   const scoped = { ...ctx, abort: AbortSignal.any([signal, ended.signal]) }
   signal.throwIfAborted()
   const { reply, executable } = await rosExec(cwd, {
-    args: input.args, ...(ctx.cell ? { session: ctx.cell.namespace } : { source: input.python }), file: input.file && path.resolve(cwd, input.file), argv: input.argv, cwd,
+    args: input.args, ...(ctx.cell ? { session: ctx.sessionID } : { source: input.python }), file: input.file && path.resolve(cwd, input.file), argv: input.argv, cwd,
     // The library roots beyond the shipped one, nearest first, as they are for this program.
     lib: (await libRoots(cwd)).slice(0, -1).map(root => root.directory),
   }, {
@@ -172,7 +173,8 @@ export async function runExec(input: ExecInput, ctx: Context): Promise<Result> {
   const text = (outcome: object) =>
     formatJSON({ output: `${dropped ? `(output truncated: ${dropped} characters dropped)\n` : ""}${output}`, ...outcome })
   try {
-    const { result, files, interrupted } = await invoke(ctx.directory, input, { ...ctx, output: capture })
+    const cell = ctx.cell ?? (input.python && ExecCell.supports(input.python) ? ExecCell.complete(input.python) : undefined)
+    const { result, files, interrupted } = await invoke(ctx.directory, input, { ...ctx, cell, output: capture })
     if (interrupted !== undefined) return { title: "exec (Python)", output: ("interrupted " + interrupted).trim() }
     // The files finish named, in its order; those that are images are attached.
     const attachments = (await Promise.all(files.map(async file => {

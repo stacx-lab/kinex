@@ -2,7 +2,7 @@
 programs, with the exec programs that attach to it.
 
 The host loads and unloads devices here as their nodes come and go, so a program starts with Python, ROS and its
-devices' clients already up. A program is a complete script run as __main__ in a thread of its own, with a scope on
+devices' clients already up. A cell or script runs as __main__ in a thread of its own, with a scope on
 the bridge: ending it releases what it made, flushing its commands on success and stopping its devices on failure.
 """
 import asyncio
@@ -124,8 +124,14 @@ def failed(error):
     if isinstance(error, RPCError) and (error.code is not None or error.details is not None):
         return error.payload()
     trace = error.__traceback__
+    # A cell adds asyncio and compiler frames before the first user frame.
     while trace and trace.tb_frame.f_code.co_filename == __file__:
         trace = trace.tb_next
+    frame = trace
+    while frame and frame.tb_frame.f_code.co_filename != SOURCE:
+        frame = frame.tb_next
+    if frame:
+        trace = frame
     return {"error": "".join(traceback.format_exception(type(error), error, trace)).rstrip()}
 
 

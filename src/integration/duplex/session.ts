@@ -1,10 +1,8 @@
-import { randomUUID } from "node:crypto"
 import type { AgentSession, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { ExecCell, type Result } from "@kinex/core"
 import type { KinexCapabilities } from "@kinex/core/integration"
 import type { Interaction } from "../interaction.ts"
 import { type Change, type Judge, luna } from "./decision.ts"
-import { script } from "./source.ts"
 import { streamExec } from "./stream.ts"
 
 interface Run {
@@ -24,7 +22,6 @@ export function stopRequested(text: string) {
 
 /** Owned by one Pi session. Source, controls and the formal tool call share exactly one invocation. */
 export class DuplexSession {
-  private namespace = randomUUID()
   private ctx?: ExtensionContext
   private task = ""
   private paused = false
@@ -37,7 +34,6 @@ export class DuplexSession {
 
   start(ctx: ExtensionContext) {
     this.ctx = ctx
-    this.namespace = randomUUID()
   }
 
   prompt(text: string) {
@@ -82,7 +78,7 @@ export class DuplexSession {
   open(id: string, args: Record<string, unknown>, signal?: AbortSignal, cut?: () => void) {
     const ctx = this.ctx
     if (!ctx || this.current || this.revoked) throw new Error("Duplex execution is unavailable")
-    const cell = new ExecCell(this.namespace)
+    const cell = new ExecCell()
     const source = String(args.python)
     cell.append(source)
     const result = this.interaction.run(ctx, signal, abort => this.tools.call("exec", args, {
@@ -126,7 +122,7 @@ export class DuplexSession {
   }
 
   handles(id: string, args: Record<string, unknown>) {
-    return this.current?.id === id || typeof args.python === "string" && !args.file && !script(args.python)
+    return this.current?.id === id || typeof args.python === "string" && !args.file && ExecCell.supports(args.python)
   }
 
   change(event: Change) {
