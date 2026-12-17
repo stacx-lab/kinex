@@ -12,11 +12,17 @@ const replacements: Record<string, string> = { seed: 'kinex "prompt"', json: "--
 export function parseKinexArgs(args: string[]) {
   if (args[0] === "run") args = ["--print", ...args.slice(1)]
   const common: string[] = []
+  let duplexModel: string | undefined
   let duplex = false, auto = false, yolo = false, enableRecording = false, record: string | undefined
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     if (arg === "--") { common.push(...args.slice(index)); break }
     if (arg === "--duplex") { duplex = true; continue }
+    if (arg === "--duplex-model" || arg.startsWith("--duplex-model=")) {
+      duplexModel = arg === "--duplex-model" ? args[++index] : arg.slice("--duplex-model=".length)
+      if (!duplexModel || duplexModel.startsWith("-")) throw new Error("--duplex-model requires a model")
+      continue
+    }
     if (arg === "--auto") { auto = true; continue }
     if (arg === "--yolo") { yolo = true; continue }
     if (arg === "--enable-recording") { enableRecording = true; continue }
@@ -45,9 +51,10 @@ export function parseKinexArgs(args: string[]) {
   if (pi.fileArgs.length) throw new Error("CLI @file attachments are not supported; see kinex --help")
   if (pi.mode === "rpc") throw new Error("RPC mode is not supported; use --mode text or --mode json")
   if (pi.provider && !pi.model) throw new Error("--provider requires --model")
+  if (duplexModel && !duplex) throw new Error("--duplex-model requires --duplex")
   if (auto && yolo) throw new Error("Choose --auto or --yolo")
   const mode: Mode = yolo ? "yolo" : auto ? "auto" : "ask"
-  return { pi, mode, enableRecording, record, duplex }
+  return { pi, mode, enableRecording, record, duplex, duplexModel }
 }
 
 export function isPrintMode(args: ReturnType<typeof parseKinexArgs>["pi"], stdinTTY: boolean, stdoutTTY: boolean): boolean {

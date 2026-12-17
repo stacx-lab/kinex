@@ -83,8 +83,10 @@ kinex doctor                           # Check why a workspace would not run
 kinex --help                           # All commands and options
 ```
 
-With `--duplex` and `OPENAI_API_KEY`, Kinex sends camera images from loaded
-devices to OpenAI during inline Python execution. See [Duplex mode](docs/duplex.md)
+With `--duplex`, Kinex sends camera images from loaded devices to the judge
+during inline Python execution. The default uses OpenAI Decisions with
+`OPENAI_API_KEY`. To use a regular vision model, add
+`--duplex-model <provider/model>`. See [Duplex mode](docs/duplex.md)
 for the data sent, streaming prerequisites and interruption behavior. See the [CLI](https://kinex-agent.org/docs/cli/) and
 [slash command](https://kinex-agent.org/docs/slash-commands/) references.
 

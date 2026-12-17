@@ -1,6 +1,6 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, stat, unlink } from 'node:fs/promises'
+import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isolate, fakeProvider, workspace, bind, seed } from './helpers.mjs'
@@ -238,6 +238,62 @@ test('changed streamed arguments fail without replaying any prefix', {timeout:16
   await session.prompt('count')
   assert.equal(await readFile(file('log'),'utf8'),'1')
   assert.match(fake.requests[1].messages.at(-1).content, /Invalid streamed arguments/)
+})
+
+test('a regular Pi vision model judges frames without tools or main-model history', {timeout:16000}, async t => {
+  const cwd = await workspace(t)
+  const fake = await fakeProvider(t, isolation.root)
+  const catalog = path.join(isolation.root,'config/agent/models.json')
+  const models = JSON.parse(await readFile(catalog,'utf8'))
+  models.providers.fake.models.push({...models.providers.fake.models[0],id:'vision',name:'Vision'})
+  await writeFile(catalog,JSON.stringify(models))
+  const app = await createApplication({cwd,model:'fake/test',mode:'auto',duplex:true,duplexModel:'fake/vision'})
+  t.after(()=>app.dispose())
+  await seed(app.owner.runtime)
+  await bind(app)
+  const ready = captureCell(t)
+  fake.steps.push({tool:'exec',args:{python:'open("active","w").close()\nawait asyncio.sleep(30)'}},
+    {text:'0'}, {text:'2'})
+  const work = app.host.session.prompt('pick the bowl')
+  const cell = await ready
+  assert.ok(await exists(path.join(cwd,'active')))
+  cell.onFrames({cam:'YQ=='})
+  await delay(30)
+  assert.equal(fake.requests.length,1)
+  for (let i=0;i<120 && fake.requests.length<3;i++) {
+    cell.onFrames({cam:fake.requests.length===1 ? 'Yg==' : 'Yw=='})
+    await delay(30)
+  }
+  await work
+  assert.deepEqual(fake.requests.map(r=>r.model),['test','vision','vision','test'])
+  const req = fake.requests[2]
+  assert.equal(req.tools?.length ?? 0,0)
+  assert.deepEqual(req.messages.map(m=>m.role),['system','user'])
+  assert.doesNotMatch(req.messages[0].content,/INTERRUPT_GENERATION/)
+  assert.match(req.messages[0].content,/2 INTERRUPT_EXEC/)
+  assert.deepEqual(req.messages[1].content.filter(c=>c.type==='image_url').map(c=>c.image_url.url),
+    ['data:image/jpeg;base64,Yg==','data:image/jpeg;base64,Yw=='])
+  assert.equal(fake.requests[3].messages.at(-1).content,'interrupted at line 2')
+  assert.doesNotMatch(JSON.stringify(fake.requests[3]),/base64,Y[Qgw]==/)
+})
+
+test('regular judge handles user input without cameras and rejects unavailable or malformed choices', async t => {
+  const { modelJudge } = await import('../dist/integration/duplex/decision.js')
+  const { ModelRuntime } = await import('@earendil-works/pi-coding-agent')
+  const fake = await fakeProvider(t, isolation.root)
+  const dir = path.join(isolation.root,'config/agent')
+  const runtime = await ModelRuntime.create({authPath:path.join(dir,'auth.json'),modelsPath:path.join(dir,'models.json'),
+    modelsStorePath:path.join(dir,'models-cache.json'),allowModelNetwork:false})
+  const usage = []
+  const judge = modelJudge(runtime,'fake/test',r=>usage.push(r.kind))
+  t.after(()=>judge.dispose())
+  const state = {task:'pick',source:'',generating:true,executing:true,user:'change destination'}
+  const signal = AbortSignal.timeout(5000)
+  fake.steps.push({text:'1'}, {text:'0 0'}, {text:'2'})
+  assert.equal(await judge(state,signal),'INTERRUPT_GENERATION')
+  assert.equal(await judge(state,signal),'INTERRUPT_EXEC')
+  assert.equal(await judge({...state,executing:false},signal),'INTERRUPT_GENERATION')
+  assert.deepEqual(usage,['duplex','duplex','duplex'])
 })
 
 test('Luna asks one question with the available actions and labeled camera pairs', async t => {

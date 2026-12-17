@@ -5,6 +5,24 @@
 first. A statement can take effect before you see the rest of the program.
 Use the robot's emergency stop when needed. Kinex has no hard real-time guarantee.
 
+## Choosing the judge
+
+By default `kinex --duplex` uses the OpenAI Decisions API with `gpt-6-luna`
+and `OPENAI_API_KEY`. To use a regular vision model through Pi, select its
+provider and model separately from the main model.
+
+```sh
+kinex --duplex --duplex-model openai-codex/gpt-6-luna
+```
+
+Choose a model available to your account. The regular judge uses the configured
+Pi credentials for that provider. It uses the first camera sample as a baseline
+and starts comparing on the second sample. New user messages are judged
+immediately, even without images. Each request omits tools and conversation
+history. The model selects one available action with a single digit. Usage is
+recorded under `duplex`. In `createApplication`, set `duplex: true` and supply
+either `duplexModel` or a custom `judge`.
+
 ## Streaming
 
 Use one `exec` per turn with just `python`. The flag grants no permissions.
@@ -28,7 +46,7 @@ camera check. Kinex holds new output and freezes new Python statements and
 device sends while deciding. Already issued commands follow device semantics.
 Camera checks run in the background and never freeze execution while waiting.
 
-Luna makes one choice from the actions available at the time. A custom
+The judge makes one choice from the actions available at the time. A custom
 `judge` returns the same string values.
 
 | Decision | What happens |
@@ -54,17 +72,15 @@ statement does not establish physical completion. The next call can inspect
 fresh feedback. Pi delivers user corrections separately. Neither camera
 images from the monitor nor judge answers enter the main model's history.
 
-`/stop` and explicit stop phrases such as `停` or `stop now` bypass Luna.
+`/stop` and explicit stop phrases such as `停` or `stop now` bypass the judge.
 During inline execution Kinex cancels both processes, requests a device stop
 and waits for the next user prompt. Device stop failures remain visible.
 
 ## Camera checks and data sharing
 
-With `--duplex` and `OPENAI_API_KEY`, the default judge sends task and
-source excerpts, execution progress, the new user message when present,
-and available camera frames to OpenAI's Decisions API using `gpt-6-luna`.
-This applies even with a different main provider. Embedders can supply
-a custom `judge` to `createApplication`.
+Both backends send task and code excerpts, execution progress, the new
+user message when present and available camera images to the judge's provider.
+The judge may use a different provider from the main model.
 
 During an approved inline exec, the host samples loaded output image topics
 every 500 ms using its own depth-one ROS subscriptions. It includes new
@@ -74,10 +90,15 @@ the previous one. The monitor writes no recordings and never advances a
 simulator. No fresh frames, no camera request. A busy judge skips ticks.
 Changing execution lines invalidates a pending camera decision.
 
-Missing credentials disable the default camera monitor. For a user correction,
-a missing key, error, two-second timeout or confidence below 0.8 stops all
-active generation and inline execution. A failed or uncertain camera check
-leaves both running. A newer user message supersedes the previous decision.
+The default monitor stays off without an API key. A missing key, provider
+error, two-second timeout or invalid response stops all active generation and
+inline execution for a user correction. A failed camera check leaves both
+running. The Decisions backend also rejects confidence below 0.8. A newer
+user message supersedes the previous decision.
+
+The sampling period is not an interruption deadline. Inference may span multiple
+ticks. A change can be missed if the statement ends before the response arrives
+or if a request times out.
 
 ## Verification
 

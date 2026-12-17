@@ -42,6 +42,15 @@ test('common arguments retain Pi parsing, including aliases, multiple prompts an
   }
 })
 
+test('the optional Duplex judge model is separate from the main model', () => {
+  const args = parseKinexArgs(['--duplex','--duplex-model','fake/vision','--model','fake/main','pick'])
+  assert.equal(args.duplexModel,'fake/vision')
+  assert.equal(args.pi.model,'fake/main')
+  assert.deepEqual(args.pi.messages,['pick'])
+  assert.throws(()=>parseKinexArgs(['--duplex-model=fake/vision']), /requires --duplex/)
+  assert.throws(()=>parseKinexArgs(['--duplex','--duplex-model']), /requires a model/)
+})
+
 test('run aliases print while preserving options and literal prompts after --', () => {
   for (const args of [[], ['first', 'second'], ['--mode', 'json', 'prompt'], ['--auto', '--record', 'arm=10', 'prompt'], ['--', '-literal']]) {
     assert.deepEqual(parseKinexArgs(['run', ...args]), parseKinexArgs(['-p', ...args]))
