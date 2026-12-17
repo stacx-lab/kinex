@@ -210,7 +210,7 @@ class Runtime:
 
 
 async def main():
-    runtime, loop, requests = Runtime(kinex._request.get("ros", {})), asyncio.get_running_loop(), asyncio.Queue()
+    runtime = Runtime(kinex._request.get("ros", {}))
 
     async def handle(identifier, action, args):
         try:
@@ -220,10 +220,9 @@ async def main():
         finally:
             runtime.tasks.pop(identifier, None)
             runtime.cells.pop(identifier, None)
-    # The host's requests arrive on the dialog's reading thread; None ends the runtime with the dialog.
-    _listen(lambda request: loop.call_soon_threadsafe(requests.put_nowait, request))
+
     try:
-        while request := await requests.get():
+        async for request in _listen():
             if request.get("action") == "cell":
                 cell = runtime.cells.get(request["id"])
                 if cell:

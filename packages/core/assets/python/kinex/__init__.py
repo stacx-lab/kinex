@@ -34,7 +34,6 @@ _out = None
 _in = None
 _buffer = b""
 _request = None  # the runtime's startup request, then the request of the program it runs
-_serve = None  # the runtime's handler of the host's own requests
 
 
 def _lines():
@@ -78,19 +77,24 @@ def _emit(payload):
 
 
 # Calls carry an id, so a slow one, such as a subagent, does not hold back the others.
-# One thread reads the host's answers for as long as the runtime lives, while the programs
-# that wait for them come and go. It completes each call's future and runs no caller's code,
-# so no caller, not even one whose event loop has ended, can stop it from reading.
 _calls = {}
 _calls_lock = threading.Lock()
 _ids = itertools.count(1)
 
 
-def _read():
-    for line in _lines():
-        answer = json.loads(line)
+async def _listen():
+    """Process host messages in wire order so a freeze takes effect before notify_change returns."""
+    loop, messages = asyncio.get_running_loop(), asyncio.Queue()
+
+    def read():
+        for line in _lines():
+            loop.call_soon_threadsafe(messages.put_nowait, json.loads(line))
+        loop.call_soon_threadsafe(messages.put_nowait, None)
+
+    threading.Thread(target=read, daemon=True).start()
+    while (answer := await messages.get()) is not None:
         if "action" in answer or "cancel" in answer:
-            _serve(answer)
+            yield answer
             continue
         with _calls_lock:
             call = _calls.pop(answer.pop("id", None), None)
@@ -102,15 +106,6 @@ def _read():
         _calls[None] = None  # marks the dialog closed
     for call in waiting:
         call.set_result(None)
-    _serve(None)
-
-
-def _listen(serve):
-    """Read the dialog: the host's answers go to the calls that wait for them, its requests to serve, and None
-    once the host closes it."""
-    global _serve
-    _serve = serve
-    threading.Thread(target=_read, daemon=True).start()
 
 
 class _Output:
