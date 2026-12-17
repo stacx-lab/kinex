@@ -286,9 +286,11 @@ side by side; `asyncio.wait(..., return_when=FIRST_COMPLETED)` over a goal and
 that lost, or the world would run on for it. asyncio's own timeouts and `asyncio.sleep`
 count wall time, which a stepped world does not follow: wait on the world.
 
-`async for now in world.rate(hz)` ticks on absolute deadlines, made of the same
-waits; a tick whose time has passed is skipped. Loops at different rates are ordinary
-tasks:
+`async for now in world.rate(hz)` ticks immediately, then on absolute deadlines.
+A late tick runs once at the time reached. The next deadline is the first one
+strictly after that time on the original schedule. For example, if a 10 Hz loop
+starts at 0 and its second tick arrives at 0.25 s, the next is due at 0.3 s.
+Loops at different rates are ordinary tasks:
 
 ```python
 async def control(arm, hz, policy):
@@ -315,8 +317,11 @@ that executes goals ends the wait on the step one ends at, and names it. The rep
 checkpoint, at which the tasks it concerns resume, and the next request follows only
 once they are waiting again. So several tasks share one world and none advances it on
 its own. The world also rests while a command, a request or a goal is on its way to its
-device, and while a tick's body runs; before each request the driver waits until the
-commands sent so far are acknowledged. A message or a reply never advances time.
+device, and while a tick's body runs. If the task running the body directly awaits
+world time or a goal, it lets the world advance during that wait. When it resumes,
+the world rests again until the next such wait, the next tick or loop exit.
+Before each request the driver waits until the commands sent so far are
+acknowledged. A message or a reply never advances time.
 
 `wait` is `custom_interfaces/srv/Wait`: `seconds` of world time, and a reply with
 `time_s` and `ended`, the ids of the goals that have ended since the world's previous
