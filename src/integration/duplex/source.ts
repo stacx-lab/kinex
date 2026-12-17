@@ -2,11 +2,10 @@ import { ExecCell } from "@kinex/core"
 
 /** Only an inline python string with fixed invocation defaults may stream.
  * Consume actual argument deltas, never a provider's repaired partial object. */
-export class PythonSource {
+export class PythonSource extends ExecCell {
   private buffer = ""
   private started = false
   private closed = false
-  source = ""
   invalid = false
 
   get ready() {
@@ -28,6 +27,7 @@ export class PythonSource {
       this.started = true
       this.buffer = this.buffer.slice(header[0].length)
     }
+    let fragment = ""
     if (!this.closed) {
       let i = 0
       let last = 0
@@ -40,12 +40,12 @@ export class PythonSource {
       }
       // A split surrogate pair must reach Python in the same transport frame.
       if (!this.closed && /^(?:\\u[dD][89aAbB][\da-fA-F]{2}|[\ud800-\udbff])$/.test(this.buffer.slice(last, i))) i = last
-      try { this.source += JSON.parse('"' + this.buffer.slice(0, i) + '"') }
-      catch { this.invalid = true; return }
+      fragment = this.buffer.slice(0, i)
       this.buffer = this.buffer.slice(i + Number(this.closed))
     }
-    if (this.closed && !/^\s*\}?\s*$/.test(this.buffer)) this.invalid = true
-    if (this.source.length > 1_048_576) this.invalid = true
+    if (this.closed && !/^\s*\}?\s*$/.test(this.buffer)) { this.invalid = true; return }
+    try { if (fragment) this.append(JSON.parse('"' + fragment + '"')) }
+    catch { this.invalid = true }
   }
 
   matches(input: Record<string, unknown>) {

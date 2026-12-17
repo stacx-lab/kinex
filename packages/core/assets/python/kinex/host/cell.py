@@ -19,22 +19,21 @@ class Interrupted(BaseException):
 def boundary(source, sealed):
     """Return a safe prefix length. A valid suite can still grow an else/except/finally.
 
-    Ignore the tokenizer's synthetic end-of-input newline and dedents until seal.
+    The host sends complete physical lines until the last fragment.
     For compound statements require a real, unrelated top-level token as lookahead.
     """
-    complete = source if sealed else source[:source.rfind("\n") + 1]
-    if not complete:
-        return 0
-    lines = complete.splitlines(keepends=True)
+    reader = io.StringIO(source)
+    end = 0
     compound = None
     logical_start = True
     try:
-        for token in tokenize.generate_tokens(io.StringIO(complete).readline):
+        for token in tokenize.generate_tokens(reader.readline):
             if token.type in (tokenize.INDENT, tokenize.DEDENT, tokenize.NL, tokenize.COMMENT, tokenize.ENDMARKER):
                 continue
             if token.type == tokenize.NEWLINE:
+                end = reader.tell()
                 if not compound:
-                    return sum(map(len, lines[:token.start[0]]))
+                    return end
                 logical_start = True
                 continue
             if logical_start and token.start[1] == 0:
@@ -45,7 +44,7 @@ def boundary(source, sealed):
                 elif decorated and word in {"@", "async", "class", "def"}:
                     decorated = word == "@"
                 elif word not in {"elif", "else", "except", "finally"}:
-                    return sum(map(len, lines[:token.start[0] - 1]))
+                    return end
             logical_start = False
     except tokenize.TokenError:
         pass  # Unfinished string, continuation or bracket. Compile it at actual EOF.
@@ -100,11 +99,11 @@ class Cell:
     def feed(self, command, text=""):
         # Called on the runtime thread, even when the program's loop is busy.
         with self.lock:
-            if command == "append":
-                if not self.sealed:
-                    self.parts.append(text)
-            elif command == "seal":
-                self.sealed = True
+            if command in ("append", "seal"):
+                if self.sealed:
+                    return
+                self.parts.append(text)
+                self.sealed = command == "seal"
             elif self.mode != "interrupt" and (self.mode != "finish" or command == "interrupt"):
                 self.mode = command
             if self.loop and not self.loop.is_closed():
@@ -118,27 +117,20 @@ class Cell:
             return f"at line {start}" if start == end else f"at lines {start}-{end}"
         return f"after line {self.last}" if self.last else "before execution"
 
-    async def ready(self, sending=False):
+    async def ready(self, send=None):
+        # Admit and send under the same lock as freeze and interrupt.
         while True:
             self.changed.clear()
             with self.lock:
                 if self.closed:
                     raise Interrupted()
                 if self.mode == "continue":
-                    return
+                    return send() if send else None
                 if self.mode != "freeze":
-                    if sending:
+                    if send:
                         self.mode = "interrupt"
                     raise Interrupted()
             await self.changed.wait()
-
-    async def submit(self, send):
-        # No await between the final admission check and the actual transport send.
-        while True:
-            await self.ready(sending=True)
-            with self.lock:
-                if not self.closed and self.mode == "continue":
-                    return send()
 
     async def checkpoint(self, enter, start, end, finalizing):
         if finalizing and isinstance(sys.exception(), (Interrupted, asyncio.CancelledError)):
@@ -154,58 +146,67 @@ class Cell:
             self.current = start, end
             if self.ticks == 1 or self.reported != self.current:
                 self.reported = self.current
-                kinex._emit({"cell": self.id, "line": start, "end": end})
+                kinex._emit({"cell": self.id, "line": start})
 
-    async def execute(self, filename):
+    async def blocks(self, filename, source):
+        # Complete calls compile once. Only a stream needs lookahead and checkpoints.
+        if source is not None:
+            linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
+            yield ast.parse(source, filename)
+            return
+        lines, pending, offset = [], "", 0
+        linecache.cache[filename] = (0, None, lines, filename)
+        while True:
+            await self.ready()
+            with self.lock:
+                parts, self.parts, sealed = self.parts, [], self.sealed
+            if parts:
+                text = "".join(parts)
+                lines.extend(text.splitlines(True))
+                pending += text
+            length = boundary(pending, sealed)
+            if not length:
+                if sealed:
+                    return
+                await self.changed.wait()
+                continue
+            part, pending = pending[:length], pending[length:]
+            try:
+                tree = ast.parse(part, filename)
+            except SyntaxError as error:
+                error.lineno += offset
+                if error.end_lineno is not None:
+                    error.end_lineno += offset
+                raise
+            ast.increment_lineno(tree, offset)
+            offset += part.count("\n")
+            yield tree
+
+    async def execute(self, filename, source=None):
         with self.lock:
             self.loop, self.task = asyncio.get_running_loop(), asyncio.current_task()
         names = self.module.__dict__
-        names["__kinex_checkpoint__"] = self.checkpoint
+        if source is None:
+            names["__kinex_checkpoint__"] = self.checkpoint
         value = None
-        source, index, offset = "", 0, 0
         try:
-            while True:
-                await self.ready()
-                self.changed.clear()
-                with self.lock:
-                    source += "".join(self.parts)
-                    self.parts.clear()
-                    sealed = self.sealed
-                    if self.mode != "continue":
-                        continue
-                length = boundary(source[index:], sealed)
-                if not length:
-                    if sealed:
-                        kinex.finish(value)
-                    await self.changed.wait()
+            await self.ready()
+            async for tree in self.blocks(filename, source):
+                if not tree.body:
                     continue
-                part = source[index:index + length]
-                linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
-                try:
-                    tree = ast.parse(part, filename)
-                except SyntaxError as error:
-                    error.lineno += offset
-                    if error.end_lineno is not None:
-                        error.end_lineno += offset
-                    raise
-                ast.increment_lineno(tree, offset)
-                # The final expression may have run long before EOF. Capture it once
-                # and discard it if another statement follows. Comments do not count.
-                if tree.body:
-                    value = None
-                    last = tree.body[-1]
-                    if isinstance(last, ast.Expr):
-                        target = ast.Name("__kinex_result__", ast.Store())
-                        tree.body[-1] = ast.copy_location(ast.Assign([target], last.value), last)
-                Checkpoints().visit(tree)
-                code = compile(ast.fix_missing_locations(tree), filename, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, True)
+                # Capture the last expression once, even if more lines arrive later.
+                last = tree.body[-1]
+                if isinstance(last, ast.Expr):
+                    target = ast.copy_location(ast.Name("__kinex_result__", ast.Store()), last)
+                    tree.body[-1] = ast.copy_location(ast.Assign([target], last.value), last)
+                if source is None:
+                    ast.fix_missing_locations(Checkpoints().visit(tree))
+                code = compile(tree, filename, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, True)
                 result = eval(code, names)
                 if result is not None:
                     await result
-                if tree.body:
-                    value = names.pop("__kinex_result__", None)
-                offset += part.count("\n")
-                index += length
+                value = names.pop("__kinex_result__", None)
+            kinex.finish(value)
         finally:
             names.pop("__kinex_checkpoint__", None)
             names.pop("__kinex_result__", None)

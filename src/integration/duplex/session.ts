@@ -1,5 +1,6 @@
 import type { AgentSession, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { ExecCell, type Result } from "@kinex/core"
+import { abortable } from "@kinex/core/util/abort"
 import type { KinexCapabilities } from "@kinex/core/integration"
 import type { Interaction } from "../interaction.ts"
 import { type Change, type Judge, luna } from "./decision.ts"
@@ -8,7 +9,6 @@ import { streamExec } from "./stream.ts"
 interface Run {
   id: string
   cell: ExecCell
-  source: string
   result: Promise<Result>
   cut?: () => void
   fault?: string
@@ -28,7 +28,6 @@ export class DuplexSession {
   private revoked = false
   private current?: Run
   private pending?: Change
-  private latest?: Change
 
   constructor(private tools: KinexCapabilities["tools"], private interaction: Interaction, private judge: Judge = luna) {}
 
@@ -69,34 +68,28 @@ export class DuplexSession {
   beginTurn() {
     this.revoked = false
     this.pending = undefined
-    this.latest = undefined
   }
 
   get interrupted() { return this.revoked }
   get running() { return !!this.current }
 
-  open(id: string, args: Record<string, unknown>, signal?: AbortSignal, cut?: () => void) {
+  open(id: string, args: Record<string, unknown>, signal?: AbortSignal, stream?: { cell: ExecCell; cut: () => void }) {
     const ctx = this.ctx
     if (!ctx || this.current || this.revoked) throw new Error("Duplex execution is unavailable")
-    const cell = new ExecCell()
-    const source = String(args.python)
-    cell.append(source)
+    const cell = stream?.cell ?? new ExecCell()
+    if (!stream) cell.append(String(args.python))
     const result = this.interaction.run(ctx, signal, abort => this.tools.call("exec", args, {
       sessionID: ctx.sessionManager.getSessionId(), callID: id, abort, directory: ctx.cwd, cell,
       ask: request => this.interaction.host.ask!(request), questions: questions => this.interaction.questions(questions),
     }))
-    const run: Run = { id, cell, source, result, cut }
+    const run: Run = { id, cell, result, cut: stream?.cut }
     this.current = run
     cell.onChange = (text, image) => {
       if (this.current === run) this.change({ type: "environment", text, image })
     }
     // finish() and failures can both precede the end of the argument stream.
     void result.then(() => run.cut?.(), () => run.cut?.())
-    if (this.pending) {
-      const event = this.pending
-      this.pending = undefined
-      this.change(event)
-    }
+    this.drain()
     return run
   }
 
@@ -104,7 +97,7 @@ export class DuplexSession {
   async execute(id: string, args: Record<string, unknown>, signal?: AbortSignal) {
     const run = this.current ?? this.open(id, args, signal)
     try {
-      if (run.id !== id || args.python !== run.source) {
+      if (run.id !== id || args.python !== run.cell.source) {
         this.revoke(run, false)
         await run.result
         throw new Error("Duplex tool identity or source changed")
@@ -142,7 +135,7 @@ export class DuplexSession {
       return
     }
     if (event.type === "environment" && run.decision) {
-      this.latest = event
+      this.pending = event
       return
     }
     run.cell.control("freeze")
@@ -150,26 +143,24 @@ export class DuplexSession {
     const decision = run.decision = new AbortController()
     const signal = AbortSignal.any([decision.signal, AbortSignal.timeout(2000)])
     const line = run.cell.line
-    const source = run.source.split("\n").slice(0, (line ?? 0) + 5).join("\n").slice(-4000)
+    const source = run.cell.source.split("\n", (line ?? 0) + 5).join("\n").slice(-4000)
     const snapshot = { task: this.task.slice(-2000), source, line, event }
     if (event.type === "user") this.task = (this.task + "\n" + event.text).slice(-2000)
-    const timeout = new Promise<"INTERRUPT">(resolve => {
-      signal.addEventListener("abort", () => resolve("INTERRUPT"), { once: true })
-    })
     const response = Promise.resolve().then(() => this.judge(snapshot, signal))
-    void Promise.race([response, timeout]).catch(() => "INTERRUPT" as const).then(choice => {
+    void abortable(response, signal).catch(() => "INTERRUPT" as const).then(choice => {
       if (this.current !== run || decision.signal.aborted) return
       run.decision = undefined
       if (signal.aborted) choice = "INTERRUPT"
-      if (choice === "CONTINUE") {
-        if (!this.latest) return run.cell.control("continue")
-        const next = this.latest
-        this.latest = undefined
-        return this.change(next)
-      }
+      if (choice === "CONTINUE") return this.pending ? this.drain() : run.cell.control("continue")
       if (choice === "PAUSE") return this.pause()
       this.revoke(run, choice === "FINISH_CURRENT" && line !== undefined && line === run.cell.line)
     })
+  }
+
+  private drain() {
+    const event = this.pending
+    this.pending = undefined
+    if (event) this.change(event)
   }
 
   private revoke(run: Run, finish: boolean) {

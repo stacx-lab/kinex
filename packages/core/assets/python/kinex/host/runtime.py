@@ -58,23 +58,19 @@ def reap():
 
 def program(request, cell):
     """Execute the request's file or source as the __main__ module."""
-    if cell:
-        sys.argv = [SOURCE, *request.get("argv", [])]
-        sys.path.insert(0, os.getcwd())
-        sys.modules["__main__"] = cell.module
-        return asyncio.run(cell.execute(SOURCE))
     file = request.get("file")
+    sys.argv = [file or SOURCE, *request.get("argv", [])]
+    sys.path.insert(0, os.path.dirname(file) if file else os.getcwd())
+    module = sys.modules["__main__"] = cell.module if cell else ModuleType("__main__")
+    if cell:
+        return asyncio.run(cell.execute(SOURCE, request.get("source")))
     if file:
+        module.__file__ = file
         with open(file, "rb") as handle:
             source = handle.read()
     else:
         source = request["source"]
         linecache.cache[SOURCE] = (len(source), None, source.splitlines(True), SOURCE)
-    sys.argv = [file or SOURCE, *request.get("argv", [])]
-    sys.path.insert(0, os.path.dirname(file) if file else os.getcwd())
-    module = sys.modules["__main__"] = ModuleType("__main__")
-    if file:
-        module.__file__ = file
     exec(compile(source, file or SOURCE, "exec"), module.__dict__)
 
 

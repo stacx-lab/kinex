@@ -77,10 +77,7 @@ async function receive(host: Host & { program?: Program }) {
       const result = z.record(z.string(), z.unknown()).parse(JSON.parse(line))
       if ("cell" in result) {
         const program = host.program
-        if (program?.cell && program.id === result.cell) {
-          program.cell.line = Number(result.line)
-          program.cell.end = Number(result.end)
-        }
+        if (program?.cell && program.id === result.cell) program.cell.line = Number(result.line)
         continue
       }
       if ("output" in result) { host.program?.output?.(String(result.output)); continue }
@@ -230,21 +227,21 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
     signal.throwIfAborted()
     const id = shortID()
     const pending = Promise.withResolvers<Message>()
-    const cancel = () => {
-      host.proc.stdin.write(JSON.stringify({ cancel: id }) + "\n")
-      const timer = setTimeout(() => void terminate(host), 1000)
-      void pending.promise.catch(() => {}).finally(() => clearTimeout(timer))
-    }
     host.pending.set(id, pending)
     host.program = { ...serve, id }
     let disconnect: (() => void) | undefined
     let watchdog: NodeJS.Timeout | undefined
+    const interrupt = () => { watchdog ??= setTimeout(() => void terminate(host), 1000) }
+    const cancel = () => {
+      host.proc.stdin.write(JSON.stringify({ cancel: id }) + "\n")
+      interrupt()
+    }
     signal.addEventListener("abort", cancel, { once: true })
     try {
       host.proc.stdin.write(JSON.stringify({ id, action: "exec", args: program }) + "\n")
       disconnect = serve.cell?.connect((command, text) => {
         host.proc.stdin.write(JSON.stringify({ id, action: "cell", command, text }) + "\n")
-        if (command === "interrupt") watchdog = setTimeout(() => void terminate(host), 1000)
+        if (command === "interrupt") interrupt()
       })
       const reply = await pending.promise.catch(async (error: unknown) => {
         // The runtime is gone. A program may end it itself, as os._exit does: its exit code is then its outcome.

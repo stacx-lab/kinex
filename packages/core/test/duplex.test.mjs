@@ -122,3 +122,14 @@ test('a noncooperative program loses its runtime and cannot leave stale names', 
   assert.equal((await result).output, 'interrupted')
   assert.equal(await run('finish("stale" in globals())'), false)
 })
+
+test('character deltas cross the runtime boundary only at line endings or seal', () => {
+  const cell = new ExecCell()
+  const frames = []
+  cell.append('x = ')
+  cell.connect((command,text) => frames.push([command,text]))
+  for (const c of '1\ny = 2\nx + y') cell.append(c)
+  assert.deepEqual(frames, [['append','x = 1\n'],['append','y = 2\n']])
+  cell.seal()
+  assert.deepEqual(frames.at(-1), ['seal','x + y'])
+})

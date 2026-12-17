@@ -45,14 +45,13 @@ export class Interaction {
   readonly host: NonNullable<RuntimeOptions["host"]> = {
     ask: async request => {
       const { ctx, signal } = this.current()
-      const key = `${ctx.sessionManager.getSessionId()}:${request.permission}`
-      if (this.mode !== "ask" || this.grants.has(key)) return
+      if (this.preapproved(ctx, request.permission)) return
       const action = kinexPermissionAction(request.permission, await loadPermissionRules(ctx.cwd), setupPermissionDefaults)
       if (action === "allow") return
       if (action === "ask" && ctx.hasUI) {
         const choice = await this.dialog(() => ctx.ui.select(`Kinex: ${request.permission}\n${request.description}`, ["Allow once", "Allow for this session", "Deny"], { signal, blockedKind: "permission" }))
         signal.throwIfAborted()
-        if (choice === "Allow for this session") this.grants.add(key)
+        if (choice === "Allow for this session") this.grants.add(ctx.sessionManager.getSessionId() + ":" + request.permission)
         if (choice === "Allow once" || choice === "Allow for this session") return
       }
       throw new PermissionDeniedError(request.permission)

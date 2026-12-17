@@ -485,7 +485,7 @@ class Scope:
     async def _submit(self, send):
         if self.closed:
             raise asyncio.CancelledError()
-        return await self.cell.submit(send) if self.cell else send()
+        return await self.cell.ready(send) if self.cell else send()
 
     async def _request(self, reference, spec, fields, timeout_s=None, *, command=False):
         client = self._client(reference, spec)
