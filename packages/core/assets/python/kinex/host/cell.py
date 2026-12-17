@@ -88,7 +88,7 @@ class Cell:
         self.lock = threading.Lock()
         self.parts = []
         self.mode = "continue"
-        self.sealed = False
+        self.sealed = self.truncated = False
         self.closed = False
         self.loop = self.task = None
         self.current = None
@@ -99,12 +99,13 @@ class Cell:
     def feed(self, command, text=""):
         # Called on the runtime thread, even when the program's loop is busy.
         with self.lock:
-            if command in ("append", "seal"):
+            if command in ("append", "seal", "truncate"):
                 if self.sealed:
                     return
                 self.parts.append(text)
-                self.sealed = command == "seal"
-            elif self.mode != "interrupt" and (self.mode != "finish" or command == "interrupt"):
+                self.sealed = command != "append"
+                self.truncated = command == "truncate"
+            elif self.mode != "interrupt":
                 self.mode = command
             if self.loop and not self.loop.is_closed():
                 self.loop.call_soon_threadsafe(self.changed.set)
@@ -127,8 +128,6 @@ class Cell:
                 if self.mode == "continue":
                     return send() if send else None
                 if self.mode != "freeze":
-                    if send:
-                        self.mode = "interrupt"
                     raise Interrupted()
             await self.changed.wait()
 
@@ -164,7 +163,7 @@ class Cell:
                 text = "".join(parts)
                 lines.extend(text.splitlines(True))
                 pending += text
-            length = boundary(pending, sealed)
+            length = boundary(pending, sealed and not self.truncated)
             if not length:
                 if sealed:
                     return

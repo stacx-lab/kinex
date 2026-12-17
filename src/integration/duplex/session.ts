@@ -3,16 +3,17 @@ import { ExecCell, type Result } from "@kinex/core"
 import { abortable } from "@kinex/core/util/abort"
 import type { KinexCapabilities } from "@kinex/core/integration"
 import type { Interaction } from "../interaction.ts"
-import { type Change, type Judge, luna } from "./decision.ts"
+import { fallback, type Snapshot, type Judge, luna } from "./decision.ts"
 import { streamExec } from "./stream.ts"
 
 interface Run {
   id: string
   cell: ExecCell
   result: Promise<Result>
-  cut?: () => void
+  frames?: Snapshot["current"]
+  previous?: Snapshot["previous"]
+  done?: boolean
   fault?: string
-  decision?: AbortController
   stopping?: Promise<Result>
 }
 
@@ -27,7 +28,9 @@ export class DuplexSession {
   private paused = false
   private revoked = false
   private current?: Run
-  private pending?: Change
+  private decision?: AbortController
+  generation?: { cut: () => void; source: () => string }
+  steering?: Promise<void>
 
   constructor(private tools: KinexCapabilities["tools"], private interaction: Interaction, private judge: Judge = luna) {}
 
@@ -58,38 +61,48 @@ export class DuplexSession {
     }
     const stream = agent.streamFunction
     agent.streamFunction = (model, context, options) => {
-      if (!this.ctx || !eligible() || !this.interaction.preapproved(this.ctx, "python_tool") ||
-        !["openai-completions", "openai-responses", "openai-codex-responses"].includes(model.api) ||
-        !agent.state.tools.some(tool => tool.name === "exec")) return stream(model, context, options)
-      return streamExec(this, signal => stream(model, context, { ...options, signal }), options?.signal)
+      const early = !!this.ctx && eligible() && this.interaction.preapproved(this.ctx, "python_tool") &&
+        ["openai-completions", "openai-responses", "openai-codex-responses"].includes(model.api) &&
+        agent.state.tools.some(tool => tool.name === "exec")
+      return streamExec(this, model, early, signal => stream(model, context, { ...options, signal }), options?.signal)
     }
   }
 
   beginTurn() {
     this.revoked = false
-    this.pending = undefined
+    this.decision?.abort()
+    this.decision = undefined
+    this.steering = undefined
   }
 
   get interrupted() { return this.revoked }
   get running() { return !!this.current }
 
-  open(id: string, args: Record<string, unknown>, signal?: AbortSignal, stream?: { cell: ExecCell; cut: () => void }) {
+  open(id: string, args: Record<string, unknown>, signal?: AbortSignal, stream?: ExecCell) {
     const ctx = this.ctx
     if (!ctx || this.current || this.revoked) throw new Error("Duplex execution is unavailable")
-    const cell = stream?.cell ?? new ExecCell()
+    const cell = stream ?? new ExecCell()
     if (!stream) cell.append(String(args.python))
     const result = this.interaction.run(ctx, signal, abort => this.tools.call("exec", args, {
       sessionID: ctx.sessionManager.getSessionId(), callID: id, abort, directory: ctx.cwd, cell,
       ask: request => this.interaction.host.ask!(request), questions: questions => this.interaction.questions(questions),
     }))
-    const run: Run = { id, cell, result, cut: stream?.cut }
+    const run: Run = { id, cell, result }
     this.current = run
-    cell.onChange = (text, image) => {
-      if (this.current === run) this.change({ type: "environment", text, image })
+    if (this.judge !== luna || process.env.OPENAI_API_KEY) {
+      cell.onFrames = frames => {
+        if (run !== this.current || run.done || cell.interrupted || this.decision) return
+        run.previous = run.frames
+        run.frames = frames
+        void this.decide()
+      }
     }
-    // finish() and failures can both precede the end of the argument stream.
-    void result.then(() => run.cut?.(), () => run.cut?.())
-    this.drain()
+    // finish() and failures may close a stream early. An exec-only interruption must let it finish.
+    const settled = () => {
+      run.done = true
+      if (this.current === run && !cell.interrupted) this.generation?.cut()
+    }
+    void result.then(settled, settled)
     return run
   }
 
@@ -98,7 +111,7 @@ export class DuplexSession {
     const run = this.current ?? this.open(id, args, signal)
     try {
       if (run.id !== id || args.python !== run.cell.source) {
-        this.revoke(run, false)
+        this.interrupt(run)
         await run.result
         throw new Error("Duplex tool identity or source changed")
       }
@@ -109,7 +122,8 @@ export class DuplexSession {
       if (run.fault) return { title: "exec (Python)", isError: true, output: run.fault }
       return result
     } finally {
-      run.decision?.abort()
+      this.decision?.abort()
+      this.decision = undefined
       this.current = undefined
     }
   }
@@ -118,63 +132,58 @@ export class DuplexSession {
     return this.current?.id === id || typeof args.python === "string" && !args.file && ExecCell.supports(args.python)
   }
 
-  change(event: Change) {
+  steer(text: string) {
+    if (stopRequested(text)) return this.stop()
+    const work = this.decide(text)
+    this.steering = work
+    void work.finally(() => { if (this.steering === work) this.steering = undefined })
+  }
+
+  private async decide(user?: string) {
     const run = this.current
-    if (!run) {
-      if (this.pending?.type === "user") {
-        if (event.type === "user") this.pending.text += "\n" + event.text
-      } else this.pending = event
-      return
-    }
-    if (event.type === "user" && stopRequested(event.text)) {
-      this.pause()
-      return
-    }
-    if (this.revoked) {
-      if (event.type === "user") this.revoke(run, false)
-      return
-    }
-    if (event.type === "environment" && run.decision) {
-      this.pending = event
-      return
-    }
-    run.cell.control("freeze")
-    run.decision?.abort()
-    const decision = run.decision = new AbortController()
+    const generation = this.generation
+    const cell = run?.cell
+    const executing = !!run && !run.done && !run.cell.interrupted
+    const task = this.task
+    if (user !== undefined) this.task = (task + "\n" + user).slice(-2000)
+    if (!executing && !generation) return
+    if (user !== undefined && executing) cell?.control("freeze")
+    this.decision?.abort()
+    const decision = this.decision = new AbortController()
     const signal = AbortSignal.any([decision.signal, AbortSignal.timeout(2000)])
-    const line = run.cell.line
-    const source = run.cell.source.split("\n", (line ?? 0) + 5).join("\n").slice(-4000)
-    const snapshot = { task: this.task.slice(-2000), source, line, event }
-    if (event.type === "user") this.task = (this.task + "\n" + event.text).slice(-2000)
+    const line = cell?.line
+    const source = cell?.source ?? generation?.source() ?? ""
+    const snapshot: Snapshot = {
+      task: task.slice(-2000), source: source.length <= 4000 ? source :
+        source.split("\n", (line ?? 0) + 10).join("\n").slice(-3000) + "\n...\n" + source.slice(-1000), line,
+      generating: !!generation, executing, user, previous: run?.previous, current: run?.frames,
+    }
     const response = Promise.resolve().then(() => this.judge(snapshot, signal))
-    void abortable(response, signal).catch(() => "INTERRUPT" as const).then(choice => {
-      if (this.current !== run || decision.signal.aborted) return
-      run.decision = undefined
-      if (signal.aborted) choice = "INTERRUPT"
-      if (choice === "CONTINUE") return this.pending ? this.drain() : run.cell.control("continue")
-      if (choice === "PAUSE") return this.pause()
-      this.revoke(run, choice === "FINISH_CURRENT" && line !== undefined && line === run.cell.line)
-    })
+    const choice = await abortable(response, signal).catch(() => fallback(snapshot))
+    if (decision.signal.aborted || this.decision !== decision) return
+    this.decision = undefined
+    if (run !== this.current || (user === undefined && (run?.done || line !== cell?.line))) return
+
+    if (choice.interruptExec && executing && run && !run.done) this.interrupt(run)
+    if (choice.interruptGeneration && generation && this.generation === generation) {
+      cell?.seal(true)
+      generation.cut()
+    }
+    if (user !== undefined) cell?.control("continue")
   }
 
-  private drain() {
-    const event = this.pending
-    this.pending = undefined
-    if (event) this.change(event)
-  }
-
-  private revoke(run: Run, finish: boolean) {
+  private interrupt(run: Run) {
     this.revoked = true
-    run.decision?.abort()
-    run.cell.control(finish ? "finish" : "interrupt")
-    run.cut?.()
+    run.cell.control("interrupt")
   }
 
-  pause(deviceID?: string) {
+  stop(deviceID?: string) {
     const run = this.current
     if (!run || !this.ctx) return
     this.paused = true
-    this.revoke(run, false)
+    this.decision?.abort()
+    this.interrupt(run)
+    this.generation?.cut()
     // The independent device host is reachable even if Python is stuck in native code.
     run.stopping ??= this.tools.call("device_stop", { deviceID }, {
       sessionID: this.ctx.sessionManager.getSessionId(), directory: this.ctx.cwd,
@@ -183,9 +192,11 @@ export class DuplexSession {
   }
 
   async cleanup() {
+    this.decision?.abort()
     const run = this.current
     if (run) {
-      this.revoke(run, false)
+      this.interrupt(run)
+      this.generation?.cut()
       await Promise.allSettled([run.result, run.stopping])
       if (run === this.current) this.current = undefined
     }

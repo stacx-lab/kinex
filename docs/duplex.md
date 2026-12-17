@@ -21,37 +21,65 @@ another top-level statement rules out further branches or the call ends.
 Pi joins the running call by ID. Changed arguments or a truncated stream
 after dispatch stop the call without replaying its effects.
 
-## Steering and stopping
+## Two independent decisions
 
-New instructions and environment events freeze new statements and device
-commands during classification. Kinex can continue, finish the running
-operation and discard later ones, interrupt and replan, or pause. Already
-issued commands follow the device's own semantics.
+A user message during generation or inline execution takes priority over any
+camera check. Kinex holds new output and freezes new Python statements and
+device sends while deciding. Already issued commands follow device semantics.
+Camera checks run in the background and never freeze execution while waiting.
 
-`/stop` and explicit stops such as `停` or `stop now` bypass classification.
-During an inline call Kinex requests a device stop, cancels execution and
-waits for a new prompt. A stuck runtime can be discarded after one second.
-Device stop failures remain visible.
+Luna answers one question per active process in a single request. Should
+generation stop? Should inline Python stop, including its queued statements?
 
-The tool returns only the interruption location, e.g. `interrupted after line 2`.
-Line numbers start at one. “After” means the statement returned. Check fresh
-feedback to determine the physical outcome. User corrections arrive separately.
+| Stop generation | Stop exec | What happens |
+| --- | --- | --- |
+| No | No | Keep generating and executing. |
+| Yes | No | End the response. Run already submitted complete statements and discard the unfinished tail. |
+| No | Yes | Interrupt Python. Keep the rest of the generated call in the transcript without executing it. |
+| Yes | Yes | End the response and interrupt Python. Discard all pending actions. |
 
-## Fast decisions and data sharing
+For example, changing the destination while the gripper closes can stop
+generation alone if the submitted code contains only the grasp. If it already
+contains the old placement, stopping generation alone would still allow the
+placement. The judge must also interrupt execution to discard that code.
 
-With `OPENAI_API_KEY` set, the default judge sends task and source excerpts,
-the current line and the event (including any supplied image) to OpenAI's
-Decisions API using `gpt-6-luna`, regardless of the main provider. Missing
-credentials, errors, a two-second timeout or confidence below 0.8 trigger
-interruption. Embedders may pass a custom `judge` to `createApplication`.
+Before an exec starts, a generation cut produces no tool call. Once Python
+has started, Pi keeps one call and its original ID. When only generation is
+cut, the normal Python result also includes `"generation": "interrupted"`
+and `executedThroughLine` (one-based, 0 if none). An unfinished suite stays
+unexecuted even if it would compile at EOF. Python errors remain visible.
 
-Kinex does not monitor camera feeds automatically. A Python loop can
-filter observations locally and report a relevant change with
-`await kinex.notify_change("destination moved", image=frame)`. The optional
-image can be a message or a path. Pi extensions can emit `kinex:environment` with
-`{ text, image?: { data, mimeType } }` using base64 data. Only the latest
-pending environment event is kept. Events and decisions stay out of the
-main model's transcript. Ordinary mode ignores monitor events.
+When execution is interrupted, its result contains only the location, such
+as `interrupted at line 3` or `interrupted after line 2`. A stuck runtime
+can be discarded after one second, returning just `interrupted`. A returned
+statement does not establish physical completion. The next call can inspect
+fresh feedback. Pi delivers user corrections separately. Neither camera
+images from the monitor nor judge answers enter the main model's history.
+
+`/stop` and explicit stop phrases such as `停` or `stop now` bypass Luna.
+During inline execution Kinex cancels both processes, requests a device stop
+and waits for the next user prompt. Device stop failures remain visible.
+
+## Camera checks and data sharing
+
+With `--duplex` and `OPENAI_API_KEY`, the default judge sends task and
+source excerpts, execution progress, the new user message when present,
+and available camera frames to OpenAI's Decisions API using `gpt-6-luna`.
+This applies even with a different main provider. Embedders can supply
+a custom `judge` to `createApplication`.
+
+During an approved inline exec, the host samples loaded output image topics
+every 500 ms using its own depth-one ROS subscriptions. It includes new
+`rgb8`, `bgr8` and `mono8` images, labeled by device and operation, as JPEGs
+up to 512 pixels on each side. The judge can compare the current sample with
+the previous one. The monitor writes no recordings and never advances a
+simulator. No fresh frames, no camera request. A busy judge skips ticks.
+Changing execution lines invalidates a pending camera decision.
+
+Missing credentials disable the default camera monitor. For a user correction,
+a missing key, error, two-second timeout or uncertain answer stops the affected
+process. A failed camera check leaves it running. Each answer needs confidence
+of at least 0.8. A newer user message supersedes the previous decision.
 
 ## Verification
 

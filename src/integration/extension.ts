@@ -37,14 +37,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
           await execute("stop", "", ctx)
           return { action: "handled" }
         }
-        duplex.change({ type: "user", text: event.text })
-      })
-      pi.events.on("kinex:environment", event => {
-        if (!event || typeof event !== "object" || !("text" in event) || typeof event.text !== "string") return
-        const image = "image" in event ? event.image : undefined
-        duplex.change({ type: "environment", text: event.text,
-          image: image && typeof image === "object" && "data" in image && typeof image.data === "string" &&
-            "mimeType" in image && typeof image.mimeType === "string" ? { data: image.data, mimeType: image.mimeType } : undefined })
+        duplex.steer(event.text)
       })
     }
     await bridge.refresh()
@@ -89,7 +82,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     }
     const execute = async (name: string, args: string, ctx: ExtensionContext) => {
       if (name === "stop" && duplex?.running && args.trim().split(/\s+/).length <= 1) {
-        duplex.pause(args.trim() || undefined)
+        duplex.stop(args.trim() || undefined)
         return
       }
       const command = { name, args: args.trim() }

@@ -23,7 +23,7 @@ test('one Python runtime serves a domain\'s programs across device loads, and a 
   // Inline calls share session globals, including the __main__ module.
   const first = (await program('import os, sys\nfrom kinex import finish\nsys.modules["__main__"].kept = 1\nvalue = 1\nfinish(os.getpid())')).result
   assert.equal((await program('import os, sys\nfrom kinex import finish\nassert value == 1 and sys.modules["__main__"].kept == 1\nfinish(os.getpid())')).result, first)
-  assert.equal((await program('await kinex.notify_change("moved")\nawait asyncio.sleep(0, result=value + args()["n"])', {args:{n:2}})).result, 3)
+  assert.equal((await program('await asyncio.sleep(0, result=value + args()["n"])', {args:{n:2}})).result, 3)
   const isolated = await runtime.tools.call('exec', {python:'"value" in globals()'}, {sessionID:'other',ask:async()=>{}})
   assert.equal(JSON.parse(isolated.output).result, false)
   assert.equal((await program('value = 42\nvalue')).result, 42)

@@ -90,14 +90,13 @@ def run(scope, request, cell=None):
             try:
                 program(request, cell)
             except (Interrupted, asyncio.CancelledError) as error:
-                if cell and cell.mode in ("finish", "interrupt"):
-                    payload = {"interrupted": cell.position(), "cancelled": cell.mode == "interrupt"}
-                    if payload["cancelled"]:
-                        failure = error
-                else:
-                    failure = error
+                if cell and cell.mode == "interrupt":
+                    payload = {"interrupted": cell.position()}
+                failure = error
             except SystemExit as exit:
                 payload = getattr(exit, "payload", None)
+                if cell and cell.truncated and payload is not None:
+                    payload["through"] = cell.current[0] if cell.current else cell.last
                 failure = None if exit.code in (None, 0) else exit
             except BaseException as error:
                 failure = error
@@ -174,6 +173,10 @@ class Runtime:
         async with self.programs:
             scope = Scope(self.bridge, catalog=self.catalog, domain_id=self.domain, enroll=enroll)
             scope.cell = cell
+            monitor = None
+            if cell and request.get("observe") and self.bridge:
+                from kinex.host.observation import observe
+                monitor = asyncio.create_task(observe(cell.id, self.bridge, self.catalog))
             work = asyncio.ensure_future(asyncio.to_thread(run, scope, request, cell))
             try:
                 payload, failure = await asyncio.shield(work)
@@ -187,6 +190,9 @@ class Runtime:
                 payload, failure = await work
                 failure = failure or asyncio.CancelledError()
             finally:
+                if monitor:
+                    monitor.cancel()
+                    await asyncio.gather(monitor, return_exceptions=True)
                 reap()
         if isinstance(failure, (Interrupted, asyncio.CancelledError)) and payload and "interrupted" in payload:
             if getattr(failure, "__notes__", None):

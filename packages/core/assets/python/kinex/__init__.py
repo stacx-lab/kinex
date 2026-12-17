@@ -83,7 +83,7 @@ _ids = itertools.count(1)
 
 
 async def _listen():
-    """Process host messages in wire order so a freeze takes effect before notify_change returns."""
+    """Process host controls and RPC replies in wire order."""
     loop, messages = asyncio.get_running_loop(), asyncio.Queue()
 
     def read():
@@ -155,14 +155,6 @@ async def _call(payload):
     """A host call that leaves the event loop free while the host works. An answer that arrives after
     the loop has ended goes nowhere: wrap_future drops it."""
     return _answer(await asyncio.wrap_future(_send(payload)))
-
-
-async def notify_change(text, *, image=None):
-    """Send a filtered environment change to the active Duplex judge."""
-    file = image_file(image)
-    if image is not None and not file:
-        raise TypeError("image must be an image message or path")
-    await _call({"call": "environment", "text": text, "image": file})
 
 
 def robot():

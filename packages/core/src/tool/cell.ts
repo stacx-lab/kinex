@@ -1,15 +1,15 @@
-type Command = "freeze" | "continue" | "finish" | "interrupt"
-type Send = (command: Command | "append" | "seal", text?: string) => void
+type Command = "freeze" | "continue" | "interrupt"
+type Send = (command: Command | "append" | "seal" | "truncate", text?: string) => void
 
 /** A streamed invocation keeps one copy of its accepted prefix for dispatch and history. */
 export class ExecCell {
   private send?: Send
   private prefix = ""
   private sent = 0
-  private sealed = false
+  private end?: "seal" | "truncate"
   private mode: Command = "continue"
   line?: number
-  onChange?: (text: string, image?: { mimeType: string; data: string }) => void
+  onFrames?: (frames: Record<string, string>) => void
 
   // A legacy script that starts its own event loop must run outside the cell loop.
   static supports(source: string) {
@@ -17,10 +17,11 @@ export class ExecCell {
   }
 
   get source() { return this.prefix }
-  get interrupted() { return this.mode === "interrupt" || this.mode === "finish" }
+  get interrupted() { return this.mode === "interrupt" }
 
   append(text: string) {
-    if (this.sealed || this.interrupted || !text) return
+    // Even after execution stops, Pi needs the full arguments if generation continues.
+    if (this.end || !text) return
     if (this.prefix.length + text.length > 1_048_576) {
       this.control("interrupt")
       throw new Error("Inline Python exceeds the source limit")
@@ -29,22 +30,22 @@ export class ExecCell {
     if (text.includes("\n")) this.flush()
   }
 
-  seal() {
-    if (this.sealed || this.interrupted) return
-    this.sealed = true
+  seal(truncated = false) {
+    if (this.end || this.interrupted) return
+    this.end = truncated ? "truncate" : "seal"
     this.flush()
   }
 
-  // A physical line is the earliest point where Python can accept a statement.
+  // A generation cut cannot turn an unfinished line or suite into executable code.
   private flush() {
     if (!this.send || this.interrupted) return
-    const end = this.sealed ? this.prefix.length : this.prefix.lastIndexOf("\n") + 1
-    if (end > this.sent || this.sealed) this.send(this.sealed ? "seal" : "append", this.prefix.slice(this.sent, end))
+    const end = this.end === "seal" ? this.prefix.length : this.prefix.lastIndexOf("\n") + 1
+    if (end > this.sent || this.end) this.send(this.end ?? "append", this.prefix.slice(this.sent, end))
     this.sent = end
   }
 
   control(command: Command) {
-    if (this.mode === command || this.interrupted && command !== "interrupt") return
+    if (this.mode === command || this.interrupted) return
     this.mode = command
     this.send?.(command)
   }

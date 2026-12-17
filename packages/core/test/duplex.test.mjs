@@ -60,7 +60,7 @@ test('freeze holds the next statement in a suite even if the current operation f
   await wait(() => cell.line === 3)
   cell.control('freeze')
   await delay(320)
-  cell.control('finish')
+  cell.control('interrupt')
   assert.equal((await result).output, 'interrupted after line 3')
   await assert.rejects(stat(file('old')), {code:'ENOENT'})
   assert.equal(await run('finish(123)'),123)

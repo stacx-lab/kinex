@@ -1,4 +1,3 @@
-import { readFile, stat } from "node:fs/promises"
 import { rosExec } from "../device/ros.ts"
 import { libRoots } from "../lib/catalog.ts"
 import { enrollDevice, registerInvocation, releaseInvocation } from "../device/stop.ts"
@@ -9,7 +8,7 @@ import { deviceTree, modelErrors } from "../device/profile/urdf.ts"
 import path from "node:path"
 import { formatJSON } from "../util/json.ts"
 import { ProfileStore } from "../device/profile/store.ts"
-import { imageMime, imageMimeBytes } from "../util/media.ts"
+import { imageMime } from "../util/media.ts"
 import { PermissionDeniedError, failure, failureMetadata } from "./errors.ts"
 import { NamedError } from "../util/error.ts"
 import { create } from "../util/log.ts"
@@ -37,27 +36,10 @@ export interface ExecInput {
   argv: string[]
   timeout_s: number
 }
-interface Returned { result: unknown; files: string[]; interrupted?: string; cancelled?: boolean }
+interface Returned { result: unknown; files: string[]; interrupted?: string; through?: number }
 
 async function dispatch(cwd: string, request: Request, ctx: InvocationContext): Promise<Record<string, unknown>> {
   const call = request["call"]
-  if (call === "environment") {
-    // A monitor can run unchanged when the host has no fast loop.
-    if (!ctx.cell?.onChange) return { ok: true }
-    const text = z.string().max(4000).parse(request["text"])
-    let image
-    if (request["image"] != null) {
-      const file = path.resolve(cwd, z.string().parse(request["image"]))
-      const info = await stat(file)
-      if (!info.isFile() || info.size > 8_388_608) return { ok: false, error: "expected an image file up to 8 MiB" }
-      const bytes = await readFile(file, { signal: ctx.abort })
-      const mimeType = imageMimeBytes(bytes)
-      if (!mimeType) return { ok: false, error: "unsupported image format" }
-      image = { mimeType, data: bytes.toString("base64") }
-    }
-    ctx.cell.onChange(text, image)
-    return { ok: true }
-  }
   if (call === "ros_enroll") {
     await enrollDevice(cwd, ctx.invocation, z.string().parse(request["device"]))
     return { ok: true }
@@ -118,7 +100,7 @@ async function invoke(cwd: string, input: ExecInput, ctx: ExecutionContext): Pro
   let failed = true
   try {
     const result = await dialog(cwd, input, { ...ctx, invocation, abort: AbortSignal.any([ctx.abort, cancel.signal]) })
-    failed = result.cancelled === true
+    failed = result.interrupted !== undefined
     return result
   } finally {
     await releaseInvocation(cwd, invocation, failed).catch(error => {
@@ -139,6 +121,7 @@ async function dialog(cwd: string, input: ExecInput, ctx: InvocationContext): Pr
   const { reply, executable } = await rosExec(cwd, {
     args: input.args, argv: input.argv, cwd, file: input.file && path.resolve(cwd, input.file),
     session: ctx.cell || (input.python && ExecCell.supports(input.python)) ? ctx.sessionID : undefined,
+    observe: ctx.cell?.onFrames ? true : undefined,
     source: ctx.cell ? undefined : input.python,
     // The library roots beyond the shipped one, nearest first, as they are for this program.
     lib: (await libRoots(cwd)).slice(0, -1).map(root => root.directory),
@@ -149,16 +132,16 @@ async function dialog(cwd: string, input: ExecInput, ctx: InvocationContext): Pr
   }, signal).catch((error: unknown) => {
     if (timeout.aborted && !ctx.abort.aborted) throw new ExecError("exec timed out")
     if (ctx.cell?.interrupted && signal.reason instanceof NamedError && signal.reason.name === "DeviceStopped")
-      return { reply: { interrupted: "", cancelled: true } as Request, executable: "" }
+      return { reply: { interrupted: "" } as Request, executable: "" }
     signal.throwIfAborted()
     throw error
   }).finally(() => ended.abort())
   if (timeout.aborted && !ctx.abort.aborted) throw new ExecError("exec timed out")
   if ("interrupted" in reply && ctx.cell)
-    return { result: null, files: [], interrupted: String(reply.interrupted), cancelled: reply.cancelled === true }
+    return { result: null, files: [], interrupted: String(reply.interrupted) }
   signal.throwIfAborted()
   if ("error" in reply) throw new ExecError(pythonDiagnostic(String(reply["error"]), executable), failureMetadata(reply))
-  return { result: reply["return"], files: z.array(z.string()).parse(reply["files"]) }
+  return { result: reply["return"], through: "through" in reply ? z.number().parse(reply.through) : undefined, files: z.array(z.string()).parse(reply["files"]) }
 }
 
 export async function runExec(input: ExecInput, ctx: Context): Promise<Result> {
@@ -175,7 +158,7 @@ export async function runExec(input: ExecInput, ctx: Context): Promise<Result> {
   const text = (outcome: object) =>
     formatJSON({ output: `${dropped ? `(output truncated: ${dropped} characters dropped)\n` : ""}${output}`, ...outcome })
   try {
-    const { result, files, interrupted } = await invoke(ctx.directory, input, { ...ctx, output: capture })
+    const { result, files, interrupted, through } = await invoke(ctx.directory, input, { ...ctx, output: capture })
     if (interrupted !== undefined) return { title: "exec (Python)", output: ("interrupted " + interrupted).trim() }
     // The files finish named, in its order; those that are images are attached.
     const attachments = (await Promise.all(files.map(async file => {
@@ -183,7 +166,7 @@ export async function runExec(input: ExecInput, ctx: Context): Promise<Result> {
       const mime = await imageMime(resolved)
       return mime ? [{ mime, path: resolved }] : []
     }))).flat()
-    return { title: "exec (Python)", output: text({ result, ...(files.length ? { file: files } : {}) }), ...(attachments.length ? { attachments } : {}) }
+    return { title: "exec (Python)", output: text({ ...(through === undefined ? {} : { generation: "interrupted", executedThroughLine: through }), result, ...(files.length ? { file: files } : {}) }), ...(attachments.length ? { attachments } : {}) }
   } catch (caught) {
     if (caught instanceof PermissionDeniedError) throw caught
     return { title: "exec (Python)", output: text(failure(caught)), isError: true }

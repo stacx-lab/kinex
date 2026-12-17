@@ -38,7 +38,7 @@ kinex code-as-policy run campaign.json Practise one sim task into one program
 --session <id|file>                   Open a Kinex SDK session
 --auto                               Approve tool permissions; keep interviews
 --yolo                               Approve permissions; disable interviews
---duplex                             Stream pre-approved Python, allow in-flight changes
+--duplex                             Stream approved Python and check camera frames with Luna
 --enable-recording                   Expose recording controls to the model
 --record "arm=10 camera=2"            Record during a headless run
 --help, -h                           Show help

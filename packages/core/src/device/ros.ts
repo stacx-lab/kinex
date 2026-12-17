@@ -77,7 +77,10 @@ async function receive(host: Host & { program?: Program }) {
       const result = z.record(z.string(), z.unknown()).parse(JSON.parse(line))
       if ("cell" in result) {
         const program = host.program
-        if (program?.cell && program.id === result.cell) program.cell.line = Number(result.line)
+        if (program?.cell && program.id === result.cell) {
+          if ("frames" in result) program.cell.onFrames?.(z.record(z.string(), z.string()).parse(result.frames))
+          else program.cell.line = Number(result.line)
+        }
         continue
       }
       if ("output" in result) { host.program?.output?.(String(result.output)); continue }
@@ -246,7 +249,7 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
       const reply = await pending.promise.catch(async (error: unknown) => {
         // The runtime is gone. A program may end it itself, as os._exit does: its exit code is then its outcome.
         const code = await Promise.race([host.proc.exit, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1000))])
-        if (watchdog && !signal.aborted) return { interrupted: "", cancelled: true }
+        if (watchdog && !signal.aborted) return { interrupted: "" }
         if (signal.aborted || code === undefined) throw error
         return code === 0 ? { return: null, files: [] } : { error: `script exited with code ${code}` }
       })
