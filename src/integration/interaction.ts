@@ -13,6 +13,10 @@ export class Interaction {
   private grants = new Set<string>()
   constructor(public mode: Mode) {}
 
+  preapproved(ctx: ExtensionContext, permission: string) {
+    return this.mode !== "ask" || this.grants.has(ctx.sessionManager.getSessionId() + ":" + permission)
+  }
+
   reset() {
     this.lifetime.abort(new Error("Session ended"))
     this.lifetime = new AbortController()

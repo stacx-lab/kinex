@@ -7,6 +7,7 @@ import type { KinexCapabilities } from "@kinex/core/integration"
 import { registerCommands, executeCommand, commandProgress, type SessionUI } from "./commands.ts"
 import type { RoboticsOwner } from "./owner.ts"
 import { contextUpdate } from "./context.ts"
+import { stopRequested, type DuplexSession } from "./duplex/session.ts"
 import { attachedImages, toolBridge } from "./tools.ts"
 import { commandRow, toolRenderers, type CommandRow } from "./render.ts"
 import { footerIndicator } from "./footer.ts"
@@ -18,11 +19,33 @@ export interface SessionControl {
   prompt(text: string): Promise<void>
   settle(): Promise<void>
   compaction: CompactionControl
+  duplex?: DuplexSession
 }
 
 export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capabilities: KinexCapabilities, report: (text: string) => void, session: SessionControl): ExtensionFactory {
   return async (pi: ExtensionAPI) => {
-    const bridge = toolBridge(pi, capabilities, owner.interaction)
+    const { duplex } = session
+    const bridge = toolBridge(pi, capabilities, owner.interaction, duplex)
+    if (duplex) {
+      pi.on("session_start", (_, ctx) => duplex.start(ctx))
+      pi.on("turn_start", () => duplex.beginTurn())
+      pi.on("agent_end", () => duplex.cleanup())
+      pi.on("input", async (event, ctx) => {
+        if (!event.streamingBehavior) return
+        if (!duplex.running && stopRequested(event.text)) {
+          await execute("stop", "", ctx)
+          return { action: "handled" }
+        }
+        duplex.change({ type: "user", text: event.text })
+      })
+      pi.events.on("kinex:environment", event => {
+        if (!event || typeof event !== "object" || !("text" in event) || typeof event.text !== "string") return
+        const image = "image" in event ? event.image : undefined
+        duplex.change({ type: "environment", text: event.text,
+          image: image && typeof image === "object" && "data" in image && typeof image.data === "string" &&
+            "mimeType" in image && typeof image.mimeType === "string" ? { data: image.data, mimeType: image.mimeType } : undefined })
+      })
+    }
     await bridge.refresh()
     let unsubscribe: (() => void) | undefined
     // Pi makes an extension for each session and rejects its pi and every ctx once that session is replaced
@@ -64,6 +87,10 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       ctx.ui.notify(owner.failure.message, "error")
     }
     const execute = async (name: string, args: string, ctx: ExtensionContext) => {
+      if (name === "stop" && duplex?.running && args.trim().split(/\s+/).length <= 1) {
+        duplex.pause(args.trim() || undefined)
+        return
+      }
       const command = { name, args: args.trim() }
       const progress = commandProgress(ctx, name, command.args, ui)
       const started = performance.now()
@@ -151,11 +178,13 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       indicator.clear()
       session.compaction.end()
       unsubscribe?.()
+      await duplex?.cleanup()
       await session.settle()
       if (event.reason === "quit") await owner.dispose()
       else await owner.leaveSession()
     })
     pi.on("before_agent_start", async (event, ctx) => {
+      if (event.messageType === "user") duplex?.prompt(event.prompt)
       const problems = await bridge.refreshActive()
       const context = await contextUpdate(capabilities, ctx, problems)
       event.systemPromptOptions.sections.kinex = `${INSTRUCTIONS}\n\n${context.instructions}`
@@ -191,6 +220,8 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       } finally { endCompaction() }
     })
     pi.on("tool_call", async (event, ctx) => {
+      if (duplex?.interrupted && !duplex.running && event.toolName !== "device_stop")
+        return { block: true, reason: "interrupted before execution" }
       const permission = event.toolName === "bash" ? "shell" : event.toolName === "write" || event.toolName === "edit" ? event.toolName : undefined
       if (!permission) return
       try {
@@ -210,7 +241,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     // boundaries run after persistence, so recording references real entry IDs.
     pi.on("turn_end", async (_event, ctx) => {
       owner.observeMessages(ctx)
-      if (ctx.signal?.aborted) return
+      if (ctx.signal?.aborted || duplex?.interrupted) return
       const problems = await bridge.refreshActive()
       const context = await contextUpdate(capabilities, ctx, problems)
       // Pi flushes these after the complete tool batch, before preparing the next

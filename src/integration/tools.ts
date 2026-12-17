@@ -4,6 +4,8 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import { PermissionDeniedError, QuestionDeclinedError, type Result } from "@kinex/core"
 import type { KinexCapabilities } from "@kinex/core/integration"
 import type { Interaction } from "./interaction.ts"
+import type { DuplexSession } from "./duplex/session.ts"
+import DUPLEX from "./duplex/instructions.txt"
 import { toolRenderers } from "./render.ts"
 
 /** Attached images as the bytes a host shows. */
@@ -21,7 +23,7 @@ export async function piResult(result: Result, signal?: AbortSignal): Promise<Aw
   }
 }
 
-export function toolBridge(pi: ExtensionAPI, runtime: Pick<KinexCapabilities, "tools">, interaction: Interaction) {
+export function toolBridge(pi: ExtensionAPI, runtime: Pick<KinexCapabilities, "tools">, interaction: Interaction, duplex?: DuplexSession) {
   const registered = new Map<string, string>()
   const present = new Set<string>()
   return {
@@ -43,12 +45,16 @@ export function toolBridge(pi: ExtensionAPI, runtime: Pick<KinexCapabilities, "t
         const fingerprint = JSON.stringify(tool)
         if (registered.get(name) === fingerprint) continue
         pi.registerTool({
-          name, label: `Kinex ${name}`, description: tool.description,
+          name, label: `Kinex ${name}`, description: duplex && name === "exec"
+            ? DUPLEX + "\n" + tool.description.slice(tool.description.indexOf("finish(result="))
+            : tool.description,
           ...toolRenderers(name),
           parameters: Unsafe<Record<string, unknown>>(tool.inputSchema), executionMode: "sequential",
           async execute(callID, args, signal, _update, ctx) {
             if (!present.has(name)) throw new Error(`Tool ${name} is no longer available`)
             try {
+              if (duplex && name === "exec" && duplex.handles(callID, args))
+                return await piResult(await duplex.execute(callID, args, signal), signal)
               return await interaction.run(ctx, signal, async combined => piResult(await runtime.tools.call(name, args, {
                 sessionID: ctx.sessionManager.getSessionId(), callID, abort: combined, directory: ctx.cwd,
                 ask: async request => { await interaction.host.ask?.(request) }, questions: questions => interaction.questions(questions),

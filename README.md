@@ -77,12 +77,14 @@ From the shell:
 kinex "Inspect the workspace"          # Start with a prompt
 kinex run "Describe the scene"         # Run a task and exit
 kinex --continue                       # Resume the latest project session
+kinex --duplex                         # Allow in-flight changes to inline Python
 kinex update                           # Update Kinex
 kinex doctor                           # Check why a workspace would not run
 kinex --help                           # All commands and options
 ```
 
-See the [CLI](https://kinex-agent.org/docs/cli/) and
+See [Duplex mode](docs/duplex.md) for streaming prerequisites, data sent to
+the fast judge and interruption behavior. See the [CLI](https://kinex-agent.org/docs/cli/) and
 [slash command](https://kinex-agent.org/docs/slash-commands/) references.
 
 ## Environments

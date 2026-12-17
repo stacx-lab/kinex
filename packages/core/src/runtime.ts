@@ -36,6 +36,7 @@ export interface ToolInvocation {
   signal?: AbortSignal
   ask?: Context["ask"]
   questions?: Context["questions"]
+  cell?: Context["cell"]
 }
 
 // Construction is inert: no discovery, nodes, signal handlers or filesystem writes.
@@ -84,7 +85,7 @@ export function createKinexRuntime(options: RuntimeOptions) {
       directory, sessionID: call.sessionID, abort: signal,
       ask: call.ask ?? options.host?.ask ?? (async ({ permission }) => { throw new PermissionDeniedError(permission) }),
       questions: call.questions ?? options.host?.questions ?? (async () => { throw new QuestionDeclinedError() }),
-      subagent: options.host?.subagent,
+      subagent: options.host?.subagent, cell: call.cell,
     }
     return execute(def, input, ctx).then((result) => {
       observe({ type: "tool", name: def.id, callID, status: result.isError ? "error" : "completed", isError: result.isError })

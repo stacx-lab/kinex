@@ -7,6 +7,8 @@ import {
 import { paths, sessionDirectory, settings } from "./settings.ts"
 import { prepareAuthPath } from "./auth.ts"
 import { resolveSession } from "./sessions.ts"
+import { DuplexSession } from "./integration/duplex/session.ts"
+import type { Judge } from "./integration/duplex/decision.ts"
 import { RoboticsOwner } from "./integration/owner.ts"
 import { createSubagents } from "./integration/subagent.ts"
 import { kinexExtension } from "./integration/extension.ts"
@@ -34,6 +36,8 @@ export interface ApplicationOptions {
   provider?: string
   thinkingLevel?: CreateAgentSessionOptions["thinkingLevel"]
   mode?: Mode
+  duplex?: boolean
+  judge?: Judge
   enableRecording?: boolean
   continue?: boolean
   session?: string
@@ -69,6 +73,7 @@ export async function createApplication(options: ApplicationOptions) {
     const host = await createAgentSessionRuntime(async ({ cwd: directory, sessionManager, sessionStartEvent }) => {
       const core = await owner.enter(directory)
       const capabilities = composeContributions(contributions(core))
+      const duplex = options.duplex ? new DuplexSession(capabilities.tools, owner.interaction, options.judge) : undefined
       const settingsManager = settings(directory)
       const compaction = await createCompactionControl()
       let submitWorkflow = async (_prompt: string): Promise<void> => { throw new Error("Session is not initialized") }
@@ -80,7 +85,7 @@ export async function createApplication(options: ApplicationOptions) {
           noExtensions: false, noSkills: false, noPromptTemplates: false, noThemes: false,
           systemPrompt: "", appendSystemPrompt: [],
           extensionFactories: [{ name: "kinex", factory: kinexExtension(owner, core, capabilities, options.report ?? (() => {}), {
-            prompt: prompt => submitWorkflow(prompt), settle: () => settle(), compaction,
+            prompt: prompt => submitWorkflow(prompt), settle: () => settle(), compaction, duplex,
           }), hidden: true }],
         },
       })
@@ -94,6 +99,13 @@ export async function createApplication(options: ApplicationOptions) {
       const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent,
         model: resolved.model, thinkingLevel: options.thinkingLevel ?? resolved.thinkingLevel })
       compaction.bind(result.session)
+      duplex?.bind(result.session, () => {
+        // Third-party vetos and rewrites need the complete arguments. The one built-in
+        // tool_call hook checks shell and file tools only.
+        const extensions = services.resourceLoader.getExtensions().extensions
+        return !options.composition && extensions.every(ext => !ext.handlers.has("message_end")) &&
+          extensions.reduce((count, ext) => count + (ext.handlers.get("tool_call")?.length ?? 0), 0) === 1
+      })
       submitWorkflow = prompt => result.session.sendUserMessage(prompt, { deliverAs: "followUp" })
       settle = async () => { await result.session.abort(); await settingsManager.flush() }
       return { ...result, services, diagnostics: services.diagnostics }

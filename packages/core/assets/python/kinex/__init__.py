@@ -162,6 +162,14 @@ async def _call(payload):
     return _answer(await asyncio.wrap_future(_send(payload)))
 
 
+async def notify_change(text, *, image=None):
+    """Send a filtered environment change to the active Duplex judge."""
+    file = image_file(image)
+    if image is not None and not file:
+        raise TypeError("image must be an image message or path")
+    await _call({"call": "environment", "text": text, "image": file})
+
+
 def robot():
     """The workspace robot's workspace manifest (identity and keep-out zones)."""
     return _rpc({"call": "robot"})["robot"]

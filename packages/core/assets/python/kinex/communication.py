@@ -211,7 +211,8 @@ class Goal:
             await scope._enroll(self.reference)
             async with asyncio.timeout(timeout_s):
                 client = await scope._action(self.reference, spec)
-                self.handle = await scope._future(client.send_goal_async(goal, feedback_callback=self._feedback), timeout_s)
+                sent = await scope._submit(lambda: client.send_goal_async(goal, feedback_callback=self._feedback))
+                self.handle = await scope._future(sent, timeout_s)
         self.status = "executing" if self.handle.accepted else "rejected"
         if not self.handle.accepted:
             raise self._failure("rejected the goal")
@@ -338,6 +339,7 @@ class Scope:
         from kinex.world import World
         # Without a bridge the scope makes its own on first use, and closes it.
         self.given, self.owned, self.cold = bridge, None, (catalog or {}, domain_id)
+        self.cell = None
         self.enroll = enroll  # reports a device to the host before its first command
         self.subscriptions, self.topics, self.unacknowledged = [], {}, set()
         self.enrolled, self.pending = set(), set()
@@ -480,12 +482,19 @@ class Scope:
                 raise asyncio.CancelledError()
             await asyncio.sleep(.01)  # Transport discovery, never world scheduling.
 
-    async def _request(self, reference, spec, fields, timeout_s=None):
+    async def _submit(self, send):
+        if self.closed:
+            raise asyncio.CancelledError()
+        return await self.cell.submit(send) if self.cell else send()
+
+    async def _request(self, reference, spec, fields, timeout_s=None, *, command=False):
         client = self._client(reference, spec)
         timeout_s = spec.get("timeout_s", 10) if timeout_s is None else timeout_s
         async with asyncio.timeout(timeout_s):
             await self._discovered(client)
-            result = await self._future(client.call_async(message_value(client.srv_type.Request, fields)), timeout_s)
+            message = message_value(client.srv_type.Request, fields)
+            sent = await self._submit(lambda: client.call_async(message)) if command else client.call_async(message)
+            result = await self._future(sent, timeout_s)
         if hasattr(result, "success") and not result.success:
             raise OperationError(reference, spec["type"], result)
         return result
@@ -518,8 +527,8 @@ class Scope:
         with self.world.hold():
             await self._enroll(reference)
             if spec["type"] != JSON:
-                return await self._request(reference, spec, fields, timeout_s)
-            result = await self._request(reference, spec, {"request": json.dumps(fields, allow_nan=False)}, timeout_s)
+                return await self._request(reference, spec, fields, timeout_s, command=True)
+            result = await self._request(reference, spec, {"request": json.dumps(fields, allow_nan=False)}, timeout_s, command=True)
             return json.loads(result.response)
 
     async def publish(self, reference, message):
@@ -539,7 +548,7 @@ class Scope:
                     await self._discovered(self._client(stop, self.catalog[stop]))
                 while publisher.get_subscription_count() == 0:
                     await asyncio.sleep(.01)
-            publisher.publish(value)
+            await self._submit(lambda: publisher.publish(value))
             self.unacknowledged.add(reference)
 
     async def _flush(self):

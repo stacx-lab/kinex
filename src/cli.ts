@@ -38,6 +38,7 @@ kinex code-as-policy run campaign.json Practise one sim task into one program
 --session <id|file>                   Open a Kinex SDK session
 --auto                               Approve tool permissions; keep interviews
 --yolo                               Approve permissions; disable interviews
+--duplex                             Stream pre-approved Python, allow in-flight changes
 --enable-recording                   Expose recording controls to the model
 --record "arm=10 camera=2"            Record during a headless run
 --help, -h                           Show help
@@ -56,7 +57,7 @@ async function main(): Promise<void> {
   if (await runPackageCommand(process.argv.slice(2))) return
   if (await runDoctorCommand(process.argv.slice(2))) return
   if (await runCampaignCommand(process.argv.slice(2))) return
-  const { pi: values, mode, enableRecording, record } = parseKinexArgs(process.argv.slice(2))
+  const { pi: values, mode, duplex, enableRecording, record } = parseKinexArgs(process.argv.slice(2))
   for (const diagnostic of values.diagnostics) console.error(`Kinex: ${diagnostic.message}`)
   if (values.help) { console.log(help); return }
   if (values.version) {
@@ -85,7 +86,7 @@ async function main(): Promise<void> {
   const initialMessage = [stdin.trim(), messages.shift()].filter(value => value !== undefined && value !== "").join("") || undefined
   const app = await createApplication({
     cwd: process.cwd(), model: values.model, provider: values.provider, thinkingLevel: values.thinking,
-    mode, enableRecording, continue: values.continue, session,
+    mode, duplex, enableRecording, continue: values.continue, session,
     report: text => { if (values.mode !== "json") console.log(text) },
   })
   let interactive: InteractiveMode | undefined

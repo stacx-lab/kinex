@@ -1,3 +1,4 @@
+import { readFile, stat } from "node:fs/promises"
 import { rosExec } from "../device/ros.ts"
 import { libRoots } from "../lib/catalog.ts"
 import { enrollDevice, registerInvocation, releaseInvocation } from "../device/stop.ts"
@@ -8,7 +9,7 @@ import { deviceTree, modelErrors } from "../device/profile/urdf.ts"
 import path from "node:path"
 import { formatJSON } from "../util/json.ts"
 import { ProfileStore } from "../device/profile/store.ts"
-import { imageMime } from "../util/media.ts"
+import { imageMime, imageMimeBytes } from "../util/media.ts"
 import { PermissionDeniedError, failure, failureMetadata } from "./errors.ts"
 import { NamedError } from "../util/error.ts"
 import { create } from "../util/log.ts"
@@ -35,10 +36,26 @@ export interface ExecInput {
   argv: string[]
   timeout_s: number
 }
-interface Returned { result: unknown; files: string[] }
+interface Returned { result: unknown; files: string[]; interrupted?: string; cancelled?: boolean }
 
 async function dispatch(cwd: string, request: Request, ctx: InvocationContext): Promise<Record<string, unknown>> {
   const call = request["call"]
+  if (call === "environment") {
+    if (!ctx.cell?.onChange) return { ok: false, error: "environment events require Duplex mode" }
+    const text = z.string().max(4000).parse(request["text"])
+    let image
+    if (request["image"] != null) {
+      const file = path.resolve(cwd, z.string().parse(request["image"]))
+      const info = await stat(file)
+      if (!info.isFile() || info.size > 8_388_608) return { ok: false, error: "expected an image file up to 8 MiB" }
+      const bytes = await readFile(file, { signal: ctx.abort })
+      const mimeType = imageMimeBytes(bytes)
+      if (!mimeType) return { ok: false, error: "unsupported image format" }
+      image = { mimeType, data: bytes.toString("base64") }
+    }
+    ctx.cell.onChange(text, image)
+    return { ok: true }
+  }
   if (call === "ros_enroll") {
     await enrollDevice(cwd, ctx.invocation, z.string().parse(request["device"]))
     return { ok: true }
@@ -99,10 +116,13 @@ async function invoke(cwd: string, input: ExecInput, ctx: ExecutionContext): Pro
   let failed = true
   try {
     const result = await dialog(cwd, input, { ...ctx, invocation, abort: AbortSignal.any([ctx.abort, cancel.signal]) })
-    failed = false
+    failed = result.cancelled === true
     return result
   } finally {
-    await releaseInvocation(cwd, invocation, failed).catch(error => { log.warn(String(error)) })
+    await releaseInvocation(cwd, invocation, failed).catch(error => {
+      if (ctx.cell) throw error
+      log.warn(String(error))
+    })
   }
 }
 
@@ -116,19 +136,23 @@ async function dialog(cwd: string, input: ExecInput, ctx: InvocationContext): Pr
   const scoped = { ...ctx, abort: AbortSignal.any([signal, ended.signal]) }
   signal.throwIfAborted()
   const { reply, executable } = await rosExec(cwd, {
-    args: input.args, source: input.python, file: input.file && path.resolve(cwd, input.file), argv: input.argv, cwd,
+    args: input.args, ...(ctx.cell ? { session: ctx.cell.namespace } : { source: input.python }), file: input.file && path.resolve(cwd, input.file), argv: input.argv, cwd,
     // The library roots beyond the shipped one, nearest first, as they are for this program.
     lib: (await libRoots(cwd)).slice(0, -1).map(root => root.directory),
   }, {
     // A subagent's failures are the program's to handle; its other calls are the host's own.
     call: request => request["call"] === "subagent" ? subagent(cwd, request, scoped) : dispatch(cwd, request, scoped),
-    output: ctx.output,
+    output: ctx.output, cell: ctx.cell,
   }, signal).catch((error: unknown) => {
     if (timeout.aborted && !ctx.abort.aborted) throw new ExecError("exec timed out")
+    if (ctx.cell?.interrupted && signal.reason instanceof NamedError && signal.reason.name === "DeviceStopped")
+      return { reply: { interrupted: "", cancelled: true } as Request, executable: "" }
     signal.throwIfAborted()
     throw error
   }).finally(() => ended.abort())
   if (timeout.aborted && !ctx.abort.aborted) throw new ExecError("exec timed out")
+  if ("interrupted" in reply && ctx.cell)
+    return { result: null, files: [], interrupted: String(reply.interrupted), cancelled: reply.cancelled === true }
   signal.throwIfAborted()
   if ("error" in reply) throw new ExecError(pythonDiagnostic(String(reply["error"]), executable), failureMetadata(reply))
   return { result: reply["return"], files: z.array(z.string()).parse(reply["files"]) }
@@ -148,7 +172,8 @@ export async function runExec(input: ExecInput, ctx: Context): Promise<Result> {
   const text = (outcome: object) =>
     formatJSON({ output: `${dropped ? `(output truncated: ${dropped} characters dropped)\n` : ""}${output}`, ...outcome })
   try {
-    const { result, files } = await invoke(ctx.directory, input, { ...ctx, output: capture })
+    const { result, files, interrupted } = await invoke(ctx.directory, input, { ...ctx, output: capture })
+    if (interrupted !== undefined) return { title: "exec (Python)", output: ("interrupted " + interrupted).trim() }
     // The files finish named, in its order; those that are images are attached.
     const attachments = (await Promise.all(files.map(async file => {
       const resolved = path.resolve(ctx.directory, file)

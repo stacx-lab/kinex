@@ -12,10 +12,11 @@ const replacements: Record<string, string> = { seed: 'kinex "prompt"', json: "--
 export function parseKinexArgs(args: string[]) {
   if (args[0] === "run") args = ["--print", ...args.slice(1)]
   const common: string[] = []
-  let auto = false, yolo = false, enableRecording = false, record: string | undefined
+  let duplex = false, auto = false, yolo = false, enableRecording = false, record: string | undefined
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     if (arg === "--") { common.push(...args.slice(index)); break }
+    if (arg === "--duplex") { duplex = true; continue }
     if (arg === "--auto") { auto = true; continue }
     if (arg === "--yolo") { yolo = true; continue }
     if (arg === "--enable-recording") { enableRecording = true; continue }
@@ -46,7 +47,7 @@ export function parseKinexArgs(args: string[]) {
   if (pi.provider && !pi.model) throw new Error("--provider requires --model")
   if (auto && yolo) throw new Error("Choose --auto or --yolo")
   const mode: Mode = yolo ? "yolo" : auto ? "auto" : "ask"
-  return { pi, mode, enableRecording, record }
+  return { pi, mode, enableRecording, record, duplex }
 }
 
 export function isPrintMode(args: ReturnType<typeof parseKinexArgs>["pi"], stdinTTY: boolean, stdoutTTY: boolean): boolean {

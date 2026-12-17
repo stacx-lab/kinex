@@ -1,0 +1,124 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createKinexRuntime, ExecCell } from '../dist/index.js'
+import { protocolFramePython } from './fixtures/protocol.mjs'
+import { useUv } from './fixtures/python.mjs'
+
+async function setup(t) {
+  const directory = await mkdtemp(path.join(tmpdir(), 'kinex-cell-'))
+  await useUv(path.join(directory, '.kinex'))
+  const runtime = createKinexRuntime({directory})
+  t.after(async () => { await runtime.dispose(); await rm(directory, {recursive:true, force:true}) })
+  await protocolFramePython(runtime)
+  function start(python, sessionID = 's', ask = async () => {}) {
+    const cell = new ExecCell(sessionID)
+    cell.append(python)
+    const result = runtime.tools.call('exec', {python, timeout_s: 10}, {sessionID, cell, ask})
+    return { cell, result }
+  }
+  async function run(python, sessionID) {
+    const {cell, result} = start(python, sessionID)
+    cell.seal()
+    const reply = await result
+    assert.ok(!reply.isError, reply.output)
+    return JSON.parse(reply.output).result
+  }
+  const file = name => path.join(directory, name)
+  const wait = async check => {
+    for (let i=0; i<500; ++i) {
+      if (await check()) return
+      await delay(10)
+    }
+    assert.fail('expected cell progress')
+  }
+  return {start, run, file, wait}
+}
+
+test('exec executes a prefix before seal and retains real Python names across cells', async t => {
+  const {start, run, file, wait} = await setup(t)
+  const {cell, result} = start('from pathlib import Path\nPath("started").touch()\n')
+  await wait(() => stat(file('started')).catch(() => false))
+  cell.append('if False:\n    raise RuntimeError()\n')
+  await delay(20)
+  for (const c of 'else:\n    x = (\n      4 + 2\n    )\nasync def double(n):\n    return n * 2\nvalue = await double(x)\nfinish(value)') cell.append(c)
+  cell.seal()
+  const reply = await result
+  assert.ok(!reply.isError, reply.output)
+  assert.equal(JSON.parse(reply.output).result, 12)
+  assert.equal(await run('finish(await double(value))'), 24)
+  assert.equal(await run('finish("value" in globals())','other'), false)
+})
+
+test('freeze holds the next statement in a suite even if the current operation finishes while deciding', async t => {
+  const {start, run, file, wait} = await setup(t)
+  const {cell, result} = start('from pathlib import Path\nif True:\n    await asyncio.sleep(.2)\n    Path("old").touch()\nfinish()\n')
+  cell.seal()
+  await wait(() => cell.line === 3)
+  cell.control('freeze')
+  await delay(320)
+  cell.control('finish')
+  assert.equal((await result).output, 'interrupted after line 3')
+  await assert.rejects(stat(file('old')), {code:'ENOENT'})
+  assert.equal(await run('finish(123)'),123)
+})
+
+test('hard interruption is location only and does not flush incomplete tails or stdout', async t => {
+  const {start, run, wait} = await setup(t)
+  const {cell, result} = start('x = 17\nprint("do not expose this")\nawait asyncio.sleep(30)\nx = 9')
+  await wait(() => cell.line === 3)
+  cell.control('interrupt')
+  cell.append('99\n')
+  const reply = await result
+  assert.equal(reply.output, 'interrupted at line 3')
+  assert.ok(!reply.attachments && !reply.isError)
+  assert.equal(await run('finish(x)'), 17)
+})
+
+test('permission denial, interrupted before dispatch, exceptions and explicit finish', async t => {
+  const {start, run, file} = await setup(t)
+  const denied = start('open("bad", "w")\n', 's', async () => { throw Error('denied') })
+  assert.equal((await denied.result).isError, true)
+  const early = start('open("bad", "w")\n')
+  early.cell.control('interrupt')
+  assert.equal((await early.result).output, 'interrupted before execution')
+  const broken = start('x = 42\nif broken\n')
+  broken.cell.seal()
+  assert.match((await broken.result).output,/SyntaxError/)
+  assert.equal(await run('finish(x)\nopen("bad", "w")\n'),42)
+  await assert.rejects(readFile(file('bad')), {code:'ENOENT'})
+})
+
+test('multiline cancellation runs finally and leaves no pending tasks', async t => {
+  const {start, run, file, wait} = await setup(t)
+  const {cell, result} = start(`from pathlib import Path
+async def later():
+    await asyncio.sleep(.5)
+    Path("late").touch()
+task = asyncio.create_task(later())
+try:
+    for i in range(2):
+        await asyncio.sleep(
+            30
+        )
+finally:
+    Path("cleanup").touch()`)
+  cell.seal()
+  await wait(() => cell.line === 8)
+  cell.control('interrupt')
+  assert.equal((await result).output,'interrupted at lines 8-10')
+  await stat(file('cleanup'))
+  assert.equal(await run('finish(task.cancelled())'), true)
+})
+
+test('a noncooperative program loses its runtime and cannot leave stale names', {timeout:15000}, async t => {
+  const {start, run, wait} = await setup(t)
+  const {cell, result} = start('import time\nstale = 1\ntime.sleep(30)\n')
+  await wait(() => cell.line === 3)
+  cell.control('interrupt')
+  assert.equal((await result).output, 'interrupted')
+  assert.equal(await run('finish("stale" in globals())'), false)
+})
