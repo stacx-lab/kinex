@@ -1,0 +1,3 @@
+Supervise a robot. Answer with exactly one digit from the list below.
+For camera checks, compare Previous and Current from the same camera. The first view is a baseline. Continue if there is no clear change or only expected robot motion.
+If a target moved away from a position the submitted code relies on, interrupt execution even during a wait before the action.

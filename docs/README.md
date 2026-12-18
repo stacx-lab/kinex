@@ -14,6 +14,7 @@ architecture, then read the topics relevant to your change.
 | [Tools and skills](tools-and-skills.md) | Built-in tools, programs with `exec`, the function library with `lib`, feedback loops and setup-device. |
 | [Setup, calibration and ROS](setup.md) | Task prerequisites, calibration evidence, ROS configuration and dependencies. |
 | [Agent integration and context](agent-integration.md) | Tools, device guidance, permissions, sessions, recording, compaction and Pi resources. |
+| [Duplex mode](duplex.md) | Streaming inline Python, steering a running action, camera observations and interruption results. |
 | [Installation and releases](distribution.md) | Package versions, the curl installer, upgrades, ROS interfaces and validation. |
 | [Self-improvement](code-as-skill.md) | `kinex code-as-skill`: the campaign loop, trials, principals and the library gate. |
 | [Self-improvement of one program](code-as-policy.md) | `kinex code-as-policy`: rounds of trials, programs run by themselves on every seed, and their ranking. |

@@ -139,29 +139,22 @@ recording samples and `stop`, which therefore works whatever a program is doing.
 ## Devices in a program
 
 ```python
-import asyncio
-from kinex import device, finish, world
-
-async def main():
-    arm = device("arm")
-    states = arm.topic("joint_state")
-    sample = await states.next()
-    # Payload fields follow the declared ROS types; Json operations
-    # exchange plain objects described by the operation.
-    response = await device("model").service("infer")(image=image_path)
-    await arm.topic("joint_target").publish(target_message)
-    await world.wait(0.05)
-    finish({"summary": "selected result"})
-
-asyncio.run(main())
+arm = device("arm")
+states = arm.topic("joint_state")
+sample = await states.next()
+# Payload fields follow the declared ROS types; Json operations
+# exchange plain objects described by the operation.
+response = await device("model").service("infer")(image=image_path)
+await arm.topic("joint_target").publish(target_message)
+await world.wait(0.05)
+{"positions": sample.position}
 ```
 
-This is an exec program. `image_path` and `target_message` above are application
-inputs. Python reaches devices only through `kinex.communication`, whose scope a program
-reaches as `device` and `world`, imported from `kinex`; library functions use the same
-ones and take no scope parameter. A scope binds to the program's event loop at the first
-thing the program awaits through it, so a program runs one `asyncio.run(main())` and may
-name its devices before it. A standalone client outside exec enters
+This inline example takes `image_path` and `target_message` as application inputs.
+Python reaches devices through `kinex.communication`. Inline programs have
+`device` and `world` available directly. Library functions and standalone scripts
+import them from `kinex`. The runtime manages one event loop per inline call in
+both ordinary and Duplex modes. A standalone client outside exec enters
 `async with communication(catalog) as io`, which gives it a bridge of its own and makes
 its scope the active one for the library functions it calls; `io.device(name)` and
 `io.world` are its devices and its world.

@@ -59,11 +59,11 @@ See [device contracts](devices.md) for frames, motion and node behavior.
 
 Tools are executable operations with names, descriptions and input schemas. They
 perform computation or sequences of device calls without requiring the agent to
-choose every intermediate step. The `exec` tool runs a complete Python program
-with runtime access, given as source or as a saved file. A program can compose
-perception and control functions, wait on the world clock, check measured
-feedback in bounded loops, and end with `finish`, which returns a structured
-result and the images it names. The agent interprets those observations before
+choose every intermediate step. The `exec` tool runs inline Python or a saved
+script. Both can compose perception and control functions, wait on the world
+clock and check measured feedback in bounded loops. Inline Python returns its
+final expression. Both forms can call `finish` to attach images or return
+explicit data. The agent interprets those observations before
 choosing the next action.
 
 The function library is the `kinex.lib` package: builtin modules plus the
@@ -75,8 +75,8 @@ ordinary branching and asyncio task groups define the workflow. A program
 attaches to the workspace's Python runtime, which keeps the loaded devices'
 operations between programs. The agent browses the library level by level with the `lib` tool;
 the user runs a saved program with `/exec`, without the agent. Perception and
-control share one execution approval. What a program
-made ends with it; model state persists in devices.
+control share one execution approval. Each invocation releases its
+tasks and subscriptions. Inline names can persist across calls in one session.
 
 `lib.frames` queries tf2; camera geometry comes from profile intrinsics or the
 camera node's geometry services.

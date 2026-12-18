@@ -1,5 +1,6 @@
 export { createKinexRuntime, type KinexRuntime, type RuntimeOptions, type ToolInvocation, type RuntimeEvent } from "./runtime.ts"
 export type { Context, Def, Result, Attachment } from "./tool/tool.ts"
+export { ExecCell } from "./tool/cell.ts"
 export { define } from "./tool/tool.ts"
 export type { Subagent, SubagentRequest, SubagentReply, SubagentItem } from "./tool/subagent.ts"
 export { NamedError } from "./util/error.ts"

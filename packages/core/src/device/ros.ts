@@ -27,6 +27,8 @@ interface Host extends ServeProcess {
 export interface Program {
   call(request: Message): Promise<Message>
   output?: (text: string) => void
+  cell?: import("../tool/cell.ts").ExecCell
+  id?: string
 }
 // A ROS domain's Python runtime: the devices loaded into it, each by its definition, the
 // program it runs and its interpreter.
@@ -73,6 +75,15 @@ async function receive(host: Host & { program?: Program }) {
       const line = await readLine(host.source, Date.now() + 2_147_483_647)
       if (line === undefined) throw new Error(`ROS host exited: ${host.stderr.tail}`)
       const result = z.record(z.string(), z.unknown()).parse(JSON.parse(line))
+      if ("cell" in result) {
+        const program = host.program
+        if (program?.cell && program.id === result.cell) {
+          if ("frames" in result) void program.cell.receiveFrames(z.record(z.string(), z.string()).parse(result.frames))
+          else if ("interrupted" in result) program.cell.interruption.resolve(z.string().parse(result.interrupted))
+          else program.cell.line = Number(result.line)
+        }
+        continue
+      }
       if ("output" in result) { host.program?.output?.(String(result.output)); continue }
       if ("call" in result) {
         // Answered when it settles, so a slow call, such as a subagent, holds back no other.
@@ -220,19 +231,26 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
     signal.throwIfAborted()
     const id = shortID()
     const pending = Promise.withResolvers<Message>()
+    host.pending.set(id, pending)
+    host.program = { ...serve, id }
+    let disconnect: (() => void) | undefined
+    let watchdog: NodeJS.Timeout | undefined
+    const interrupt = () => { watchdog ??= setTimeout(() => void terminate(host), 1000) }
     const cancel = () => {
       host.proc.stdin.write(JSON.stringify({ cancel: id }) + "\n")
-      const timer = setTimeout(() => void terminate(host), 1000)
-      void pending.promise.catch(() => {}).finally(() => clearTimeout(timer))
+      interrupt()
     }
-    host.pending.set(id, pending)
-    host.program = serve
     signal.addEventListener("abort", cancel, { once: true })
     try {
       host.proc.stdin.write(JSON.stringify({ id, action: "exec", args: program }) + "\n")
+      disconnect = serve.cell?.connect((command, text) => {
+        host.proc.stdin.write(JSON.stringify({ id, action: "cell", command, text }) + "\n")
+        if (command === "interrupt") interrupt()
+      })
       const reply = await pending.promise.catch(async (error: unknown) => {
         // The runtime is gone. A program may end it itself, as os._exit does: its exit code is then its outcome.
         const code = await Promise.race([host.proc.exit, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1000))])
+        if (watchdog && !signal.aborted) return { interrupted: "" }
         if (signal.aborted || code === undefined) throw error
         return code === 0 ? { return: null, files: [] } : { error: `script exited with code ${code}` }
       })
@@ -240,6 +258,8 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
     } finally {
       signal.removeEventListener("abort", cancel)
       host.pending.delete(id)
+      disconnect?.()
+      clearTimeout(watchdog)
       host.program = undefined
     }
   })

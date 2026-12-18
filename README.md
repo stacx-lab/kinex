@@ -77,12 +77,17 @@ From the shell:
 kinex "Inspect the workspace"          # Start with a prompt
 kinex run "Describe the scene"         # Run a task and exit
 kinex --continue                       # Resume the latest project session
+kinex --duplex                         # Stream inline Python and use camera checks
 kinex update                           # Update Kinex
 kinex doctor                           # Check why a workspace would not run
 kinex --help                           # All commands and options
 ```
 
-See the [CLI](https://kinex-agent.org/docs/cli/) and
+With `--duplex`, Kinex sends camera images from loaded devices to the judge
+during inline Python execution. The default uses OpenAI Decisions with
+`OPENAI_API_KEY`. To use a regular vision model, add
+`--duplex-model <provider/model>`. See [Duplex mode](docs/duplex.md)
+for the data sent, streaming prerequisites and interruption behavior. See the [CLI](https://kinex-agent.org/docs/cli/) and
 [slash command](https://kinex-agent.org/docs/slash-commands/) references.
 
 ## Environments

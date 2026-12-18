@@ -12,6 +12,8 @@ export interface Context {
   ask(input: { permission: string; description: string; metadata?: Record<string, unknown> }): Promise<void>
   // Live user interaction for the question tool; resolves with answers per question.
   questions(questions: Question[]): Promise<Record<string, string>>
+  // An optional stream of Python source and control messages for this invocation.
+  cell?: import("./cell.ts").ExecCell
   // A model judgment for a running program; absent when the host runs no subagents.
   subagent?: Subagent
 }
