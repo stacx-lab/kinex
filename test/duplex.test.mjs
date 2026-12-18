@@ -170,6 +170,44 @@ async function captureCell(t) {
   return ready.promise
 }
 
+for (const fail of [false, true]) {
+  test('overlap inference with device cleanup, then ' + (fail ? 'discard on failure' : 'resume execution'), {timeout:16000}, async t => {
+    const { DuplexSession } = await import('../dist/integration/duplex/session.js')
+    const {session, fake, file} = await setup(t, async () => 'INTERRUPT_EXEC')
+    const ready = captureCell(t)
+    const release = Promise.withResolvers()
+    const requested = Promise.withResolvers()
+    const open = DuplexSession.prototype.open
+    t.mock.method(DuplexSession.prototype, 'open', function (...args) {
+      const run = open.apply(this,args)
+      run.result = run.result.then(async result => {
+        await release.promise
+        return fail ? {title:'exec',isError:true,output:'device stop failed'} : result
+      })
+      return run
+    }, {times:1})
+    fake.steps.push({tool:'exec',args:{python:'open("running","w").close()\nawait asyncio.sleep(30)'}},
+      streaming('open("next","w").close()\n', async () => requested.resolve()))
+    const work = session.prompt('start')
+    try {
+      const cell = await ready
+      assert.ok(await exists(file('running')))
+      await cell.onFrames({cam:'moved'})
+      await Promise.race([requested.promise,delay(3000,undefined,{ref:false})])
+      assert.equal(fake.requests[1]?.messages.at(-1).content,'interrupted at line 2')
+      await delay(50)
+      await assert.rejects(stat(file('next')), {code:'ENOENT'})
+    } finally {
+      release.resolve()
+      await work
+    }
+    if (fail) {
+      assert.match(session.messages.at(-1).errorMessage, /device stop failed/)
+      await assert.rejects(stat(file('next')), {code:'ENOENT'})
+    } else await stat(file('next'))
+  })
+}
+
 test('camera checks do not freeze, overlap, leak into history or apply to a later line', {timeout:16000}, async t => {
   const seen = []
   const late = Promise.withResolvers()

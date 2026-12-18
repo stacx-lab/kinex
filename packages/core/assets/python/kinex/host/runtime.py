@@ -92,6 +92,9 @@ def run(scope, request, cell=None):
             except (Interrupted, asyncio.CancelledError) as error:
                 if cell and cell.mode == "interrupt":
                     payload = {"interrupted": cell.position()}
+                    # The program loop has exited. Report its final position before device cleanup.
+                    with contextlib.suppress(OSError):
+                        _emit({"cell": cell.id, **payload})
                 failure = error
             except SystemExit as exit:
                 payload = getattr(exit, "payload", None)

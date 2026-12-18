@@ -29,6 +29,7 @@ export class DuplexSession {
   private paused = false
   private revoked = false
   private current?: Run
+  private draining?: Promise<Result>
   private decision?: AbortController
   generation?: { cut: () => void; source: () => string }
   steering?: Promise<void>
@@ -81,7 +82,7 @@ export class DuplexSession {
 
   open(id: string, args: Record<string, unknown>, signal?: AbortSignal, stream?: ExecCell) {
     const ctx = this.ctx
-    if (!ctx || this.current || this.revoked) throw new Error("Duplex execution is unavailable")
+    if (!ctx || this.current || this.draining || this.revoked) throw new Error("Duplex execution is unavailable")
     const cell = stream ?? new ExecCell()
     if (!stream) cell.append(String(args.python))
     const result = this.interaction.run(ctx, signal, abort => this.tools.call("exec", args, {
@@ -119,6 +120,11 @@ export class DuplexSession {
         throw new Error("Duplex tool identity or source changed")
       }
       run.cell.seal()
+      const outcome = await Promise.race([run.result, run.cell.interruption.promise])
+      if (typeof outcome === "string" && this.revoked && !run.stopping && !run.fault && !signal?.aborted) {
+        this.draining = run.result
+        return { title: "exec (Python)", output: "interrupted " + outcome }
+      }
       const result = await run.result
       const stopped = await run.stopping
       if (stopped?.isError && stopped.title !== "no robot configured") return stopped
@@ -195,6 +201,17 @@ export class DuplexSession {
     }).catch(error => ({ title: "stop", isError: true, output: String(error) }))
   }
 
+  async waitForCleanup() {
+    const pending = this.draining
+    if (!pending) return
+    try {
+      const result = await pending
+      if (result.isError) throw new Error(result.output)
+    } finally {
+      if (this.draining === pending) this.draining = undefined
+    }
+  }
+
   async cleanup() {
     this.decision?.abort()
     const run = this.current
@@ -203,5 +220,6 @@ export class DuplexSession {
       await Promise.allSettled([run.result, run.stopping])
       if (run === this.current) this.current = undefined
     }
+    await this.waitForCleanup()
   }
 }

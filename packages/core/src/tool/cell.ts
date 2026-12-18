@@ -11,6 +11,7 @@ export class ExecCell {
   private sent = 0
   private end?: "seal" | "truncate"
   private mode: Command = "continue"
+  readonly interruption = Promise.withResolvers<string>()
   line?: number
   onFrames?: (frames: Record<string, string>) => void | Promise<void>
 

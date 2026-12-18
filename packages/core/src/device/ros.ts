@@ -79,6 +79,7 @@ async function receive(host: Host & { program?: Program }) {
         const program = host.program
         if (program?.cell && program.id === result.cell) {
           if ("frames" in result) void program.cell.receiveFrames(z.record(z.string(), z.string()).parse(result.frames))
+          else if ("interrupted" in result) program.cell.interruption.resolve(z.string().parse(result.interrupted))
           else program.cell.line = Number(result.line)
         }
         continue

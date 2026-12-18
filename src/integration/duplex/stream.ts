@@ -54,6 +54,8 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
 
   async function forward() {
     const input = await generate(signal)
+    // Start inference immediately, but admit no output until the previous devices have stopped.
+    await session.waitForCleanup()
     for await (const event of input) {
       // Hold new deltas behind a user correction. Camera checks never stall the stream.
       while (session.steering && !signal.aborted) await session.steering
@@ -95,6 +97,7 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
     const reason = signal.aborted ? "aborted" : "error"
     output.push({ type: "error", reason, error: { ...partial, stopReason: reason, errorMessage: String(error) } })
     output.end()
+    generation.abort()
   }).finally(detach)
   return output
 }

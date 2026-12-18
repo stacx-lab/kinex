@@ -72,6 +72,12 @@ statement does not establish physical completion. The next call can inspect
 fresh feedback. Pi delivers user corrections separately. Neither camera
 images from the monitor nor judge answers enter the main model's history.
 
+After a judge interrupts execution, Python reports the location once the
+program loop exits. The next model request can start while Python and the
+host stop the devices. Kinex holds that response until both cleanups succeed.
+If cleanup fails, Kinex discards the response and reports the failure. Explicit
+stops still wait for cleanup and pause the agent.
+
 `/stop` and explicit stop phrases such as `停` or `stop now` bypass the judge.
 During inline execution Kinex cancels both processes, requests a device stop
 and waits for the next user prompt. Device stop failures remain visible.
