@@ -38,6 +38,24 @@ async function setup(t) {
   return {start, run, file, wait}
 }
 
+test('camera sampling resumes after the consumer completes and stops on interrupt', async () => {
+  const cell = new ExecCell()
+  const commands = []
+  cell.connect(command => commands.push(command))
+  const pending = Promise.withResolvers()
+  cell.onFrames = () => pending.promise
+  const first = cell.receiveFrames({})
+  cell.append('x = 1\n')
+  assert.deepEqual(commands, ['append'])
+  pending.resolve()
+  await first
+  assert.deepEqual(commands, ['append', 'sample'])
+  const last = cell.receiveFrames({})
+  cell.control('interrupt')
+  await last
+  assert.deepEqual(commands, ['append', 'sample', 'interrupt'])
+})
+
 test('exec executes a prefix before seal and retains real Python names across cells', async t => {
   const {start, run, file, wait} = await setup(t)
   const {cell, result} = start('from pathlib import Path\nPath("started").touch()\n')

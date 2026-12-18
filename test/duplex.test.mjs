@@ -199,6 +199,23 @@ test('camera checks do not freeze, overlap, leak into history or apply to a late
   assert.equal(messages.at(-1).content,'interrupted at line 4')
 })
 
+test('a failed camera comparison keeps the reference until a confirmed continue', {timeout:16000}, async t => {
+  const pairs = []
+  const {session, fake, file} = await setup(t, async ({previous, current}) => {
+    pairs.push([previous?.cam, current.cam])
+    if (current.cam === 2) throw new Error('camera judge unavailable')
+    return current.cam === 4 ? 'INTERRUPT_EXEC' : 'CONTINUE'
+  })
+  const ready = captureCell(t)
+  fake.steps.push({tool:'exec',args:{python:'open("running","w").close()\nawait asyncio.sleep(30)'}})
+  const work = session.prompt('start')
+  const cell = await ready
+  assert.ok(await exists(file('running')))
+  for (const cam of [1,2,3,4]) await cell.onFrames({cam})
+  await work
+  assert.deepEqual(pairs, [[undefined,1],[1,2],[1,3],[3,4]])
+})
+
 test('user input supersedes a camera decision and can keep both streams running', {timeout:16000}, async t => {
   const late = Promise.withResolvers()
   const started = Promise.withResolvers()
@@ -322,7 +339,7 @@ test('Luna asks one question with the available actions and labeled camera pairs
     [['CONTINUE','INTERRUPT_GENERATION']],
   ])
   answer.confidence = .5
-  assert.equal(await luna(snapshot,signal), 'CONTINUE')
+  assert.equal(await luna(snapshot,signal), undefined)
   answer.choice = 'CONTINUE'
   assert.equal(await luna({...snapshot,user:'change'},signal), 'INTERRUPT_EXEC')
   assert.deepEqual(bodies[0].input[0].content.slice(1).map(c=>c.text??c.image_url),[

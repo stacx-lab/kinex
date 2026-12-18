@@ -27,7 +27,7 @@ def encode(messages):
     return frames
 
 
-async def observe(identifier, bridge, catalog):
+async def observe(cell, bridge, catalog):
     topics = {name: spec for name, spec in catalog.items()
               if spec["transport"] == "topic" and spec["direction"] == "output"
               and spec["type"] == "sensor_msgs/msg/Image" and not name.endswith(".depth")}
@@ -45,4 +45,6 @@ async def observe(identifier, bridge, catalog):
             if messages:
                 frames = await asyncio.to_thread(encode, messages)
                 if frames:
-                    _emit({"cell": identifier, "frames": frames})
+                    cell.sample.clear()
+                    _emit({"cell": cell.id, "frames": frames})
+                    await cell.sample.wait()

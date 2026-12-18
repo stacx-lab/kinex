@@ -22,11 +22,11 @@ export interface Snapshot {
   previous?: Frames
   current?: Frames
 }
-export type Judge = (snapshot: Snapshot, signal: AbortSignal) => Promise<Decision>
+export type Judge = (snapshot: Snapshot, signal: AbortSignal) => Promise<Decision | undefined>
 
 // An unresolved user correction takes precedence. A missed camera sample can wait for the next tick.
-export function fallback(snapshot: Snapshot): Decision {
-  if (snapshot.user === undefined) return "CONTINUE"
+export function fallback(snapshot: Snapshot): Decision | undefined {
+  if (snapshot.user === undefined) return undefined
   return snapshot.executing ? "INTERRUPT_EXEC" : "INTERRUPT_GENERATION"
 }
 

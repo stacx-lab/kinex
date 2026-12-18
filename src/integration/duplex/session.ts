@@ -12,6 +12,7 @@ interface Run {
   result: Promise<Result>
   frames?: Snapshot["current"]
   previous?: Snapshot["previous"]
+  confirmed?: boolean
   done?: boolean
   fault?: string
   stopping?: Promise<Result>
@@ -92,9 +93,11 @@ export class DuplexSession {
     if (this.judge !== luna || process.env.OPENAI_API_KEY) {
       cell.onFrames = frames => {
         if (run !== this.current || run.done || cell.interrupted || this.decision) return
-        run.previous = run.frames
+        // A missed comparison must not erase the only pre-change sample.
+        if (!run.previous || run.confirmed) run.previous = run.frames
+        run.confirmed = false
         run.frames = frames
-        void this.decide()
+        return this.decide()
       }
     }
     // finish() and errors can end Python before the model closes the tool call.
@@ -164,6 +167,7 @@ export class DuplexSession {
     this.decision = undefined
     if (run !== this.current || (user === undefined && (run?.done || line !== cell?.line))) return
 
+    if (user === undefined && run) run.confirmed = choice === "CONTINUE"
     if (choice === "INTERRUPT_EXEC" && run) return this.interrupt(run)
     if (choice === "INTERRUPT_GENERATION" && generation && this.generation === generation) {
       cell?.seal(true)

@@ -83,12 +83,16 @@ user message when present and available camera images to the judge's provider.
 The judge may use a different provider from the main model.
 
 During an approved inline exec, the host samples loaded output image topics
-every 500 ms using its own depth-one ROS subscriptions. It includes new
+at most twice per second using its own depth-one ROS subscriptions. After a slow
+check, the host reads the latest frames as soon as the judge is ready. It
+skips encoding and sending frames while the camera check runs. It includes new
 `rgb8`, `bgr8` and `mono8` images, labeled by device and operation, as JPEGs
 up to 512 pixels on each side. The judge can compare the current sample with
-the previous one. The monitor writes no recordings and never advances a
-simulator. No fresh frames, no camera request. A busy judge skips ticks.
-Changing execution lines invalidates a pending camera decision.
+the first sample or the last one confirmed by a `CONTINUE` decision.
+A failed check or a change of execution line while waiting invalidates the
+decision and preserves that reference for the next comparison. The monitor
+writes no recordings and never advances a simulator. Without fresh frames
+it sends no camera request.
 
 The default monitor stays off without an API key. A missing key, provider
 error, two-second timeout or invalid response stops all active generation and
@@ -96,9 +100,9 @@ inline execution for a user correction. A failed camera check leaves both
 running. The Decisions backend also rejects confidence below 0.8. A newer
 user message supersedes the previous decision.
 
-The sampling period is not an interruption deadline. Inference may span multiple
-ticks. A change can be missed if the statement ends before the response arrives
-or if a request times out.
+Checks start at least 500 ms apart. Inference may take longer. A change can
+be missed if the statement ends before the response arrives or if a request
+times out.
 
 ## Verification
 

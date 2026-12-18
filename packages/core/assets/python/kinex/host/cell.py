@@ -94,10 +94,14 @@ class Cell:
         self.current = None
         self.last = 0
         self.changed = asyncio.Event()
+        self.sample = asyncio.Event()
         self.ticks = 0
 
     def feed(self, command, text=""):
         # Called on the runtime thread, even when the program's loop is busy.
+        if command == "sample":
+            self.sample.set()
+            return
         with self.lock:
             if command in ("append", "seal", "truncate"):
                 if self.sealed:

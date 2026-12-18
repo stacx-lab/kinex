@@ -176,7 +176,7 @@ class Runtime:
             monitor = None
             if cell and request.get("observe") and self.bridge:
                 from kinex.host.observation import observe
-                monitor = asyncio.create_task(observe(cell.id, self.bridge, self.catalog))
+                monitor = asyncio.create_task(observe(cell, self.bridge, self.catalog))
             work = asyncio.ensure_future(asyncio.to_thread(run, scope, request, cell))
             try:
                 payload, failure = await asyncio.shield(work)
