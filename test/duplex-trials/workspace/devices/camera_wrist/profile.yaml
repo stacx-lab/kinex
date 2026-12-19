@@ -1,0 +1,52 @@
+name: camera_wrist
+runtime:
+  domain_id: 0
+  nodes: []
+  ready_timeout_s: 30
+operations:
+  image:
+    description: rgb8 images stamped at acquisition in optical frame camera_wrist/base.
+    transport: topic
+    direction: output
+    endpoint: /camera_wrist/image
+    type: sensor_msgs/msg/Image
+    qos:
+      depth: 1
+      reliability: reliable
+      durability: volatile
+    timeout_s: 10
+loaded: true
+meta:
+  created_at: '2026-10-19T00:00:00Z'
+  updated_at: '2026-10-20T17:24:01.464Z'
+type: rgb
+layout: mono
+description: RGB camera on the wrist.
+source: introspected
+method: introspection
+color:
+  width: 256
+  height: 256
+  fps: null
+  projection:
+    model: pinhole
+    fx: 166.81284772367434
+    fy: 166.81284772367434
+    cx: 127.5
+    cy: 127.5
+    skew: 0
+  distortion:
+    model: none
+frames:
+  base:
+    translation_m:
+    - 0.04999999999999985
+    - -3.469446951953614e-18
+    - -2.220446049250313e-16
+    rotation_xyzw:
+    - 1.7326215608522153e-17
+    - 4.52321557921596e-18
+    - 0.7071067811865476
+    - 0.7071067811865475
+    parent: arm:flange
+calibrated_at: '2026-10-20T17:21:08.827172Z'

@@ -1,0 +1,97 @@
+name: gripper
+runtime:
+  domain_id: 0
+  nodes: []
+  ready_timeout_s: 30
+  observation: joint_state
+operations:
+  joint_state:
+    description: Measured grip joint position, in metres, stamped at acquisition.
+    transport: topic
+    direction: output
+    endpoint: /gripper/joint_state
+    type: sensor_msgs/msg/JointState
+    qos:
+      depth: 1
+      reliability: reliable
+      durability: transient_local
+    timeout_s: 10
+  stop:
+    description: Keep the commanded grip, so a held object stays gripped; before the first command, hold the measured
+      opening.
+    transport: service
+    direction: input
+    endpoint: /gripper/stop
+    type: std_srvs/srv/Trigger
+    qos:
+      depth: 1
+      reliability: reliable
+      durability: volatile
+    timeout_s: 10
+  grasp:
+    description: Close and keep squeezing. Takes {}. Feedback gives measured opening (0 closed, 1 open) and steps.
+      Result adds stop_reason. Succeeds when closed (reached) or blocked (stalled). Check the images after lifting
+      to verify a grasp. Aborts after 24 steps (late) or on replacement or stop (ended).
+    transport: action
+    direction: input
+    endpoint: /gripper/grasp
+    type: custom_interfaces/action/Json
+    qos: &id001
+      depth: 1
+      reliability: reliable
+      durability: volatile
+    timeout_s: 10
+  release:
+    description: Open fully. Takes {}. Feedback and result as for grasp. Succeeds when open (reached), aborts if
+      blocked (stalled), late or ended.
+    transport: action
+    direction: input
+    endpoint: /gripper/release
+    type: custom_interfaces/action/Json
+    qos: *id001
+    timeout_s: 10
+loaded: true
+meta:
+  created_at: '2026-10-19T00:00:00Z'
+  updated_at: '2026-10-20T17:24:01.455Z'
+type: gripper
+description: Panda parallel two-finger gripper. Fingers close along the x axis of gripper/base. The URDF pad links
+  mark the 16 by 16 mm inner pad faces; the inner pad gap is 2 * finger_joint1 - 1 mm.
+source: introspected
+calibrated_at: null
+method: introspection
+stop:
+  behavior: hold
+  affected_devices:
+  - gripper
+frames:
+  base:
+    translation_m:
+    - 0
+    - 0
+    - 0
+    rotation_xyzw:
+    - 0
+    - 0
+    - -0.707106781187
+    - 0.707106781187
+    parent: arm:flange
+  tcp:
+    translation_m:
+    - 0
+    - 0
+    - 0.097
+    rotation_xyzw:
+    - 0
+    - 0
+    - 0
+    - 1
+    parent: gripper:base
+model:
+  format: urdf
+  path: gripper.urdf
+  base_link: base_link
+grip:
+  joint: finger_joint1
+  open: 0.04
+  closed: 0.0

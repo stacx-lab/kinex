@@ -1,0 +1,52 @@
+name: camera_agentview
+runtime:
+  domain_id: 0
+  nodes: []
+  ready_timeout_s: 30
+operations:
+  image:
+    description: rgb8 images stamped at acquisition in optical frame camera_agentview/base.
+    transport: topic
+    direction: output
+    endpoint: /camera_agentview/image
+    type: sensor_msgs/msg/Image
+    qos:
+      depth: 1
+      reliability: reliable
+      durability: volatile
+    timeout_s: 10
+loaded: true
+meta:
+  created_at: '2026-10-19T00:00:00Z'
+  updated_at: '2026-10-20T17:24:01.453Z'
+type: rgb
+layout: mono
+description: Fixed RGB camera overlooking the scene.
+source: introspected
+method: introspection
+color:
+  width: 256
+  height: 256
+  fps: null
+  projection:
+    model: pinhole
+    fx: 309.01933598375615
+    fy: 309.01933598375615
+    cx: 127.5
+    cy: 127.5
+    skew: 0
+  distortion:
+    model: none
+frames:
+  base:
+    translation_m:
+    - 0.658613174683
+    - 0.0
+    - 1.610350024037
+    rotation_xyzw:
+    - 0.638017721229
+    - 0.638017721229
+    - -0.304849838016
+    - -0.304849718806
+    parent: world:base
+calibrated_at: null
