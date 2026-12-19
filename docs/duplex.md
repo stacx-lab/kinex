@@ -25,7 +25,9 @@ either `duplexModel` or a custom `judge`.
 
 ## Streaming
 
-Use one `exec` per turn with just `python`. The flag grants no permissions.
+Use one `exec` per turn with `python` and optionally `description` or
+`timeout_s`. A `timeout_s` that arrives after the source still applies,
+counted from the start of the call. The flag grants no permissions.
 In approval mode, choose **Allow for this session** on a complete call to
 enable streaming on subsequent turns. Automatic approval modes also qualify.
 
@@ -34,21 +36,26 @@ Early execution requires a tool ID and argument deltas from Pi's
 Other providers, extra approval or message rewriting hooks, and standalone
 scripts wait for the complete call.
 
-Python waits for complete logical lines. Compound statements wait until
-another top-level statement rules out further branches or the call ends.
-Pi joins the running call by ID. Changed arguments or a truncated stream
-after dispatch stop the call without replaying its effects.
+Python runs one top-level block at a time, as an interactive interpreter
+does: a simple statement once its logical line is complete, a compound
+statement once another top-level statement rules out further branches or
+the call ends. The block is the unit for freezing, the active code a judge
+sees and the staleness of its answer. Inside a block Python runs
+uninstrumented. Pi joins the running call by ID. A later tool call in the same
+reply ends the reply with the running exec and is dropped. Other changed
+arguments or a truncated stream after dispatch stop the call without
+replaying its effects.
 
 ## Interruption decisions
 
 A user message during generation or inline execution takes priority over any
-camera check. Kinex holds new output and freezes new Python statements and
-device sends while deciding. Already issued commands follow device semantics.
+camera check. Kinex holds new output and freezes the next top-level block and
+every device send while deciding. Already issued commands follow device semantics.
 Camera checks run in the background and never freeze execution while waiting.
 Camera checks pair each view with the previous image from the same camera.
 The built-in judges see the task (up to 500 characters from its beginning
 and end) and up to 24 lines or 1,450 characters of Python starting at the
-active line. Both visual backends use the same task-independent questions.
+active block. Both visual backends use the same task-independent questions.
 The task and program are input data. Duplex supplies no task procedures,
 expected disturbances, coordinates or recovery functions.
 
@@ -85,9 +92,16 @@ unexecuted even if it would compile at EOF. Python errors remain visible.
 
 A judge interruption reports the location and trigger, for example
 `interrupted at line 3 (visual observation)` or `interrupted after line 2 (user input)`.
+`at` names the line, or lines of a multi-line call, where the running block
+was stopped, taken from the block's own frame in the Python traceback: inside a
+function the block called, the line of that call. `after` names the end of the
+last completed block.
 The trigger identifies the input to the judge. It does not explain what changed.
 After an interruption, verify what happened before resuming.
-A stuck runtime can be discarded after one second, leaving no location to report. A returned
+Python that has not reported a location one second after the interruption is
+stuck: Kinex discards its runtime, and with it the session's names, leaving no
+location to report. Device cleanup after the location arrives has no such
+bound. A returned
 statement does not establish physical completion. The next call can inspect
 fresh feedback. Pi delivers user corrections separately. Neither camera
 images from the monitor nor judge answers enter the main model's history.
@@ -105,8 +119,8 @@ and waits for the next user prompt. Device stop failures remain visible.
 ## Camera checks and data sharing
 
 Both backends send task and code excerpts and available camera images to
-the judge's provider. User checks also include the new message, current
-execution line when available and generation and execution status.
+the judge's provider. User checks also include the new message, the running
+block's line range when available and generation and execution status.
 The judge may use a different provider from the main model.
 
 When Python is preapproved, the host watches loaded output image topics
@@ -132,7 +146,8 @@ inline execution for a user correction. A failed camera check leaves both
 running. For user corrections the Decisions backend rejects choice
 confidence below 0.8. A newer user message supersedes the previous decision.
 
-A late visual result cannot interrupt a different exec, line or generation.
+A late visual result cannot interrupt a different exec, block or generation.
+It still applies within a long block, such as every pass of a loop.
 A short action may finish before a response arrives. A timeout or a discarded
 result can therefore leave a change unhandled.
 
@@ -146,3 +161,6 @@ The test moves the simulated gripper.
 ```sh
 KINEX_DUPLEX_LIBERO=/path/to/libero node --test packages/core/test/duplex-sim.test.mjs
 ```
+
+[`test/duplex-trials`](../test/duplex-trials/README.md) runs end-to-end LIBERO
+trials with Duplex on and off and builds a side-by-side report.

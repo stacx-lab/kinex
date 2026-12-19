@@ -1,6 +1,8 @@
 import { ExecCell } from "@kinex/core"
 
-/** Only an inline python string with fixed invocation defaults may stream.
+const late = new Set(["description", "timeout_s"])
+
+/** Only an inline python string, with at most a description and timeout_s, may stream.
  * Consume actual argument deltas, never a provider's repaired partial object. */
 export class PythonSource extends ExecCell {
   private buffer = ""
@@ -19,7 +21,7 @@ export class PythonSource extends ExecCell {
     if (this.invalid) return
     this.buffer += delta
     if (this.state === "header") {
-      const header = /^\s*\{\s*(?:"description"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*)?"python"\s*:\s*"/.exec(this.buffer)
+      const header = /^\s*\{\s*(?:(?:"description"\s*:\s*"(?:[^"\\]|\\.)*"|"timeout_s"\s*:\s*[\d.eE+-]+)\s*,\s*)*"python"\s*:\s*"/.exec(this.buffer)
       if (!header) {
         if (this.buffer.length > 4096) this.state = "invalid"
         return
@@ -43,13 +45,17 @@ export class PythonSource extends ExecCell {
       fragment = this.buffer.slice(0, i)
       this.buffer = this.buffer.slice(i + Number(this.state === "closed"))
     }
-    if (this.state === "closed" && !/^\s*\}?\s*$/.test(this.buffer)) { this.state = "invalid"; return }
     try { if (fragment) this.append(JSON.parse('"' + fragment + '"')) }
     catch { this.state = "invalid" }
+    // Only a description or timeout_s may follow the source. Other keys change what already ran.
+    if (this.state === "closed" && [...this.buffer.matchAll(/"((?:[^"\\]|\\.)*)"\s*:/g)].some(([, key = ""]) => !late.has(key)))
+      this.state = "invalid"
   }
 
+  get closed() { return this.state === "closed" }
+
   matches(input: Record<string, unknown>) {
-    return this.state === "closed" && this.buffer.trim() === "}" && input.python === this.source &&
-      Object.keys(input).every(key => key === "python" || key === "description" && typeof input.description === "string")
+    return this.state === "closed" && input.python === this.source && Object.entries(input).every(([key, value]) =>
+      key === "python" || key === "description" && typeof value === "string" || key === "timeout_s" && typeof value === "number")
   }
 }

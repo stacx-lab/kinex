@@ -91,7 +91,10 @@ async function receive(host: Host & { program?: Program }) {
         const program = host.program
         if (program?.cell && program.id === result.cell) {
           if ("interrupted" in result) program.cell.interruption.resolve(z.string().parse(result.interrupted))
-          else program.cell.line = Number(result.line)
+          else {
+            const [start, end] = z.tuple([z.number(), z.number()]).parse(result.block)
+            program.cell.block = { start, end }
+          }
         }
         continue
       }
@@ -276,8 +279,16 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
     host.pending.set(id, pending)
     host.program = { ...serve, id }
     let disconnect: (() => void) | undefined
+    let interrupted = false
     let watchdog: NodeJS.Timeout | undefined
-    const interrupt = () => { watchdog ??= setTimeout(() => void terminate(host), 1000) }
+    // Python that does not stop within a second is stuck. Once a cell reports where it stopped, device
+    // cleanup may take longer: the runtime keeps the session's names.
+    const interrupt = () => {
+      if (interrupted) return
+      interrupted = true
+      watchdog = setTimeout(() => void terminate(host), 1000)
+      void serve.cell?.interruption.promise.then(() => clearTimeout(watchdog))
+    }
     const cancel = () => {
       host.proc.stdin.write(JSON.stringify({ cancel: id }) + "\n")
       interrupt()
@@ -292,7 +303,7 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
       const reply = await pending.promise.catch(async (error: unknown) => {
         // The runtime is gone. A program may end it itself, as os._exit does: its exit code is then its outcome.
         const code = await Promise.race([host.proc.exit, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1000))])
-        if (watchdog && !signal.aborted) return { interrupted: "" }
+        if (interrupted && !signal.aborted) return { interrupted: "" }
         if (signal.aborted || code === undefined) throw error
         return code === 0 ? { return: null, files: [] } : { error: `script exited with code ${code}` }
       })

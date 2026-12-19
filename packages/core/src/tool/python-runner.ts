@@ -110,12 +110,29 @@ async function invoke(cwd: string, input: ExecInput, ctx: ExecutionContext): Pro
   }
 }
 
+// Counted from the start of the call. A streamed call's complete arguments may still set timeout_s.
+function deadline(seconds: number, ended: AbortSignal, cell?: ExecCell) {
+  const started = performance.now()
+  const expired = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const set = (seconds: number) => {
+    clearTimeout(timer)
+    if (ended.aborted) return
+    timer = setTimeout(() => expired.abort(new DOMException("exec timed out", "TimeoutError")),
+      Math.max(0, started + Math.ceil(seconds * 1000) - performance.now())).unref()
+  }
+  set(seconds)
+  ended.addEventListener("abort", () => clearTimeout(timer), { once: true })
+  if (cell) cell.retime = set
+  return expired.signal
+}
+
 // Both streamed and complete cells run in the resident interpreter with the same session identity.
 async function dialog(cwd: string, input: ExecInput, ctx: InvocationContext): Promise<Returned> {
-  const timeout = AbortSignal.timeout(Math.ceil(input.timeout_s * 1000))
-  const signal = AbortSignal.any([ctx.abort, timeout])
   // A call the program stops waiting for ends with it.
   const ended = new AbortController()
+  const timeout = deadline(input.timeout_s, ended.signal, ctx.cell)
+  const signal = AbortSignal.any([ctx.abort, timeout])
   const scoped = { ...ctx, abort: AbortSignal.any([signal, ended.signal]) }
   signal.throwIfAborted()
   const { reply, executable } = await rosExec(cwd, {

@@ -136,6 +136,7 @@ export class DuplexSession {
         throw new Error("Duplex tool identity or source changed")
       }
       run.cell.seal()
+      if (typeof args.timeout_s === "number") run.cell.retime?.(args.timeout_s)
       const outcome = await Promise.race([run.result, run.cell.interruption.promise])
       // The host reports the stop location before it finishes device cleanup.
       if (typeof outcome === "string" && this.revoked && !run.stopping && !run.fault && !signal?.aborted) {
@@ -174,20 +175,22 @@ export class DuplexSession {
     this.decision?.abort()
     const decision = this.decision = new AbortController()
     const signal = AbortSignal.any([decision.signal, AbortSignal.timeout(2000)])
-    const line = cell?.line
+    const block = cell?.block
     let source = cell?.source ?? generation?.source() ?? ""
     if (!visual && source.length > 4000) {
-      source = source.split("\n", (line ?? 0) + 10).join("\n").slice(-3000) + "\n...\n" + source.slice(-1000)
+      source = source.split("\n", (block?.end ?? 0) + 10).join("\n").slice(-3000) + "\n...\n" + source.slice(-1000)
     }
     const snapshot: Snapshot = {
-      task, source, line, generating: !!generation, executing, user, previous: this.previous, current: frames,
+      task, source, block: block && [block.start, block.end], generating: !!generation, executing, user,
+      previous: this.previous, current: frames,
     }
     const response = Promise.resolve().then(() => this.judge(snapshot, signal))
     const choice = await abortable(response, signal).catch(() => fallback(snapshot))
     if (this.decision !== decision) return
     this.decision = undefined
     if (decision.signal.aborted || run !== this.current) return
-    if (visual && (run?.done || line !== cell?.line)) return
+    // A camera decision holds for the whole block it judged, including every pass of a loop.
+    if (visual && (run?.done || block !== cell?.block)) return
 
     if (choice === "INTERRUPT_EXEC" && run) {
       run.cell.interruptionReason = visual ? "visual observation" : "user input"

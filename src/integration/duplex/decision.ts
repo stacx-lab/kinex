@@ -21,7 +21,8 @@ type Frames = Record<string, string>
 export interface Snapshot {
   task: string
   source: string
-  line?: number
+  /** First and last line of the running top-level block */
+  block?: [number, number]
   generating: boolean
   executing: boolean
   user?: string
@@ -36,9 +37,9 @@ export function fallback(snapshot: Snapshot): Decision | undefined {
   return snapshot.executing ? "INTERRUPT_EXEC" : "INTERRUPT_GENERATION"
 }
 
-function cameraContext({ task, source, line, executing }: Snapshot) {
+function cameraContext({ task, source, block, executing }: Snapshot) {
   const goal = task.length > 500 ? task.slice(0, 320) + " ... " + task.slice(-180) : task
-  const start = Math.max((line ?? 1) - 1, 0)
+  const start = Math.max((block?.[0] ?? 1) - 1, 0)
   const pending = source.split("\n", start + 24).slice(start).join("\n").slice(0, 1450)
   const phase = executing ? "Active and pending Python" : "Generating a plan. No active execution. Draft Python"
   return `Task: ${goal}\n${phase}:\n${pending}`

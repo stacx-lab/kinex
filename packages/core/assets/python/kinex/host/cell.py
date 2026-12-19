@@ -3,7 +3,6 @@ import ast
 import asyncio
 import io
 import linecache
-import sys
 import threading
 import tokenize
 from types import ModuleType
@@ -51,28 +50,26 @@ def boundary(source, sealed):
     return len(source) if sealed else 0
 
 
-class Checkpoints(ast.NodeTransformer):
-    """Bracket statements in the cell and its suites. Definitions keep their own semantics."""
-    finalizing = False
+def location(error, filename):
+    """Where the running block stopped: the line range of the instruction its own frame was executing.
 
-    def visit(self, node):
-        if isinstance(node, (ast.Try, ast.TryStar)):
-            # During unwinding, let local finally cleanup run at the original interruption site.
-            finalbody, node.finalbody = node.finalbody, []
-            self.generic_visit(node)
-            previous, self.finalizing = self.finalizing, True
-            node.finalbody = [item for stmt in finalbody for item in self.visit(stmt)]
-            self.finalizing = previous
-        elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            self.generic_visit(node)
-        if not isinstance(node, ast.stmt) or isinstance(node, ast.ImportFrom) and node.module == "__future__":
-            return node
+    The block's frame is the outermost one from this cell. A function the block called reports the call."""
+    trace = error.__traceback__
+    while trace and trace.tb_frame.f_code.co_filename != filename:
+        trace = trace.tb_next
+    if not trace:
+        return None
+    positions = list(trace.tb_frame.f_code.co_positions())
+    index = trace.tb_lasti // 2
+    if index < len(positions) and positions[index][0]:
+        start, end = positions[index][:2]
+        return start, end or start
+    return trace.tb_lineno, trace.tb_lineno
 
-        def check(enter):
-            call = ast.Call(ast.Name("__kinex_checkpoint__", ast.Load()),
-                            [ast.Constant(value) for value in (enter, node.lineno, node.end_lineno, self.finalizing)], [])
-            return ast.copy_location(ast.Expr(ast.Await(call)), node)
-        return [check(True), node, check(False)]
+
+def span(body):
+    first = body[0]
+    return min([first.lineno, *(node.lineno for node in getattr(first, "decorator_list", ()))]), body[-1].end_lineno
 
 
 def namespace():
@@ -83,18 +80,18 @@ def namespace():
 
 
 class Cell:
-    def __init__(self, identifier, module):
-        self.id, self.module = identifier, module
+    def __init__(self, identifier, module, filename):
+        self.id, self.module, self.filename = identifier, module, filename
         self.lock = threading.Lock()
         self.parts = []
         self.mode = "continue"
         self.end = None
         self.closed = False
         self.loop = self.task = None
-        self.current = self.reported = None
+        # A top-level block is the unit of admission, reporting and judgment, as in an interactive interpreter.
+        self.block = self.stopped = None
         self.last = 0
         self.changed = asyncio.Event()
-        self.ticks = 0
 
     def feed(self, command, text=""):
         # Called on the runtime thread, even when the program's loop is busy.
@@ -113,10 +110,15 @@ class Cell:
                     self.loop.call_soon_threadsafe(self.task.cancel)
 
     def position(self):
-        if self.current:
-            start, end = self.current
+        place = self.stopped or self.block
+        if place:
+            start, end = place
             return f"at line {start}" if start == end else f"at lines {start}-{end}"
         return f"after line {self.last}" if self.last else "before execution"
+
+    @property
+    def through(self):
+        return self.stopped[0] if self.stopped else self.last
 
     async def ready(self, send=None):
         # Admit and send under the same lock as freeze and interrupt.
@@ -131,23 +133,8 @@ class Cell:
                     raise Interrupted()
             await self.changed.wait()
 
-    async def checkpoint(self, enter, start, end, finalizing):
-        if finalizing and isinstance(sys.exception(), (Interrupted, asyncio.CancelledError)):
-            return
-        if not enter:
-            self.last, self.current = end, None
-            return await self.ready()
-        self.ticks += 1
-        if self.ticks % 128 == 0:
-            await asyncio.sleep(0)
-        await self.ready()
-        self.current = start, end
-        if self.reported != self.current:
-            self.reported = self.current
-            kinex._emit({"cell": self.id, "line": start})
-
     async def blocks(self, filename, source):
-        # Complete calls compile once. Only a stream needs lookahead and checkpoints.
+        # Complete calls compile once. A stream yields one top-level block at a time.
         if source is not None:
             await self.ready()
             linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
@@ -185,28 +172,31 @@ class Cell:
         with self.lock:
             self.loop, self.task = asyncio.get_running_loop(), asyncio.current_task()
         names = self.module.__dict__
-        if source is None:
-            names["__kinex_checkpoint__"] = self.checkpoint
         value = None
         try:
             async for tree in self.blocks(filename, source):
                 if not tree.body:
                     continue
+                self.block = span(tree.body)
                 # Capture the last expression once, even if more lines arrive later.
                 last = tree.body[-1]
                 if isinstance(last, ast.Expr):
                     target = ast.copy_location(ast.Name("__kinex_result__", ast.Store()), last)
                     tree.body[-1] = ast.copy_location(ast.Assign([target], last.value), last)
-                if source is None:
-                    ast.fix_missing_locations(Checkpoints().visit(tree))
                 code = compile(tree, filename, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT, True)
-                result = eval(code, names)
-                if result is not None:
-                    await result
+                kinex._emit({"cell": self.id, "block": list(self.block)})
+                try:
+                    result = eval(code, names)
+                    if result is not None:
+                        await result
+                except BaseException as error:
+                    # Interruption and finish report where the block stopped, without instrumenting it.
+                    self.stopped = location(error, filename)
+                    raise
+                self.last, self.block = self.block[1], None
                 value = names.pop("__kinex_result__", None)
             kinex.finish(value)
         finally:
-            names.pop("__kinex_checkpoint__", None)
             names.pop("__kinex_result__", None)
             with self.lock:
                 self.closed = True

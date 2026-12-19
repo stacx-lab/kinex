@@ -29,7 +29,7 @@ await world.wait(1.5)
     for (const [name, data] of Object.entries(frames)) {
       if (Buffer.from(data,'base64').readUInt16BE(0) === 0xffd8) cameras.add(name)
     }
-    if (cell.line === 6 && samples >= 3 && cameras.size >= 2) cell.control('interrupt')
+    if (cell.block?.start === 6 && samples >= 3 && cameras.size >= 2) cell.control('interrupt')
   },stop.signal)
   cell.seal()
   assert.equal((await exec(python,cell)).output,'interrupted at line 6')

@@ -43,7 +43,10 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
       run.fault = fault
       run.cell.control("interrupt")
     }
-    const toolCall: ToolCall = { type: "toolCall", id: call.id, name: "exec", arguments: { python: decoder.source } }
+    // Complete arguments keep a late description or timeout_s; otherwise only the admitted source remains.
+    const block = partial.content[index]
+    const args = block?.type === "toolCall" && decoder.matches(block.arguments) ? block.arguments : { python: decoder.source }
+    const toolCall: ToolCall = { type: "toolCall", id: call.id, name: "exec", arguments: args }
     const message: AssistantMessage = { ...partial, content: [...partial.content.slice(0, index), toolCall], stopReason: "toolUse" }
     output.push({ type: "toolcall_end", contentIndex: index, toolCall, partial: message })
     output.push({ type: "done", reason: "toolUse", message })
@@ -60,7 +63,11 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
       if (generation.signal.aborted) return
       if ("partial" in event) partial = event.partial
       if (event.type === "toolcall_start") {
-        if (call?.run) return cut("A streamed exec must be the only tool call")
+        if (call?.run) {
+          // One exec per turn: end the reply with the running call and drop later calls before Pi sees them.
+          if (!decoder.closed) call.run.cell.seal(true)
+          return cut()
+        }
         // Only the first tool can stream. A second call before admission falls back to Pi.
         const block = event.partial.content[event.contentIndex]
         call = early && block?.type === "toolCall" && block.name === "exec" && block.id &&

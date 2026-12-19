@@ -24,6 +24,7 @@ from kinex.errors import RPCError
 from kinex.host.cell import Cell, Interrupted, namespace
 
 SOURCE = "<exec>"
+CELL = "<exec {}>"  # each inline call of a session namespace, numbered from 1
 
 
 def fresh(roots):
@@ -63,7 +64,7 @@ def program(request, cell):
     sys.path.insert(0, os.path.dirname(file) if file else os.getcwd())
     module = sys.modules["__main__"] = cell.module if cell else ModuleType("__main__")
     if cell:
-        return asyncio.run(cell.execute(SOURCE, request.get("source")))
+        return asyncio.run(cell.execute(cell.filename, request.get("source")))
     if file:
         module.__file__ = file
         with open(file, "rb") as handle:
@@ -99,7 +100,7 @@ def run(scope, request, cell=None):
             except SystemExit as exit:
                 payload = getattr(exit, "payload", None)
                 if cell and cell.end == "truncate" and payload is not None:
-                    payload["through"] = cell.current[0] if cell.current else cell.last
+                    payload["through"] = cell.through
                 failure = None if exit.code in (None, 0) else exit
             except BaseException as error:
                 failure = error
@@ -113,7 +114,7 @@ def run(scope, request, cell=None):
     return payload, failure
 
 
-def failed(error):
+def failed(error, cell=None):
     """A program's failure as the host reports it: an RPC error's own fields, or the traceback past this runner."""
     if isinstance(error, SystemExit):
         return {"error": f"script exited with code {error.code}"}
@@ -126,11 +127,13 @@ def failed(error):
     while trace and trace.tb_frame.f_code.co_filename == __file__:
         trace = trace.tb_next
     frame = trace
-    while frame and frame.tb_frame.f_code.co_filename != SOURCE:
+    while frame and not frame.tb_frame.f_code.co_filename.startswith("<exec"):
         frame = frame.tb_next
     if frame:
         trace = frame
-    return {"error": "".join(traceback.format_exception(type(error), error, trace)).rstrip()}
+    text = "".join(traceback.format_exception(type(error), error, trace)).rstrip()
+    # The running call reads as <exec>; functions kept from earlier calls name their own.
+    return {"error": text.replace(f'File "{cell.filename}"', f'File "{SOURCE}"') if cell else text}
 
 
 class Runtime:
@@ -138,7 +141,7 @@ class Runtime:
         self.domain, self.clock = ros.get("domain_id", 0), ros.get("clock")
         self.catalog = {"_world.time": self.clock} if self.clock else {}
         self.bridge, self.tasks = None, {}
-        self.cells, self.session, self.module = {}, None, None
+        self.cells, self.session, self.module, self.count = {}, None, None, 0
         self.programs = asyncio.Lock()  # one program at a time
 
     def load(self, profile):
@@ -166,8 +169,13 @@ class Runtime:
     def open_cell(self, identifier, session):
         key = session, self.bridge.world_epoch if self.bridge else None
         if self.session != key:
-            self.session, self.module = key, namespace()
-        self.cells[identifier] = Cell(identifier, self.module)
+            self.session, self.module, self.count = key, namespace(), 0
+            # A new namespace drops the sources its functions were defined in.
+            for name in [name for name in linecache.cache if name.startswith("<exec ")]:
+                del linecache.cache[name]
+        # Each call has its own filename, so functions kept from earlier calls trace back to their own source.
+        self.count += 1
+        self.cells[identifier] = Cell(identifier, self.module, CELL.format(self.count))
 
     async def exec(self, request, cell=None):
         """Run one program: {return, files} from its finish, or {error, ...} for its failure."""
@@ -194,7 +202,7 @@ class Runtime:
             if getattr(failure, "__notes__", None):
                 return {"error": " ".join(failure.__notes__)}
             return payload
-        return failed(failure) if failure else payload or {"return": None, "files": []}
+        return failed(failure, cell) if failure else payload or {"return": None, "files": []}
 
     async def run(self, action, args, identifier=None):
         if action == "load":

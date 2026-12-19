@@ -65,15 +65,15 @@ test('exec executes a prefix before seal and retains real Python names across ce
   assert.equal(await run('finish("value" in globals())','other'), false)
 })
 
-test('freeze holds the next statement in a suite even if the current operation finishes while deciding', async t => {
+test('freeze holds the next block even if the current operation finishes while deciding', async t => {
   const {start, run, file, wait} = await setup(t)
-  const {cell, result} = start('from pathlib import Path\nif True:\n    await asyncio.sleep(.2)\n    Path("old").touch()\nfinish()\n')
+  const {cell, result} = start('from pathlib import Path\nif True:\n    await asyncio.sleep(.2)\n    x = 1\nPath("old").touch()\nfinish()\n')
   cell.seal()
-  await wait(() => cell.line === 3)
+  await wait(() => cell.block?.start === 2)
   cell.control('freeze')
   await delay(320)
   cell.control('interrupt')
-  assert.equal((await result).output, 'interrupted after line 3')
+  assert.equal((await result).output, 'interrupted after line 4')
   await assert.rejects(stat(file('old')), {code:'ENOENT'})
   assert.equal(await run('finish(123)'),123)
 })
@@ -81,7 +81,7 @@ test('freeze holds the next statement in a suite even if the current operation f
 test('hard interruption is location only and does not flush incomplete tails or stdout', async t => {
   const {start, run, wait} = await setup(t)
   const {cell, result} = start('x = 17\nprint("do not expose this")\nawait asyncio.sleep(30)\nx = 9')
-  await wait(() => cell.line === 3)
+  await wait(() => cell.block?.start === 3)
   cell.control('interrupt')
   const prefix = cell.source
   cell.append('99\n')
@@ -90,6 +90,36 @@ test('hard interruption is location only and does not flush incomplete tails or 
   assert.equal(reply.output, 'interrupted at line 3')
   assert.ok(!reply.attachments && !reply.isError)
   assert.equal(await run('finish(x)'), 17)
+})
+
+test('a loop is one uninstrumented block that still stops at its running line', async t => {
+  const {start, wait} = await setup(t)
+  const {cell, result} = start('n = 0\nfor i in range(10**9):\n    n += 1\n    await asyncio.sleep(0)\n')
+  const blocks = []
+  let block
+  Object.defineProperty(cell, 'block', {get: () => block, set: value => { block = value; blocks.push(value) }})
+  cell.seal()
+  await wait(() => cell.block?.start === 2)
+  await delay(100)
+  cell.control('interrupt')
+  assert.equal((await result).output, 'interrupted at line 4')
+  assert.deepEqual(blocks, [{start:1, end:1}, {start:2, end:4}])
+})
+
+test('a function the block calls reports the call, and kept functions trace back to their own source', async t => {
+  const {start, run, wait} = await setup(t)
+  assert.equal(await run('\n\nasync def nap():\n    await asyncio.sleep(30)\ndef boom():\n    raise ValueError("boom")\nfinish(1)'), 1)
+  const {cell, result} = start('x = 1\nawait nap()\n')
+  cell.seal()
+  await wait(() => cell.block?.start === 2)
+  await delay(50)
+  cell.control('interrupt')
+  assert.equal((await result).output, 'interrupted at line 2')
+  const broken = start('x = 2\nboom()\n')
+  broken.cell.seal()
+  const error = JSON.parse((await broken.result).output).error
+  assert.match(error, /File "<exec>", line 2, in <module>\n\s+boom\(\)/)
+  assert.match(error, /File "<exec \d+>", line 6, in boom\n\s+raise ValueError\("boom"\)/)
 })
 
 test('permission denial, interrupted before dispatch, exceptions and explicit finish', async t => {
@@ -121,7 +151,8 @@ try:
 finally:
     Path("cleanup").touch()`)
   cell.seal()
-  await wait(() => cell.line === 8)
+  await wait(() => cell.block?.start === 6)
+  await delay(50)
   cell.control('interrupt')
   assert.equal((await result).output,'interrupted at lines 8-10')
   await stat(file('cleanup'))
@@ -131,7 +162,7 @@ finally:
 test('a noncooperative program loses its runtime and cannot leave stale names', {timeout:15000}, async t => {
   const {start, run, wait} = await setup(t)
   const {cell, result} = start('import time\nstale = 1\ntime.sleep(30)\n')
-  await wait(() => cell.line === 3)
+  await wait(() => cell.block?.start === 3)
   cell.control('interrupt')
   assert.equal((await result).output, 'interrupted')
   assert.equal(await run('finish("stale" in globals())'), false)

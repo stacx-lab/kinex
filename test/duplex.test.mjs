@@ -48,6 +48,15 @@ test('only stable decoded characters are emitted across JSON fragments', () => {
   assert.ok(!decoder.matches({python:python+'1'}))
   decoder.push(', "file":"script.py"}')
   assert.equal(decoder.invalid,true)
+  const described = new PythonSource()
+  for (const c of JSON.stringify({python, description:'pick "a": now'})) described.push(c)
+  assert.ok(!described.invalid && described.matches({python, description:'pick "a": now'}))
+  const timed = new PythonSource()
+  timed.push('{"timeout_s": 60, ' + JSON.stringify({python}).slice(1,-1) + ', "description": "x", "timeout_s": 5}')
+  assert.ok(!timed.invalid && timed.source === python && timed.matches({python, description:'x', timeout_s:5}))
+  const extra = new PythonSource()
+  extra.push(JSON.stringify({python}).slice(0,-1) + ', "description": "x", "args": {}}')
+  assert.equal(extra.invalid,true)
 })
 
 test('Pi starts Python before closing the tool JSON and joins exactly once', {timeout:16000}, async t => {
@@ -273,7 +282,7 @@ for (const fail of [false, true]) {
   })
 }
 
-test('camera checks do not freeze, overlap, leak into history or apply to a later line', {timeout:16000}, async t => {
+test('camera checks do not freeze, overlap, leak into history or apply to a later block', {timeout:16000}, async t => {
   const seen = []
   const late = Promise.withResolvers()
   const {session, fake, file, runtime} = await setup(t, async snapshot => {
@@ -305,6 +314,55 @@ test('camera checks do not freeze, overlap, leak into history or apply to a late
   const messages = fake.requests[1].messages
   assert.deepEqual(messages.filter(m=>m.role==='user'), fake.requests[0].messages.filter(m=>m.role==='user'))
   assert.equal(messages.at(-1).content,'interrupted at line 4 (visual observation)')
+})
+
+test('a camera decision holds for every pass of the loop block it judged', {timeout:16000}, async t => {
+  const {session, fake, file, runtime} = await setup(t, async () => {
+    await delay(300)
+    return 'INTERRUPT_EXEC'
+  })
+  const ready = captureCamera(t,runtime)
+  fake.steps.push({tool:'exec',args:{python:'open("running","w").close()\nfor i in range(10**6):\n    await asyncio.sleep(.01)\n    await asyncio.sleep(.01)\n'}})
+  const work = session.prompt('start')
+  const send = await ready
+  assert.ok(await exists(file('running')))
+  await send({cam:'before'})
+  await send({cam:'after'})
+  await work
+  assert.match(fake.requests[1].messages.at(-1).content,/^interrupted at line [34] \(visual observation\)$/)
+})
+
+test('a trailing description and a later tool call leave the streamed exec running', {timeout:16000}, async t => {
+  const {session, fake, file} = await setup(t)
+  const python = 'open("first","w").close()\nawait asyncio.sleep(.3)\nfinish(7)'
+  fake.steps.push({stream:async send => {
+    send({role:'assistant',tool_calls:[{index:0,id:'live_3',type:'function',function:{name:'exec',arguments:JSON.stringify({python}).slice(0,-2)}}]})
+    await exists(file('first'))
+    send({tool_calls:[{index:0,function:{arguments:'", "description": "pick"}'}}]})
+    send({tool_calls:[{index:1,id:'live_4',type:'function',function:{name:'exec',arguments:'{"python": "open(\\"second\\",\\"w\\").close()"}'}}]})
+    send({}, 'tool_calls')
+  }})
+  await session.prompt('pick')
+  const messages = fake.requests[1].messages
+  assert.deepEqual(messages.find(m=>m.tool_calls).tool_calls.map(c=>c.id),['live_3'])
+  assert.deepEqual(JSON.parse(messages.find(m=>m.tool_calls).tool_calls[0].function.arguments),{python,description:'pick'})
+  assert.deepEqual(JSON.parse(messages.find(m=>m.tool_call_id==='live_3').content),{output:'',result:7})
+  await assert.rejects(stat(file('second')),{code:'ENOENT'})
+})
+
+test('a timeout_s after the streamed source moves the running call deadline', {timeout:16000}, async t => {
+  const {session, fake, file} = await setup(t)
+  const python = 'open("running","w").close()\nawait asyncio.sleep(30)\n'
+  fake.steps.push({stream:async send => {
+    send({role:'assistant',tool_calls:[{index:0,id:'live_5',type:'function',function:{name:'exec',arguments:JSON.stringify({python}).slice(0,-2)}}]})
+    await exists(file('running'))
+    send({tool_calls:[{index:0,function:{arguments:'", "timeout_s": 0.5}'}}]})
+    send({}, 'tool_calls')
+  }})
+  const started = performance.now()
+  await session.prompt('wait')
+  assert.ok(performance.now() - started < 8000)
+  assert.match(fake.requests[1].messages.find(m=>m.tool_call_id==='live_5').content,/exec timed out/)
 })
 
 test('each submitted frame becomes the reference even after a failed comparison', {timeout:16000}, async t => {
@@ -444,7 +502,7 @@ test('Luna pairs matching cameras, checks changes and evaluates only pending act
     bodies.push(JSON.parse(opts.body))
     return Response.json({answers})
   })
-  const snapshot = {task:'pick',source:'done()\nawait grip()\nawait place()',line:2,generating:true,executing:true,
+  const snapshot = {task:'pick',source:'done()\nawait grip()\nawait place()',block:[2,2],generating:true,executing:true,
     previous:{cam:'prev',wrist:'old'},current:{cam:'now',wrist:'hand',newCamera:'new'}}
   const check = args=>luna({...snapshot,...args},AbortSignal.timeout(500))
   assert.equal(await check({previous:undefined}),'CONTINUE')
@@ -462,11 +520,11 @@ test('Luna pairs matching cameras, checks changes and evaluates only pending act
     'BEFORE cam','data:image/jpeg;base64,prev','AFTER cam','data:image/jpeg;base64,now',
     'BEFORE wrist','data:image/jpeg;base64,old','AFTER wrist','data:image/jpeg;base64,hand'])
   const prefix = 'x = 0\n'.repeat(900)
-  await check({source:prefix+'await pickup()\n'+'pass\n'.repeat(23)+'outside()',line:901})
+  await check({source:prefix+'await pickup()\n'+'pass\n'.repeat(23)+'outside()',block:[901,901]})
   const excerpt = bodies.at(-1).input[0].content[0].text
   assert.match(excerpt,/await pickup/)
   assert.doesNotMatch(excerpt,/x = 0|outside/)
-  await check({task:'Monitor the temperature',source:'await collect_samples()',line:1})
+  await check({task:'Monitor the temperature',source:'await collect_samples()',block:[1,1]})
   const monitor = bodies.at(-1)
   assert.deepEqual(monitor.questions,bodies[0].questions)
   assert.equal(monitor.input[0].content[0].text,'Task: Monitor the temperature\nActive and pending Python:\nawait collect_samples()')
@@ -476,7 +534,7 @@ test('Luna pairs matching cameras, checks changes and evaluates only pending act
   for (effect.choice of ['unrelated','handled']) assert.equal(await check(),'CONTINUE')
   effect.choice='replan'
   assert.equal(await check(),'INTERRUPT_GENERATION')
-  assert.equal(await check({executing:false,source:'',line:undefined}),'INTERRUPT_GENERATION')
+  assert.equal(await check({executing:false,source:'',block:undefined}),'INTERRUPT_GENERATION')
   assert.doesNotMatch(JSON.stringify(bodies.at(-1).questions),/"value":"invalid"/)
   assert.match(bodies.at(-1).input[0].content[0].text,/No active execution/)
   assert.equal(await check({generating:false}),undefined)
