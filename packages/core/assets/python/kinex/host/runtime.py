@@ -98,7 +98,7 @@ def run(scope, request, cell=None):
                 failure = error
             except SystemExit as exit:
                 payload = getattr(exit, "payload", None)
-                if cell and cell.truncated and payload is not None:
+                if cell and cell.end == "truncate" and payload is not None:
                     payload["through"] = cell.current[0] if cell.current else cell.last
                 failure = None if exit.code in (None, 0) else exit
             except BaseException as error:
@@ -176,10 +176,6 @@ class Runtime:
         async with self.programs:
             scope = Scope(self.bridge, catalog=self.catalog, domain_id=self.domain, enroll=enroll)
             scope.cell = cell
-            monitor = None
-            if cell and request.get("observe") and self.bridge:
-                from kinex.host.observation import observe
-                monitor = asyncio.create_task(observe(cell, self.bridge, self.catalog))
             work = asyncio.ensure_future(asyncio.to_thread(run, scope, request, cell))
             try:
                 payload, failure = await asyncio.shield(work)
@@ -193,9 +189,6 @@ class Runtime:
                 payload, failure = await work
                 failure = failure or asyncio.CancelledError()
             finally:
-                if monitor:
-                    monitor.cancel()
-                    await asyncio.gather(monitor, return_exceptions=True)
                 reap()
         if isinstance(failure, (Interrupted, asyncio.CancelledError)) and payload and "interrupted" in payload:
             if getattr(failure, "__notes__", None):
@@ -208,6 +201,11 @@ class Runtime:
             return self.load(args["profile"])
         if action == "unload":
             return self.unload(args["device"])
+        if action == "observe":
+            if self.bridge is None:
+                return
+            from kinex.host.observation import observe
+            return await observe(identifier, self.bridge, self.catalog)
         return await self.exec(args, self.cells.get(identifier))
 
     async def close(self):

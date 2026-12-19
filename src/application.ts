@@ -78,7 +78,7 @@ export async function createApplication(options: ApplicationOptions) {
     const host = await createAgentSessionRuntime(async ({ cwd: directory, sessionManager, sessionStartEvent }) => {
       const core = await owner.enter(directory)
       const capabilities = composeContributions(contributions(core))
-      const duplex = options.duplex ? new DuplexSession(capabilities.tools, owner.interaction, judge ?? options.judge) : undefined
+      const duplex = options.duplex ? new DuplexSession(capabilities.tools, core.devices, owner.interaction, judge ?? options.judge) : undefined
       const settingsManager = settings(directory)
       const compaction = await createCompactionControl()
       let submitWorkflow = async (_prompt: string): Promise<void> => { throw new Error("Session is not initialized") }

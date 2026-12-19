@@ -84,7 +84,8 @@ kinex --help                           # All commands and options
 ```
 
 With `--duplex`, Kinex sends camera images from loaded devices to the judge
-during inline Python execution. The default uses OpenAI Decisions with
+during generation and inline Python execution when Python is preapproved.
+The default uses OpenAI Decisions with
 `OPENAI_API_KEY`. To use a regular vision model, add
 `--duplex-model <provider/model>`. See [Duplex mode](docs/duplex.md)
 for the data sent, streaming prerequisites and interruption behavior. See the [CLI](https://kinex-agent.org/docs/cli/) and

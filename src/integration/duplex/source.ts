@@ -4,12 +4,12 @@ import { ExecCell } from "@kinex/core"
  * Consume actual argument deltas, never a provider's repaired partial object. */
 export class PythonSource extends ExecCell {
   private buffer = ""
-  private started = false
-  private closed = false
-  invalid = false
+  private state: "header" | "python" | "closed" | "invalid" = "header"
+
+  get invalid() { return this.state === "invalid" }
 
   get ready() {
-    if (this.closed || this.invalid || !ExecCell.supports(this.source)) return false
+    if (this.state !== "python" || !ExecCell.supports(this.source)) return false
     // Keep a legacy script's import preamble buffered until we see how it runs.
     const lines = this.source.slice(0, this.source.lastIndexOf("\n") + 1)
     return lines.split("\n").some(line => /^(?!#|import\s|from\s|async\s+def\s|def\s|class\s|@)\S/.test(line))
@@ -18,38 +18,38 @@ export class PythonSource extends ExecCell {
   push(delta: string) {
     if (this.invalid) return
     this.buffer += delta
-    if (!this.started) {
+    if (this.state === "header") {
       const header = /^\s*\{\s*(?:"description"\s*:\s*"(?:[^"\\]|\\.)*"\s*,\s*)?"python"\s*:\s*"/.exec(this.buffer)
       if (!header) {
-        if (this.buffer.length > 4096) this.invalid = true
+        if (this.buffer.length > 4096) this.state = "invalid"
         return
       }
-      this.started = true
+      this.state = "python"
       this.buffer = this.buffer.slice(header[0].length)
     }
     let fragment = ""
-    if (!this.closed) {
+    if (this.state === "python") {
       let i = 0
       let last = 0
       while (i < this.buffer.length) {
-        if (this.buffer[i] === '"') { this.closed = true; break }
+        if (this.buffer[i] === '"') { this.state = "closed"; break }
         const length = this.buffer[i] !== "\\" ? 1 : this.buffer[i+1] === "u" ? 6 : 2
         if (i + length > this.buffer.length) break
         last = i
         i += length
       }
       // A split surrogate pair must reach Python in the same transport frame.
-      if (!this.closed && /^(?:\\u[dD][89aAbB][\da-fA-F]{2}|[\ud800-\udbff])$/.test(this.buffer.slice(last, i))) i = last
+      if (this.state === "python" && /^(?:\\u[dD][89aAbB][\da-fA-F]{2}|[\ud800-\udbff])$/.test(this.buffer.slice(last, i))) i = last
       fragment = this.buffer.slice(0, i)
-      this.buffer = this.buffer.slice(i + Number(this.closed))
+      this.buffer = this.buffer.slice(i + Number(this.state === "closed"))
     }
-    if (this.closed && !/^\s*\}?\s*$/.test(this.buffer)) { this.invalid = true; return }
+    if (this.state === "closed" && !/^\s*\}?\s*$/.test(this.buffer)) { this.state = "invalid"; return }
     try { if (fragment) this.append(JSON.parse('"' + fragment + '"')) }
-    catch { this.invalid = true }
+    catch { this.state = "invalid" }
   }
 
   matches(input: Record<string, unknown>) {
-    return !this.invalid && this.closed && this.buffer.trim() === "}" && input.python === this.source &&
+    return this.state === "closed" && this.buffer.trim() === "}" && input.python === this.source &&
       Object.keys(input).every(key => key === "python" || key === "description" && typeof input.description === "string")
   }
 }

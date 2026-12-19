@@ -1,6 +1,8 @@
 import { overlayCommand } from "../python/ros-environment.ts"
 import path from "node:path"
 import { readFile } from "node:fs/promises"
+import { setTimeout as delay } from "node:timers/promises"
+import { observeDevices } from "./observe.ts"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { scoped } from "../scope.ts"
@@ -16,7 +18,8 @@ import type { Device } from "./profile/schema.ts"
 import { urdfSpec } from "./profile/urdf.ts"
 import type { DeviceReading } from "./reading.ts"
 
-type Pending = ReturnType<typeof Promise.withResolvers<Record<string, unknown>>>
+type Frames = (images: Record<string, string>) => Promise<void>
+type Pending = ReturnType<typeof Promise.withResolvers<Message>> & { frames?: Frames }
 type Message = Record<string, unknown>
 interface Host extends ServeProcess {
   pending: Map<string, Pending>
@@ -69,6 +72,15 @@ async function definition(directory: string, device: Device) {
   return hash.digest("hex")
 }
 
+// Camera samples use the same asynchronous RPC replies as program calls.
+// Only the observer waits for its consumer, independently of any running exec.
+async function sample(host: Host, request: Message) {
+  const frames = host.pending.get(z.string().parse(request.observer))?.frames
+  if (!frames) return { ok: false, error: "camera observation ended" }
+  await frames(z.record(z.string(), z.string()).parse(request.frames))
+  return { ok: true }
+}
+
 async function receive(host: Host & { program?: Program }) {
   try {
     for (;;) {
@@ -78,8 +90,7 @@ async function receive(host: Host & { program?: Program }) {
       if ("cell" in result) {
         const program = host.program
         if (program?.cell && program.id === result.cell) {
-          if ("frames" in result) void program.cell.receiveFrames(z.record(z.string(), z.string()).parse(result.frames))
-          else if ("interrupted" in result) program.cell.interruption.resolve(z.string().parse(result.interrupted))
+          if ("interrupted" in result) program.cell.interruption.resolve(z.string().parse(result.interrupted))
           else program.cell.line = Number(result.line)
         }
         continue
@@ -87,7 +98,8 @@ async function receive(host: Host & { program?: Program }) {
       if ("output" in result) { host.program?.output?.(String(result.output)); continue }
       if ("call" in result) {
         // Answered when it settles, so a slow call, such as a subagent, holds back no other.
-        const answer = host.program?.call(result) ?? Promise.resolve({ ok: false, error: "no program is running" })
+        const answer = result.call === "frames" ? sample(host, result)
+          : host.program?.call(result) ?? Promise.resolve({ ok: false, error: "no program is running" })
         void answer.catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : String(error) }))
           .then(response => host.proc.stdin.write(JSON.stringify({ ...response, id: result.id }) + "\n"))
         continue
@@ -106,16 +118,16 @@ async function receive(host: Host & { program?: Program }) {
   }
 }
 
-async function request(host: Host, action: string, args: Record<string, unknown>, signal?: AbortSignal, timeout = 30_000) {
+async function request(host: Host, action: string, args: Record<string, unknown>, signal?: AbortSignal, timeout = 30_000, frames?: Frames) {
   signal?.throwIfAborted()
   const id = shortID()
-  const pending = Promise.withResolvers<Record<string, unknown>>()
-  host.pending.set(id, pending)
+  const pending = Promise.withResolvers<Message>()
+  host.pending.set(id, { ...pending, frames })
   const cancel = () => {
     host.proc.stdin.write(JSON.stringify({ id: shortID(), cancel: id }) + "\n")
     pending.reject(signal?.reason ?? new NamedError("RosTimeout", `ROS ${action} timed out`))
   }
-  const timer = setTimeout(cancel, timeout)
+  const timer = timeout ? setTimeout(cancel, timeout) : undefined
   signal?.addEventListener("abort", cancel, { once: true })
   try {
     host.proc.stdin.write(JSON.stringify({ id, action, args }) + "\n")
@@ -217,6 +229,36 @@ async function sharedDomain(cwd: string) {
   const domains = new Set((await readyDevices(cwd)).map(({ device }) => device.runtime?.domain_id ?? 0))
   if (domains.size > 1) throw new NamedError("RosDomainError", "one invocation requires a shared ROS domain")
   return [...domains][0] ?? 0
+}
+
+function hasCamera(device: Device) {
+  return Object.entries(device.operations).some(([name, op]) => op.transport === "topic" &&
+    op.direction === "output" && op.type === "sensor_msgs/msg/Image" && !name.endsWith(".depth"))
+}
+
+/** One read-only subscription per agent run, outside the serialized program lane. */
+export async function observeCameras(cwd: string, frames: Frames, signal: AbortSignal) {
+  while (!signal.aborted) {
+    const changed = new AbortController()
+    const watching = AbortSignal.any([signal, changed.signal])
+    const unsubscribe = observeDevices(({ action, device }) => {
+      if ((action === "load" || action === "unload") && hasCamera(device)) changed.abort()
+    })
+    try {
+      const camera = (await readyDevices(cwd)).find(({ device }) => hasCamera(device))
+      if (camera && !watching.aborted) {
+        const host = await runtime(cwd, camera.device.runtime?.domain_id ?? 0, signal)
+        if (host) await request(host, "observe", {}, watching, 0, frames)
+      }
+      // Without loaded images, sleep until the catalog changes.
+      if (!watching.aborted) await new Promise<void>(resolve => watching.addEventListener("abort", () => resolve(), { once: true }))
+    } catch {
+      // A killed interpreter can be replaced by the next program.
+      if (!watching.aborted) await delay(1000, undefined, { signal: watching }).catch(() => {})
+    } finally {
+      unsubscribe()
+    }
+  }
 }
 
 /**

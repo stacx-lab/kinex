@@ -9,7 +9,7 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
   const signal = parent ? AbortSignal.any([parent, generation.signal]) : generation.signal
   const output = createAssistantMessageEventStream()
   const decoder = new PythonSource()
-  let active: ReturnType<DuplexSession["open"]> | undefined
+  let call: { id: string; index: number; run?: ReturnType<DuplexSession["open"]> } | undefined
   // Steering or a provider failure may arrive before the first response event.
   let partial: AssistantMessage = {
     api: model.api, provider: model.provider, model: model.id, role: "assistant",
@@ -17,8 +17,6 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
   }
-  let call: ToolCall | undefined
-  let index = -1
   const generationState = { cut, source: () => decoder.source }
   session.generation = generationState
 
@@ -30,25 +28,25 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
   function cut(fault?: string) {
     if (session.generation !== generationState) return
     detach()
-    if (!active) {
+    if (!call?.run) {
       // No exec was admitted. Discard incomplete tool calls, then let Pi deliver the steering message.
       const message: AssistantMessage = {
         ...partial, stopReason: "stop",
-        content: [{ type: "text", text: "Generation interrupted before execution." }],
+        content: [{ type: "text", text: session.visualReplan ? "Generation interrupted before execution (visual observation)." : "Generation interrupted before execution." }],
       }
       output.push({ type: "done", reason: "stop", message })
       generation.abort()
       return
     }
+    const { index, run } = call
     if (fault) {
-      active.fault = fault
-      active.cell.control("interrupt")
+      run.fault = fault
+      run.cell.control("interrupt")
     }
-    const toolCall: ToolCall = { type: "toolCall", id: active.id, name: "exec", arguments: { python: decoder.source } }
+    const toolCall: ToolCall = { type: "toolCall", id: call.id, name: "exec", arguments: { python: decoder.source } }
     const message: AssistantMessage = { ...partial, content: [...partial.content.slice(0, index), toolCall], stopReason: "toolUse" }
     output.push({ type: "toolcall_end", contentIndex: index, toolCall, partial: message })
     output.push({ type: "done", reason: "toolUse", message })
-    output.end()
     generation.abort()
   }
 
@@ -61,42 +59,40 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
       while (session.steering && !signal.aborted) await session.steering
       if (generation.signal.aborted) return
       if ("partial" in event) partial = event.partial
-      if (early && event.type === "toolcall_start") {
-        if (active) return cut("A streamed exec must be the only tool call")
+      if (event.type === "toolcall_start") {
+        if (call?.run) return cut("A streamed exec must be the only tool call")
+        // Only the first tool can stream. A second call before admission falls back to Pi.
         const block = event.partial.content[event.contentIndex]
-        if (index === -1 && block?.type === "toolCall" && block.name === "exec" && block.id &&
-          !block.thoughtSignature && !block.namespace) {
-          index = event.contentIndex
-          call = block
-        } else index = -2
+        call = early && block?.type === "toolCall" && block.name === "exec" && block.id &&
+          !block.thoughtSignature && !block.namespace ? { id: block.id, index: event.contentIndex } : undefined
+        early = false
       }
-      if (event.type === "toolcall_delta" && call && index === event.contentIndex) {
+      if (event.type === "toolcall_delta" && call?.index === event.contentIndex) {
         decoder.push(event.delta)
-        if (active && decoder.invalid) return cut("Invalid streamed arguments after execution began")
-        if (!active && !signal.aborted && !session.interrupted && decoder.ready) {
-          active = session.open(call.id, { python: decoder.source }, parent, decoder)
+        if (call.run && decoder.invalid) return cut("Invalid streamed arguments after execution began")
+        if (!call.run && !signal.aborted && !session.interrupted && decoder.ready) {
+          call.run = session.open(call.id, { python: decoder.source }, parent, decoder)
         }
       }
-      if (active && event.type === "error" && !parent?.aborted) return cut("Model stream failed during exec")
-      if (active && event.type === "done") {
-        const final = event.message.content[index]
+      if (call?.run && event.type === "error" && !parent?.aborted) return cut("Model stream failed during exec")
+      if (call?.run && event.type === "done") {
+        const final = event.message.content[call.index]
         if (event.reason === "length" || final?.type !== "toolCall" || final.name !== "exec" ||
-          final.id !== active.id || !decoder.matches(final.arguments) ||
+          final.id !== call.id || !decoder.matches(final.arguments) ||
           event.message.content.filter(block => block.type === "toolCall").length !== 1) {
           return cut("Streamed exec was truncated or its arguments changed")
         }
       }
-      if (event.type === "done" || event.type === "error") detach()
       output.push(event)
+      if (event.type === "done" || event.type === "error") return detach()
     }
     if (!generation.signal.aborted) output.end(await input.result())
   }
   void forward().catch(error => {
-    if (active) return cut(String(error))
+    if (call?.run) return cut(String(error))
     detach()
     const reason = signal.aborted ? "aborted" : "error"
     output.push({ type: "error", reason, error: { ...partial, stopReason: reason, errorMessage: String(error) } })
-    output.end()
     generation.abort()
   }).finally(detach)
   return output

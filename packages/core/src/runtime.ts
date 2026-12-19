@@ -1,5 +1,5 @@
 import { shortID } from "./util/id.ts"
-import { closeRos } from "./device/ros.ts"
+import { closeRos, observeCameras } from "./device/ros.ts"
 import path from "node:path"
 import { pythonEnvironment, initializePython, preparePython } from "./python/environment.ts"
 import { createScope, inScope, withSignal } from "./scope.ts"
@@ -123,6 +123,8 @@ export function createKinexRuntime(options: RuntimeOptions) {
       load: (name: string) => operation(() => loadSkill(directory, name)),
     },
     devices: {
+      observeCameras: (frames: (images: Record<string, string>) => Promise<void>, signal: AbortSignal) =>
+        scopedOperation(abort => observeCameras(directory, frames, abort), signal),
       operations: () => operation(async () => (await ProfileStore.listDevices(directory)).map(device => ({
         name: device.name, loaded: device.loaded, operations: device.operations,
       }))),

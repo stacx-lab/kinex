@@ -121,7 +121,6 @@ async function dialog(cwd: string, input: ExecInput, ctx: InvocationContext): Pr
   const { reply, executable } = await rosExec(cwd, {
     args: input.args, argv: input.argv, cwd, file: input.file && path.resolve(cwd, input.file),
     session: ctx.cell || (input.python && ExecCell.supports(input.python)) ? ctx.sessionID : undefined,
-    observe: ctx.cell?.onFrames ? true : undefined,
     source: ctx.cell ? undefined : input.python,
     // The library roots beyond the shipped one, nearest first, as they are for this program.
     lib: (await libRoots(cwd)).slice(0, -1).map(root => root.directory),
@@ -159,7 +158,7 @@ export async function runExec(input: ExecInput, ctx: Context): Promise<Result> {
     formatJSON({ output: `${dropped ? `(output truncated: ${dropped} characters dropped)\n` : ""}${output}`, ...outcome })
   try {
     const { result, files, interrupted, through } = await invoke(ctx.directory, input, { ...ctx, output: capture })
-    if (interrupted !== undefined) return { title: "exec (Python)", output: ("interrupted " + interrupted).trim() }
+    if (interrupted !== undefined && ctx.cell) return ctx.cell.interruptionResult(interrupted)
     // The files finish named, in its order; those that are images are attached.
     const attachments = (await Promise.all(files.map(async file => {
       const resolved = path.resolve(ctx.directory, file)

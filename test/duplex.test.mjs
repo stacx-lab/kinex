@@ -63,7 +63,7 @@ test('Pi starts Python before closing the tool JSON and joins exactly once', {ti
   assert.match(JSON.stringify(fake.requests[2].messages.at(-1)), /42/)
 })
 
-test('interrupt during unfinished tool call, preserve only location and one user message', {timeout:16000}, async t => {
+test('interrupt during unfinished tool call, preserve location, trigger and one user message', {timeout:16000}, async t => {
   const {session, fake, file} = await setup(t, async () => 'INTERRUPT_EXEC')
   const release = Promise.withResolvers()
   t.after(release.resolve)
@@ -74,7 +74,7 @@ test('interrupt during unfinished tool call, preserve only location and one user
   await work
   const messages = fake.requests[1].messages
   const result = messages.find(m => m.tool_call_id === 'live_1')
-  assert.equal(result.content, 'interrupted at line 3')
+  assert.equal(result.content, 'interrupted at line 3 (user input)')
   assert.equal(messages.filter(m => m.role === 'user' && m.content[0]?.text === 'use the plate').length, 1)
   assert.equal(messages.at(-1).role,'user')
   await assert.rejects(stat(file('old')), {code:'ENOENT'})
@@ -132,12 +132,12 @@ test('generation cut drains complete Python without sealing a partial line or su
 })
 
 test('camera interruption stops generation and excludes late tokens from the call', {timeout:16000}, async t => {
-  const ready = captureCell(t)
   const release = Promise.withResolvers()
-  const {session, fake, file} = await setup(t, async () => {
+  const {session, fake, file, runtime} = await setup(t, async () => {
     release.resolve()
     return 'INTERRUPT_EXEC'
   })
+  const ready = captureCamera(t,runtime)
   const before = 'open("running","w").close()\nawait asyncio.sleep(30)\n'
   const after = 'open("forbidden","w").close()\n'
   fake.steps.push({stream:async send => {
@@ -149,32 +149,96 @@ test('camera interruption stops generation and excludes late tokens from the cal
   }})
   const work = session.prompt('start')
   assert.ok(await exists(file('running')))
-  const cell = await ready
-  cell.onFrames({wrist:'moved'})
+  const send = await ready
+  await send({wrist:'initial'})
+  send({wrist:'moved'})
   await work
   const messages = fake.requests[1].messages
   const call = messages.find(m=>m.tool_calls)?.tool_calls[0]
   assert.equal(JSON.parse(call.function.arguments).python,before)
-  assert.equal(messages.find(m=>m.tool_call_id==='live_2').content,'interrupted at line 2')
+  assert.equal(messages.find(m=>m.tool_call_id==='live_2').content,'interrupted at line 2 (visual observation)')
   await assert.rejects(stat(file('forbidden')),{code:'ENOENT'})
 })
 
-async function captureCell(t) {
-  const {ExecCell} = await import('@kinex/core')
-  const connect = ExecCell.prototype.connect
+function captureCamera(t, runtime) {
   const ready = Promise.withResolvers()
-  t.mock.method(ExecCell.prototype,'connect',function (send) {
-    ready.resolve(this)
-    return connect.call(this,send)
+  t.mock.method(runtime.devices,'observeCameras',async (send, signal) => {
+    ready.resolve(send)
+    await new Promise(resolve => signal.addEventListener('abort',resolve,{once:true}))
   })
   return ready.promise
 }
 
+test('visual interruption while generating starts a new turn without manufacturing a tool result', {timeout:16000}, async t => {
+  const seen = []
+  const {session, fake, runtime} = await setup(t, async snapshot => {
+    seen.push(snapshot)
+    return 'INTERRUPT_GENERATION'
+  })
+  const ready = captureCamera(t,runtime)
+  const started = Promise.withResolvers()
+  fake.steps.push({stream:async (send,res) => {
+    send({role:'assistant',content:'Planning'})
+    started.resolve()
+    await new Promise(resolve => res.once('close',resolve))
+  }})
+  const work = session.prompt('pick')
+  await started.promise
+  const send = await ready
+  await send({cam:'first'})
+  await send({cam:'changed'})
+  await work
+  assert.equal(seen.length,1)
+  assert.ok(seen[0].generating && !seen[0].executing)
+  assert.equal(fake.requests.length,2)
+  const messages = fake.requests[1].messages
+  assert.match(JSON.stringify(messages.at(-1)),/Generation interrupted before execution \(visual observation\)/)
+  assert.deepEqual(messages.filter(m=>m.role==='user'),fake.requests[0].messages.filter(m=>m.role==='user'))
+  assert.ok(!session.messages.some(m => m.role === 'toolResult'))
+  assert.equal(runtime.devices.observeCameras.mock.calls.length,1)
+  assert.ok(runtime.devices.observeCameras.mock.calls[0].arguments[1].aborted)
+})
+
+test('one monitor spans execs, rejects a late interrupt and resets on the next prompt', {timeout:16000}, async t => {
+  const seen = []
+  const late = Promise.withResolvers()
+  const {session, fake, runtime, file} = await setup(t, async ({previous,current},signal) => {
+    seen.push([previous.cam,current.cam,signal])
+    if (seen.length === 1) return late.promise
+    return 'INTERRUPT_EXEC'
+  })
+  const ready = captureCamera(t,runtime)
+  fake.steps.push({tool:'exec',args:{python:'open("first","w").close()\nawait asyncio.sleep(.4)'}},
+    {tool:'exec',args:{python:'open("second","w").close()\nawait asyncio.sleep(30)'}})
+  const work = session.prompt('pick')
+  const send = await ready
+  assert.ok(await exists(file('first')))
+  await send({cam:'A'})
+  const checking = send({cam:'B'})
+  assert.ok(await exists(file('second')))
+  assert.equal(seen[0][2].aborted,false)
+  late.resolve('INTERRUPT_EXEC')
+  await checking
+  await send({cam:'C'})
+  await work
+  assert.equal(runtime.devices.observeCameras.mock.calls.length,1)
+  assert.equal(fake.requests[2].messages.at(-1).content,'interrupted at line 2 (visual observation)')
+  fake.steps.push({tool:'exec',args:{python:'open("third","w").close()\nawait asyncio.sleep(30)'}})
+  const next = session.prompt('place')
+  assert.ok(await exists(file('third')))
+  const calls = runtime.devices.observeCameras.mock.calls
+  assert.equal(calls.length,2)
+  await calls[1].arguments[0]({cam:'D'})
+  await calls[1].arguments[0]({cam:'E'})
+  await next
+  assert.deepEqual(seen.map(([a,b])=>[a,b]),[['A','B'],['B','C'],['D','E']])
+})
+
 for (const fail of [false, true]) {
   test('overlap inference with device cleanup, then ' + (fail ? 'discard on failure' : 'resume execution'), {timeout:16000}, async t => {
     const { DuplexSession } = await import('../dist/integration/duplex/session.js')
-    const {session, fake, file} = await setup(t, async () => 'INTERRUPT_EXEC')
-    const ready = captureCell(t)
+    const {session, fake, file, runtime} = await setup(t, async () => 'INTERRUPT_EXEC')
+    const ready = captureCamera(t,runtime)
     const release = Promise.withResolvers()
     const requested = Promise.withResolvers()
     const open = DuplexSession.prototype.open
@@ -190,11 +254,12 @@ for (const fail of [false, true]) {
       streaming('open("next","w").close()\n', async () => requested.resolve()))
     const work = session.prompt('start')
     try {
-      const cell = await ready
+      const send = await ready
       assert.ok(await exists(file('running')))
-      await cell.onFrames({cam:'moved'})
+      await send({cam:'initial'})
+      await send({cam:'moved'})
       await Promise.race([requested.promise,delay(3000,undefined,{ref:false})])
-      assert.equal(fake.requests[1]?.messages.at(-1).content,'interrupted at line 2')
+      assert.equal(fake.requests[1]?.messages.at(-1).content,'interrupted at line 2 (visual observation)')
       await delay(50)
       await assert.rejects(stat(file('next')), {code:'ENOENT'})
     } finally {
@@ -211,63 +276,69 @@ for (const fail of [false, true]) {
 test('camera checks do not freeze, overlap, leak into history or apply to a later line', {timeout:16000}, async t => {
   const seen = []
   const late = Promise.withResolvers()
-  const {session, fake, file} = await setup(t, async snapshot => {
+  const {session, fake, file, runtime} = await setup(t, async snapshot => {
     seen.push(snapshot)
     if (seen.length===1) return late.promise
     return 'INTERRUPT_EXEC'
   })
-  const ready = captureCell(t)
+  const ready = captureCamera(t,runtime)
   fake.steps.push({tool:'exec',args:{python:'open("running","w").close()\nawait asyncio.sleep(.4)\nopen("next","w").close()\nawait asyncio.sleep(30)'}})
-  const work = session.prompt('start')
-  const cell = await ready
+  const task = 'pick the bowl' + ' '.repeat(2300) + 'use the new plate'
+  const work = session.prompt(task)
+  const send = await ready
   assert.ok(await exists(file('running')))
-  cell.onFrames({wrist:'one'})
-  cell.onFrames({wrist:'skipped'})
+  await send({wrist:'initial'})
+  send({wrist:'one'})
+  send({wrist:'skipped'})
   assert.ok(await exists(file('next')))
   late.resolve('INTERRUPT_EXEC')
   await delay(50)
-  cell.onFrames({wrist:'two'})
+  send({wrist:'two'})
   await work
   assert.equal(seen.length,2)
+  assert.equal(seen[1].task.length,2000)
+  assert.ok(seen[1].task.startsWith('pick the bowl'))
+  assert.ok(seen[1].task.endsWith('use the new plate'))
   assert.equal(seen[1].previous.wrist,'one')
   assert.equal(seen[1].current.wrist,'two')
   assert.ok(!seen[1].generating && seen[1].executing)
   const messages = fake.requests[1].messages
   assert.deepEqual(messages.filter(m=>m.role==='user'), fake.requests[0].messages.filter(m=>m.role==='user'))
-  assert.equal(messages.at(-1).content,'interrupted at line 4')
+  assert.equal(messages.at(-1).content,'interrupted at line 4 (visual observation)')
 })
 
-test('a failed camera comparison keeps the reference until a confirmed continue', {timeout:16000}, async t => {
+test('each submitted frame becomes the reference even after a failed comparison', {timeout:16000}, async t => {
   const pairs = []
-  const {session, fake, file} = await setup(t, async ({previous, current}) => {
+  const {session, fake, file, runtime} = await setup(t, async ({previous, current}) => {
     pairs.push([previous?.cam, current.cam])
     if (current.cam === 2) throw new Error('camera judge unavailable')
     return current.cam === 4 ? 'INTERRUPT_EXEC' : 'CONTINUE'
   })
-  const ready = captureCell(t)
+  const ready = captureCamera(t,runtime)
   fake.steps.push({tool:'exec',args:{python:'open("running","w").close()\nawait asyncio.sleep(30)'}})
   const work = session.prompt('start')
-  const cell = await ready
+  const send = await ready
   assert.ok(await exists(file('running')))
-  for (const cam of [1,2,3,4]) await cell.onFrames({cam})
+  for (const cam of [1,2,3,4]) await send({cam})
   await work
-  assert.deepEqual(pairs, [[undefined,1],[1,2],[1,3],[3,4]])
+  assert.deepEqual(pairs, [[1,2],[2,3],[3,4]])
 })
 
 test('user input supersedes a camera decision and can keep both streams running', {timeout:16000}, async t => {
   const late = Promise.withResolvers()
   const started = Promise.withResolvers()
-  const {session, fake, file} = await setup(t, async snapshot => {
+  const {session, fake, file, runtime} = await setup(t, async snapshot => {
     if (!snapshot.user) { started.resolve(); return late.promise }
     late.resolve('INTERRUPT_EXEC')
     return 'CONTINUE'
   })
-  const ready = captureCell(t)
+  const ready = captureCamera(t,runtime)
   fake.steps.push(streaming('open("running","w").close()\nawait asyncio.sleep(.4)\n42\n', () => delay(900)))
   const work = session.prompt('pick')
-  const cell = await ready
+  const send = await ready
   assert.ok(await exists(file('running')))
-  cell.onFrames({wrist:'one'})
+  await send({wrist:'initial'})
+  send({wrist:'one'})
   await started.promise
   await session.prompt('keep going',{streamingBehavior:'steer'})
   await work
@@ -306,17 +377,17 @@ test('a regular Pi vision model judges frames without tools or main-model histor
   t.after(()=>app.dispose())
   await seed(app.owner.runtime)
   await bind(app)
-  const ready = captureCell(t)
+  const ready = captureCamera(t,app.owner.runtime)
   fake.steps.push({tool:'exec',args:{python:'open("active","w").close()\nawait asyncio.sleep(30)'}},
     {text:'0'}, {text:'2'})
   const work = app.host.session.prompt('pick the bowl')
-  const cell = await ready
+  const send = await ready
   assert.ok(await exists(path.join(cwd,'active')))
-  cell.onFrames({cam:'YQ=='})
+  send({cam:'YQ=='})
   await delay(30)
   assert.equal(fake.requests.length,1)
   for (let i=0;i<120 && fake.requests.length<3;i++) {
-    cell.onFrames({cam:fake.requests.length===1 ? 'Yg==' : 'Yw=='})
+    send({cam:fake.requests.length===1 ? 'Yg==' : 'Yw=='})
     await delay(30)
   }
   await work
@@ -326,9 +397,15 @@ test('a regular Pi vision model judges frames without tools or main-model histor
   assert.deepEqual(req.messages.map(m=>m.role),['system','user'])
   assert.doesNotMatch(req.messages[0].content,/INTERRUPT_GENERATION/)
   assert.match(req.messages[0].content,/2 INTERRUPT_EXEC/)
+  for (const part of ['change','effect','camera-judge']) {
+    const {default: instruction} = await import(`../dist/integration/duplex/${part}.txt.js`)
+    assert.ok(req.messages[0].content.includes(instruction.trim()))
+  }
+  assert.doesNotMatch(req.messages[0].content,/pick the bowl/)
+  assert.match(req.messages[1].content[0].text,/^Task: pick the bowl\n/)
   assert.deepEqual(req.messages[1].content.filter(c=>c.type==='image_url').map(c=>c.image_url.url),
     ['data:image/jpeg;base64,Yg==','data:image/jpeg;base64,Yw=='])
-  assert.equal(fake.requests[3].messages.at(-1).content,'interrupted at line 2')
+  assert.equal(fake.requests[3].messages.at(-1).content,'interrupted at line 2 (visual observation)')
   assert.doesNotMatch(JSON.stringify(fake.requests[3]),/base64,Y[Qgw]==/)
 })
 
@@ -344,6 +421,8 @@ test('regular judge handles user input without cameras and rejects unavailable o
   t.after(()=>judge.dispose())
   const state = {task:'pick',source:'',generating:true,executing:true,user:'change destination'}
   const signal = AbortSignal.timeout(5000)
+  assert.equal(await judge({...state,user:undefined,previous:{cam:'old'},current:{wrist:'new'}},signal),'CONTINUE')
+  assert.equal(fake.requests.length,0)
   fake.steps.push({text:'1'}, {text:'0 0'}, {text:'2'})
   assert.equal(await judge(state,signal),'INTERRUPT_GENERATION')
   assert.equal(await judge(state,signal),'INTERRUPT_EXEC')
@@ -351,37 +430,67 @@ test('regular judge handles user input without cameras and rejects unavailable o
   assert.deepEqual(usage,['duplex','duplex','duplex'])
 })
 
-test('Luna asks one question with the available actions and labeled camera pairs', async t => {
+test('Luna pairs matching cameras, checks changes and evaluates only pending actions', async t => {
   const { luna } = await import('../dist/integration/duplex/decision.js')
   const key = process.env.OPENAI_API_KEY
   t.after(() => { if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key })
   process.env.OPENAI_API_KEY = 'fake'
   const bodies = []
-  const answer = {name:'interruption',type:'choice',choice:'INTERRUPT_GENERATION',confidence:.95}
+  const change = {type:'predicate',name:'change',probability:.95}
+  const effect = {type:'choice',name:'effect',choice:'invalid'}
+  let answers = [effect,change]
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     assert.equal(url, 'https://api.openai.com/v1/decisions')
     bodies.push(JSON.parse(opts.body))
-    return Response.json({answers:[answer]})
+    return Response.json({answers})
   })
-  const snapshot = {task:'pick',source:'await grip()',line:1,generating:true,executing:true,
-    previous:{cam:'prev'},current:{cam:'now',wrist:'hand'}}
-  const signal = AbortSignal.timeout(500)
-  assert.equal(await luna(snapshot,signal), 'INTERRUPT_GENERATION')
-  answer.choice = 'INTERRUPT_EXEC'
-  assert.equal(await luna({...snapshot,generating:false},signal), 'INTERRUPT_EXEC')
-  assert.equal(await luna({...snapshot,executing:false,user:'change'},signal), 'INTERRUPT_GENERATION')
+  const snapshot = {task:'pick',source:'done()\nawait grip()\nawait place()',line:2,generating:true,executing:true,
+    previous:{cam:'prev',wrist:'old'},current:{cam:'now',wrist:'hand',newCamera:'new'}}
+  const check = args=>luna({...snapshot,...args},AbortSignal.timeout(500))
+  assert.equal(await check({previous:undefined}),'CONTINUE')
+  assert.equal(await check({current:{another:'img'}}),'CONTINUE')
+  assert.equal(bodies.length,0)
+  assert.equal(await check(), 'INTERRUPT_EXEC')
+  assert.equal(bodies.length,1)
+  assert.ok(bodies[0].questions[1].choices.every(c => !('decision' in c)))
   assert.equal(bodies[0].model,'gpt-6-luna')
-  assert.deepEqual(bodies.map(b=>b.questions.map(q=>q.choices.map(c=>c.value))),[
-    [['CONTINUE','INTERRUPT_GENERATION','INTERRUPT_EXEC']],
-    [['CONTINUE','INTERRUPT_EXEC']],
-    [['CONTINUE','INTERRUPT_GENERATION']],
-  ])
-  answer.confidence = .5
-  assert.equal(await luna(snapshot,signal), undefined)
-  answer.choice = 'CONTINUE'
-  assert.equal(await luna({...snapshot,user:'change'},signal), 'INTERRUPT_EXEC')
-  assert.deepEqual(bodies[0].input[0].content.slice(1).map(c=>c.text??c.image_url),[
-    'Previous cam','data:image/jpeg;base64,prev','Current cam','data:image/jpeg;base64,now','Current wrist','data:image/jpeg;base64,hand'])
+  assert.deepEqual(bodies[0].questions.map(q=>q.type),['predicate','choice'])
+  const [state,...views]=bodies[0].input[0].content
+  assert.doesNotMatch(state.text,/done\(\)/)
+  assert.match(state.text,/await grip\(\)\nawait place\(\)/)
+  assert.deepEqual(views.map(c=>c.text??c.image_url),[
+    'BEFORE cam','data:image/jpeg;base64,prev','AFTER cam','data:image/jpeg;base64,now',
+    'BEFORE wrist','data:image/jpeg;base64,old','AFTER wrist','data:image/jpeg;base64,hand'])
+  const prefix = 'x = 0\n'.repeat(900)
+  await check({source:prefix+'await pickup()\n'+'pass\n'.repeat(23)+'outside()',line:901})
+  const excerpt = bodies.at(-1).input[0].content[0].text
+  assert.match(excerpt,/await pickup/)
+  assert.doesNotMatch(excerpt,/x = 0|outside/)
+  await check({task:'Monitor the temperature',source:'await collect_samples()',line:1})
+  const monitor = bodies.at(-1)
+  assert.deepEqual(monitor.questions,bodies[0].questions)
+  assert.equal(monitor.input[0].content[0].text,'Task: Monitor the temperature\nActive and pending Python:\nawait collect_samples()')
+  change.probability=.74
+  assert.equal(await check(),'CONTINUE')
+  change.probability=.75
+  for (effect.choice of ['unrelated','handled']) assert.equal(await check(),'CONTINUE')
+  effect.choice='replan'
+  assert.equal(await check(),'INTERRUPT_GENERATION')
+  assert.equal(await check({executing:false,source:'',line:undefined}),'INTERRUPT_GENERATION')
+  assert.doesNotMatch(JSON.stringify(bodies.at(-1).questions),/"value":"invalid"/)
+  assert.match(bodies.at(-1).input[0].content[0].text,/No active execution/)
+  assert.equal(await check({generating:false}),undefined)
+  assert.ok(!bodies.at(-1).questions[1].choices.some(c=>c.value==='replan'))
+  answers=[change]
+  assert.equal(await check(),undefined)
+  answers=[effect]
+  assert.equal(await check(),undefined)
+  answers=[{name:'interruption',type:'choice',choice:'INTERRUPT_GENERATION',confidence:.95}]
+  assert.equal(await check({user:'change',executing:false}),'INTERRUPT_GENERATION')
+  assert.deepEqual(bodies.at(-1).questions.map(q=>q.choices.map(c=>c.value)),[['CONTINUE','INTERRUPT_GENERATION']])
+  assert.ok(bodies.at(-1).questions[0].choices.every(c => !('code' in c)))
+  answers[0].confidence=.5
+  assert.equal(await check({user:'change'}),'INTERRUPT_EXEC')
 })
 
 test('a stop reaches an independent device host while the program is blocked', {timeout:16000}, async t => {
@@ -440,7 +549,7 @@ test('Responses API preserves the interrupted call ID and the received prefix', 
   assert.equal(JSON.parse(call.arguments).python,python)
   const result = input.find(item=>item.type==='function_call_output')
   assert.equal(result.call_id,call.call_id)
-  assert.equal(result.output,'interrupted at line 2')
+  assert.equal(result.output,'interrupted at line 2 (user input)')
 })
 
 test('a stop before the first tool call aborts generation without a synthetic exec', {timeout:16000}, async t => {

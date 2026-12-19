@@ -1,5 +1,5 @@
 import type { AgentSession, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import { ExecCell, type Result } from "@kinex/core"
+import { ExecCell, type KinexRuntime, type Result } from "@kinex/core"
 import { abortable } from "@kinex/core/util/abort"
 import type { KinexCapabilities } from "@kinex/core/integration"
 import type { Interaction } from "../interaction.ts"
@@ -10,12 +10,14 @@ interface Run {
   id: string
   cell: ExecCell
   result: Promise<Result>
-  frames?: Snapshot["current"]
-  previous?: Snapshot["previous"]
-  confirmed?: boolean
   done?: boolean
   fault?: string
   stopping?: Promise<Result>
+}
+
+// Keep the original goal and recent corrections within the judge's task budget.
+function taskExcerpt(text: string) {
+  return text.length <= 2000 ? text : text.slice(0, 900) + "\n...\n" + text.slice(-1095)
 }
 
 export function stopRequested(text: string) {
@@ -28,20 +30,25 @@ export class DuplexSession {
   private task = ""
   private paused = false
   private revoked = false
+  private monitor?: { stop: AbortController; done: Promise<void> }
+  private frames?: Snapshot["current"]
+  private previous?: Snapshot["previous"]
+  private replan = false
   private current?: Run
   private draining?: Promise<Result>
   private decision?: AbortController
   generation?: { cut: () => void; source: () => string }
   steering?: Promise<void>
 
-  constructor(private tools: KinexCapabilities["tools"], private interaction: Interaction, private judge: Judge = luna) {}
+  constructor(private tools: KinexCapabilities["tools"], private devices: KinexRuntime["devices"],
+    private interaction: Interaction, private judge: Judge = luna) {}
 
   start(ctx: ExtensionContext) {
     this.ctx = ctx
   }
 
   prompt(text: string) {
-    this.task = text
+    this.task = taskExcerpt(text)
     this.paused = false
   }
 
@@ -50,7 +57,7 @@ export class DuplexSession {
     const finish = agent.finishTurn
     agent.finishTurn = async (turn, signal) => {
       const outcome = await finish?.(turn, signal)
-      if (!this.paused) return outcome || undefined
+      if (!this.paused) return outcome || (this.replan ? { action: "continue" } : undefined)
       // Pi normally restarts a settled loop to drain steering. Preserve paused input
       // in the transcript without triggering any request until the user resumes.
       const queued = session.clearQueue()
@@ -71,12 +78,31 @@ export class DuplexSession {
   }
 
   beginTurn() {
+    this.replan = false
     this.revoked = false
-    this.decision?.abort()
-    this.decision = undefined
     this.steering = undefined
+    if (this.monitor || !this.ctx || !this.interaction.preapproved(this.ctx, "python_tool")) return
+    if (this.judge === luna && !process.env.OPENAI_API_KEY) return
+    const stop = new AbortController()
+    const done = this.devices.observeCameras(async frames => {
+      if (stop.signal.aborted || this.paused || this.decision) return
+      const previous = this.frames
+      // Seed each camera once. While idle keep the last submitted reference.
+      if (previous && !this.generation && !this.executing) return
+      this.frames = { ...previous, ...frames }
+      if (!previous || !Object.keys(frames).some(name => name in previous)) return
+      this.previous = previous
+      await this.decide(undefined, frames)
+    }, stop.signal)
+    this.monitor = { stop, done }
   }
 
+  private get executing() {
+    const run = this.current
+    return !!run && !run.done && !run.cell.interrupted
+  }
+
+  get visualReplan() { return this.replan }
   get interrupted() { return this.revoked }
   get running() { return !!this.current }
 
@@ -91,16 +117,6 @@ export class DuplexSession {
     }))
     const run: Run = { id, cell, result }
     this.current = run
-    if (this.judge !== luna || process.env.OPENAI_API_KEY) {
-      cell.onFrames = frames => {
-        if (run !== this.current || run.done || cell.interrupted || this.decision) return
-        // A missed comparison must not erase the only pre-change sample.
-        if (!run.previous || run.confirmed) run.previous = run.frames
-        run.confirmed = false
-        run.frames = frames
-        return this.decide()
-      }
-    }
     // finish() and errors can end Python before the model closes the tool call.
     const settled = () => {
       run.done = true
@@ -121,9 +137,10 @@ export class DuplexSession {
       }
       run.cell.seal()
       const outcome = await Promise.race([run.result, run.cell.interruption.promise])
+      // The host reports the stop location before it finishes device cleanup.
       if (typeof outcome === "string" && this.revoked && !run.stopping && !run.fault && !signal?.aborted) {
         this.draining = run.result
-        return { title: "exec (Python)", output: "interrupted " + outcome }
+        return run.cell.interruptionResult(outcome)
       }
       const result = await run.result
       const stopped = await run.stopping
@@ -131,8 +148,6 @@ export class DuplexSession {
       if (run.fault) return { title: "exec (Python)", isError: true, output: run.fault }
       return result
     } finally {
-      this.decision?.abort()
-      this.decision = undefined
       this.current = undefined
     }
   }
@@ -148,38 +163,43 @@ export class DuplexSession {
     void work.finally(() => { if (this.steering === work) this.steering = undefined })
   }
 
-  private async decide(user?: string) {
-    const run = this.current
-    const generation = this.generation
-    const cell = run?.cell
-    const executing = !!run && !run.done && !run.cell.interrupted
-    const task = this.task
-    if (user !== undefined) this.task = (task + "\n" + user).slice(-2000)
+  private async decide(user?: string, frames = this.frames) {
+    const { current: run, generation, executing, task } = this
+    const visual = user === undefined
+    if (!visual) this.task = taskExcerpt(task + "\n" + user)
     if (!executing && !generation) return
-    if (user !== undefined && executing) cell?.control("freeze")
+
+    const cell = run?.cell
+    if (!visual && executing) cell?.control("freeze")
     this.decision?.abort()
     const decision = this.decision = new AbortController()
     const signal = AbortSignal.any([decision.signal, AbortSignal.timeout(2000)])
     const line = cell?.line
-    const source = cell?.source ?? generation?.source() ?? ""
+    let source = cell?.source ?? generation?.source() ?? ""
+    if (!visual && source.length > 4000) {
+      source = source.split("\n", (line ?? 0) + 10).join("\n").slice(-3000) + "\n...\n" + source.slice(-1000)
+    }
     const snapshot: Snapshot = {
-      task: task.slice(-2000), source: source.length <= 4000 ? source :
-        source.split("\n", (line ?? 0) + 10).join("\n").slice(-3000) + "\n...\n" + source.slice(-1000), line,
-      generating: !!generation, executing, user, previous: run?.previous, current: run?.frames,
+      task, source, line, generating: !!generation, executing, user, previous: this.previous, current: frames,
     }
     const response = Promise.resolve().then(() => this.judge(snapshot, signal))
     const choice = await abortable(response, signal).catch(() => fallback(snapshot))
-    if (decision.signal.aborted || this.decision !== decision) return
+    if (this.decision !== decision) return
     this.decision = undefined
-    if (run !== this.current || (user === undefined && (run?.done || line !== cell?.line))) return
+    if (decision.signal.aborted || run !== this.current) return
+    if (visual && (run?.done || line !== cell?.line)) return
 
-    if (user === undefined && run) run.confirmed = choice === "CONTINUE"
-    if (choice === "INTERRUPT_EXEC" && run) return this.interrupt(run)
+    if (choice === "INTERRUPT_EXEC" && run) {
+      run.cell.interruptionReason = visual ? "visual observation" : "user input"
+      return this.interrupt(run)
+    }
     if (choice === "INTERRUPT_GENERATION" && generation && this.generation === generation) {
       cell?.seal(true)
+      // With no admitted tool or steering message Pi needs an explicit next turn.
+      this.replan = visual && !run
       generation.cut()
     }
-    if (user !== undefined) cell?.control("continue")
+    if (!visual) cell?.control("continue")
   }
 
   private interrupt(run: Run) {
@@ -213,7 +233,13 @@ export class DuplexSession {
   }
 
   async cleanup() {
+    const monitor = this.monitor
+    this.monitor = undefined
+    monitor?.stop.abort()
+    this.frames = this.previous = undefined
     this.decision?.abort()
+    this.decision = undefined
+    await monitor?.done
     const run = this.current
     if (run) {
       this.interrupt(run)

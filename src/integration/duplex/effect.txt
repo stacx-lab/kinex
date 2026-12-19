@@ -1,0 +1,1 @@
+Is the change relevant to the task? Check whether it affects a condition needed by the active or pending code. A change alone does not invalidate a plan.

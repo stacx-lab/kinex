@@ -88,27 +88,23 @@ class Cell:
         self.lock = threading.Lock()
         self.parts = []
         self.mode = "continue"
-        self.sealed = self.truncated = False
+        self.end = None
         self.closed = False
         self.loop = self.task = None
-        self.current = None
+        self.current = self.reported = None
         self.last = 0
         self.changed = asyncio.Event()
-        self.sample = asyncio.Event()
         self.ticks = 0
 
     def feed(self, command, text=""):
         # Called on the runtime thread, even when the program's loop is busy.
-        if command == "sample":
-            self.sample.set()
-            return
         with self.lock:
             if command in ("append", "seal", "truncate"):
-                if self.sealed:
+                if self.end:
                     return
                 self.parts.append(text)
-                self.sealed = command != "append"
-                self.truncated = command == "truncate"
+                if command != "append":
+                    self.end = command
             elif self.mode != "interrupt":
                 self.mode = command
             if self.loop and not self.loop.is_closed():
@@ -140,20 +136,20 @@ class Cell:
             return
         if not enter:
             self.last, self.current = end, None
+            return await self.ready()
+        self.ticks += 1
+        if self.ticks % 128 == 0:
+            await asyncio.sleep(0)
         await self.ready()
-        if enter:
-            self.ticks += 1
-            if self.ticks % 128 == 0:
-                await asyncio.sleep(0)
-                await self.ready()
-            self.current = start, end
-            if self.ticks == 1 or self.reported != self.current:
-                self.reported = self.current
-                kinex._emit({"cell": self.id, "line": start})
+        self.current = start, end
+        if self.reported != self.current:
+            self.reported = self.current
+            kinex._emit({"cell": self.id, "line": start})
 
     async def blocks(self, filename, source):
         # Complete calls compile once. Only a stream needs lookahead and checkpoints.
         if source is not None:
+            await self.ready()
             linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
             yield ast.parse(source, filename)
             return
@@ -162,14 +158,14 @@ class Cell:
         while True:
             await self.ready()
             with self.lock:
-                parts, self.parts, sealed = self.parts, [], self.sealed
+                parts, self.parts, end = self.parts, [], self.end
             if parts:
                 text = "".join(parts)
                 lines.extend(text.splitlines(True))
                 pending += text
-            length = boundary(pending, sealed and not self.truncated)
+            length = boundary(pending, end == "seal")
             if not length:
-                if sealed:
+                if end:
                     return
                 await self.changed.wait()
                 continue
@@ -193,7 +189,6 @@ class Cell:
             names["__kinex_checkpoint__"] = self.checkpoint
         value = None
         try:
-            await self.ready()
             async for tree in self.blocks(filename, source):
                 if not tree.body:
                     continue

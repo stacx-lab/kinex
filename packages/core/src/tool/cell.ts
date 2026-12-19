@@ -1,8 +1,5 @@
-import { create } from "../util/log.ts"
-
-const log = create("cell")
 type Command = "freeze" | "continue" | "interrupt"
-type Send = (command: Command | "append" | "seal" | "truncate" | "sample", text?: string) => void
+type Send = (command: Command | "append" | "seal" | "truncate", text?: string) => void
 
 /** A streamed invocation keeps one copy of its accepted prefix for dispatch and history. */
 export class ExecCell {
@@ -12,8 +9,8 @@ export class ExecCell {
   private end?: "seal" | "truncate"
   private mode: Command = "continue"
   readonly interruption = Promise.withResolvers<string>()
+  interruptionReason?: string
   line?: number
-  onFrames?: (frames: Record<string, string>) => void | Promise<void>
 
   // A legacy script that starts its own event loop must run outside the cell loop.
   static supports(source: string) {
@@ -22,6 +19,12 @@ export class ExecCell {
 
   get source() { return this.prefix }
   get interrupted() { return this.mode === "interrupt" }
+
+  interruptionResult(location: string) {
+    const reason = this.interruptionReason
+    const output = ["interrupted", location, reason && `(${reason})`].filter(Boolean).join(" ")
+    return { title: "exec (Python)", output }
+  }
 
   append(text: string) {
     if (this.end || this.interrupted || !text) return
@@ -45,17 +48,6 @@ export class ExecCell {
     const end = this.end === "seal" ? this.prefix.length : this.prefix.lastIndexOf("\n") + 1
     if (end > this.sent || this.end) this.send(this.end ?? "append", this.prefix.slice(this.sent, end))
     this.sent = end
-  }
-
-  // Only the camera producer waits for the consumer. Progress and cancellation stay live.
-  async receiveFrames(frames: Record<string, string>) {
-    const send = this.send
-    try {
-      await this.onFrames?.(frames)
-    } catch (error) {
-      log.warn("camera check failed", { error: String(error) })
-    }
-    if (!this.interrupted && send === this.send) send?.("sample")
   }
 
   control(command: Command) {

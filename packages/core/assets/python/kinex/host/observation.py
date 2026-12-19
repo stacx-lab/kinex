@@ -4,7 +4,7 @@ import asyncio
 import base64
 import io
 
-from kinex import _emit
+from kinex import _call
 from kinex.communication import Scope
 
 
@@ -27,7 +27,7 @@ def encode(messages):
     return frames
 
 
-async def observe(cell, bridge, catalog):
+async def observe(identifier, bridge, catalog):
     topics = {name: spec for name, spec in catalog.items()
               if spec["transport"] == "topic" and spec["direction"] == "output"
               and spec["type"] == "sensor_msgs/msg/Image" and not name.endswith(".depth")}
@@ -35,16 +35,16 @@ async def observe(cell, bridge, catalog):
         return
     async with Scope(bridge) as scope:
         streams = {name: scope.subscribe(spec, depth=1) for name, spec in topics.items()}
-        loop = asyncio.get_running_loop()
-        tick = loop.time()
+        # A single wake-up for any camera. Depth-one queues retain only the
+        # latest frames while the consumer is deciding, including across execs.
+        fresh = asyncio.Event()
+        for stream in streams.values():
+            stream.event = fresh
         while True:
-            tick = max(tick + .5, loop.time())
-            await asyncio.sleep(tick - loop.time())
-            # Drain only our depth-one buffers. A silent camera never holds up another.
+            if not any(stream.buffer for stream in streams.values()):
+                await fresh.wait()
+            fresh.clear()
             messages = {name: stream.buffer.pop() for name, stream in streams.items() if stream.buffer}
-            if messages:
-                frames = await asyncio.to_thread(encode, messages)
-                if frames:
-                    cell.sample.clear()
-                    _emit({"cell": cell.id, "frames": frames})
-                    await cell.sample.wait()
+            frames = await asyncio.to_thread(encode, messages)
+            if frames:
+                await _call({"call": "frames", "observer": identifier, "frames": frames})

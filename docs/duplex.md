@@ -45,6 +45,22 @@ A user message during generation or inline execution takes priority over any
 camera check. Kinex holds new output and freezes new Python statements and
 device sends while deciding. Already issued commands follow device semantics.
 Camera checks run in the background and never freeze execution while waiting.
+Camera checks pair each view with the previous image from the same camera.
+The built-in judges see the task (up to 500 characters from its beginning
+and end) and up to 24 lines or 1,450 characters of Python starting at the
+active line. Both visual backends use the same task-independent questions.
+The task and program are input data. Duplex supplies no task procedures,
+expected disturbances, coordinates or recovery functions.
+
+For visual checks the Decisions backend asks both questions in one request.
+First it checks for an environmental change beyond camera or robot motion.
+Then it checks whether conditions required by the remaining work still hold.
+A change probability of at least 0.75 and an invalid running or queued action
+interrupt execution.
+Expected, irrelevant or already handled changes keep the program running.
+A change affecting only the unfinished plan can stop generation alone.
+The model judges visual changes from paired images. There is no required
+camera layout or pixel mask.
 
 The judge makes one choice from the actions available at the time. A custom
 `judge` returns the same string values.
@@ -59,15 +75,19 @@ For example, when the user changes the destination, stop generation alone
 if the submitted code contains only the grasp. If the old placement is
 already queued, choose `INTERRUPT_EXEC` to cancel it.
 
-Before an exec starts, a generation cut produces no tool call. Once Python
+Before an exec starts, a generation cut produces no tool call. A visual cut
+records `Generation interrupted before execution (visual observation).` and
+starts another turn so the main model can check the scene. Once Python
 has started, Pi keeps one call and its original ID. When only generation is
 cut, the normal Python result also includes `"generation": "interrupted"`
 and `executedThroughLine` (one-based, 0 if none). An unfinished suite stays
 unexecuted even if it would compile at EOF. Python errors remain visible.
 
-When execution is interrupted, its result contains only the location, such
-as `interrupted at line 3` or `interrupted after line 2`. A stuck runtime
-can be discarded after one second, returning just `interrupted`. A returned
+A judge interruption reports the location and trigger, for example
+`interrupted at line 3 (visual observation)` or `interrupted after line 2 (user input)`.
+The trigger identifies the input to the judge. It does not explain what changed.
+After an interruption, verify what happened before resuming.
+A stuck runtime can be discarded after one second, leaving no location to report. A returned
 statement does not establish physical completion. The next call can inspect
 fresh feedback. Pi delivers user corrections separately. Neither camera
 images from the monitor nor judge answers enter the main model's history.
@@ -84,31 +104,37 @@ and waits for the next user prompt. Device stop failures remain visible.
 
 ## Camera checks and data sharing
 
-Both backends send task and code excerpts, execution progress, the new
-user message when present and available camera images to the judge's provider.
+Both backends send task and code excerpts and available camera images to
+the judge's provider. User checks also include the new message, current
+execution line when available and generation and execution status.
 The judge may use a different provider from the main model.
 
-During an approved inline exec, the host samples loaded output image topics
-at most twice per second using its own depth-one ROS subscriptions. After a slow
-check, the host reads the latest frames as soon as the judge is ready. It
-skips encoding and sending frames while the camera check runs. It includes new
-`rgb8`, `bgr8` and `mono8` images, labeled by device and operation, as JPEGs
-up to 512 pixels on each side. The judge can compare the current sample with
-the first sample or the last one confirmed by a `CONTINUE` decision.
-A failed check or a change of execution line while waiting invalidates the
-decision and preserves that reference for the next comparison. The monitor
-writes no recordings and never advances a simulator. Without fresh frames
-it sends no camera request.
+When Python is preapproved, the host watches loaded output image topics
+for the duration of the agent run. The monitor spans turns and inline execs.
+It starts on the first eligible turn, follows camera loads and unloads, and
+drops its images when the run ends. It never records or advances a simulator.
+
+Each camera seeds its own reference. During generation or inline execution
+the judge compares each fresh view with the last image submitted for that
+camera, even if the last check failed or its result arrived too late.
+Images are JPEGs up to 512 pixels on each side, from `rgb8`, `bgr8` or
+`mono8` topics. Each view is labeled by device and operation.
+
+Only one visual check runs at a time. While it runs, depth-one ROS subscriptions
+keep the latest images. As soon as the check returns, the host samples again
+if fresh frames are available, otherwise it waits for a new frame. There is
+no fixed interval. Faster judges can increase provider usage and cost.
+No checks are sent while waiting for a new user prompt.
 
 The default monitor stays off without an API key. A missing key, provider
 error, two-second timeout or invalid response stops all active generation and
 inline execution for a user correction. A failed camera check leaves both
-running. The Decisions backend also rejects confidence below 0.8. A newer
-user message supersedes the previous decision.
+running. For user corrections the Decisions backend rejects choice
+confidence below 0.8. A newer user message supersedes the previous decision.
 
-Checks start at least 500 ms apart. Inference may take longer. A change can
-be missed if the statement ends before the response arrives or if a request
-times out.
+A late visual result cannot interrupt a different exec, line or generation.
+A short action may finish before a response arrives. A timeout or a discarded
+result can therefore leave a change unhandled.
 
 ## Verification
 

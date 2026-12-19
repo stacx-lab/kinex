@@ -16,20 +16,25 @@ async def close_grip():
     await grip.topic("target").publish({"data":0.})
     await world.wait(1.5)
 await close_grip()
-await asyncio.sleep(15)
+await world.wait(5)
 await grip.topic("target").publish({"data":.04})
 await world.wait(1.5)
 `
   cell.append(python)
   const cameras = new Set()
-  cell.onFrames = frames => {
+  let samples = 0
+  const stop = new AbortController()
+  const monitor = runtime.devices.observeCameras(async frames => {
+    samples++
     for (const [name, data] of Object.entries(frames)) {
       if (Buffer.from(data,'base64').readUInt16BE(0) === 0xffd8) cameras.add(name)
     }
-    if (cell.line === 6 && cameras.size >= 2) cell.control('interrupt')
-  }
+    if (cell.line === 6 && samples >= 3 && cameras.size >= 2) cell.control('interrupt')
+  },stop.signal)
   cell.seal()
   assert.equal((await exec(python,cell)).output,'interrupted at line 6')
+  stop.abort()
+  await monitor
   assert.deepEqual([...cameras].sort(),['camera_agentview.image','camera_wrist.image'])
   // An ordinary call can read session names and return fresh feedback without a wrapper.
   const result = await exec(`assert callable(close_grip)
