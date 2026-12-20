@@ -159,7 +159,9 @@ both ordinary and Duplex modes. A standalone client outside exec enters
 its scope the active one for the library functions it calls; `io.device(name)` and
 `io.world` are its devices and its world.
 
-`device(name)` is a loaded device, reached through the operations its profile declares:
+`device(name)` is a loaded device, reached through the operations its profile declares. It
+and its operations use the scope of the call that uses them, so one kept in an inline name
+works in later calls, where a kept topic subscribes again when it is read:
 
 | Operation | In a program |
 | --- | --- |

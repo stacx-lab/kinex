@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createKinexRuntime, ExecCell } from '../dist/index.js'
-import { protocolFramePython } from './fixtures/protocol.mjs'
+import { protocolDevice, protocolFramePython } from './fixtures/protocol.mjs'
 import { useUv } from './fixtures/python.mjs'
 
 async function setup(t) {
@@ -35,7 +35,7 @@ async function setup(t) {
     }
     assert.fail('expected cell progress')
   }
-  return {start, run, file, wait}
+  return {start, run, file, wait, runtime, directory}
 }
 
 test('a camera observer without devices starts no Python and ends on disposal', async t => {
@@ -63,6 +63,15 @@ test('exec executes a prefix before seal and retains real Python names across ce
   assert.equal(JSON.parse(reply.output).result, 12)
   assert.equal(await run('finish(await double(value))'), 24)
   assert.equal(await run('finish("value" in globals())','other'), false)
+})
+
+test('a device and its operations kept in inline names work in later calls', async t => {
+  const {run, runtime, directory} = await setup(t)
+  await protocolDevice(runtime, directory, 'sensor', {loaded: true})
+  assert.equal(await run('sensor = device("sensor")\nread = sensor.topic("read")\nwrite = sensor.service("write")\nfinish(read.spec["endpoint"])'), '/test/read')
+  // The call that made them closed its scope: they take this call's.
+  assert.deepEqual(await run('from kinex.communication import scope\nfinish([sensor.topic("read").spec["endpoint"], read.scope is scope(), write.scope is scope()])'),
+    ['/test/read', true, true])
 })
 
 test('freeze holds the next block even if the current operation finishes while deciding', async t => {

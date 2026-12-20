@@ -1,5 +1,5 @@
 """A device as a program holds it: its profile, and its topics, services and actions by the names it declares."""
-from kinex.communication import scope
+from kinex.communication import scope as active
 
 
 def described(spec):
@@ -13,12 +13,21 @@ def described(spec):
     return {key: spec[key] for key in ("description", "transport", "direction", "type")} | found
 
 
-class Topic:
+class Bound:
+    """Uses the scope it was given, such as a device node's, or else the one active at each use, as kinex.device
+    gives it, so one kept in an inline name works in later exec calls."""
+
+    @property
+    def scope(self):
+        return self._scope or active()
+
+
+class Topic(Bound):
     """A device's topic. An output is read: next() is its next message, latest the last one received and
     `async for` follows it; close() releases it until it is read again. An input is commanded with publish()."""
 
     def __init__(self, scope, reference, spec, depth):
-        self.scope, self.reference, self.spec, self.depth, self.stream = scope, reference, spec, depth, None
+        self._scope, self.reference, self.spec, self.depth, self.stream = scope, reference, spec, depth, None
 
     def _stream(self):
         if self.spec["direction"] != "output":
@@ -60,12 +69,12 @@ class Topic:
         return described(self.spec)
 
 
-class Service:
+class Service(Bound):
     """A device's service: call it with its request's fields and await the response, or a Json operation's decoded
     object. A rejection raises kinex.OperationError."""
 
     def __init__(self, scope, reference, spec):
-        self.scope, self.reference, self.spec = scope, reference, spec
+        self._scope, self.reference, self.spec = scope, reference, spec
 
     def __call__(self, *args, **fields):
         return self.scope.request(self.reference, *args, **fields)
@@ -82,9 +91,9 @@ class Action(Service):
         return self.scope.act(self.reference, *args, **fields)
 
 
-class Device:
+class Device(Bound):
     def __init__(self, scope, name):
-        self.scope, self.name, self._profile = scope, name, None
+        self._scope, self.name, self._profile = scope, name, None
 
     @property
     def profile(self):
@@ -106,18 +115,18 @@ class Device:
         reference = f"{self.name}.{name}"
         spec, topics = self.scope.operation(reference, "topic"), self.scope.topics
         if (reference, depth) not in topics:
-            topics[reference, depth] = Topic(self.scope, reference, spec, depth)
+            topics[reference, depth] = Topic(self._scope, reference, spec, depth)
         return topics[reference, depth]
 
     def service(self, name):
         """The service the device declares as name."""
         reference = f"{self.name}.{name}"
-        return Service(self.scope, reference, self.scope.operation(reference, "service"))
+        return Service(self._scope, reference, self.scope.operation(reference, "service"))
 
     def action(self, name):
         """The action the device declares as name."""
         reference = f"{self.name}.{name}"
-        return Action(self.scope, reference, self.scope.operation(reference, "action"))
+        return Action(self._scope, reference, self.scope.operation(reference, "action"))
 
 
 def device(name):
@@ -125,4 +134,5 @@ def device(name):
 
     Example: state = await device("arm").topic("joint_state").next()
     """
-    return Device(scope(), name)
+    active()  # outside a program, fail here
+    return Device(None, name)

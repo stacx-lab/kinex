@@ -44,8 +44,10 @@ state = await device("arm").topic("joint_state").next()
 
 Ordinary mode waits for the complete tool call. [Duplex mode](duplex.md) adds
 streaming and a fast decision loop. In either mode names persist across inline
-calls in the current session while the runtime and world stay active. A later
-error cannot undo effects of earlier statements. Check current feedback before
+calls in the current session while the runtime and world stay active. A kept
+device or operation works in each later call; tasks, subscriptions and goals
+belong to the call that started them. A later error cannot undo effects of
+earlier statements. Check current feedback before
 acting on stored values.
 
 Use `file` instead of `python` to run a standalone script by absolute path or
