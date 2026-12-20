@@ -1,6 +1,6 @@
 """Build a batch's report: python3 build.py BATCH OUT SCENARIO...
 
-Each SCENARIO has trials named SCENARIO-ARM[n] in BATCH: ARM is the mode (steer, cut, off; older batches on, off)
+Each SCENARIO has trials named SCENARIO-ARM[n] in BATCH: ARM is the mode (on, off)
 and n the repetition. Writes OUT/index.html, OUT/data.json and
 OUT/video/<trial>-<view>.mp4; times are seconds since the trial's agent start. BATCH/report.json may give the page
 "title", "setup", "notes" (by scenario) and "compare": {"batch": an earlier batch, "heading", "note"}.
@@ -124,11 +124,6 @@ def trial(name):
             marks.append({"t": t, "kind": "delivered", "label": "改口进入主模型上下文"})
         elif e["type"] == "user_message" and e["text"].startswith("Duplex camera update"):
             marks.append({"t": t, "kind": "observe", "label": f"相机更新进入主模型上下文（{e.get('images', 0)} 张图）"})
-        elif e["type"] == "ws_steer":
-            what = "改口" if scenario.get("steer") and scenario["steer"] in e["text"] else f"相机更新（{e['images']} 张图）"
-            marks.append({"t": t, "kind": "steered", "label": f"response.steer 插入{what}"})
-        elif e["type"] == "ws_event" and e["event"] == "response.created" and e.get("previous"):
-            marks.append({"t": t, "kind": "successor", "label": "服务端接续回复（已含插入内容）"})
         elif e["type"] in ("deadline", "turn_limit", "end", "agent_error"):
             marks.append({"t": t, "kind": "end", "label": {"deadline": "时间上限", "turn_limit": "轮数上限", "end": "主模型结束", "agent_error": "Agent 错误"}[e["type"]]})
         elif e["type"] == "control":
@@ -181,7 +176,7 @@ def trial(name):
     tokens = [sum(t["tokens"][i] for t in turns) for i in range(3)]
     rep = re.search(r"(\d+)$", name)
     return {
-        "name": name, "arm": scenario.get("arm") or ("cut" if scenario["duplex"] else "off"), "rep": int(rep.group(1)) if rep else 1,
+        "name": name, "arm": "on" if scenario["duplex"] else "off", "rep": int(rep.group(1)) if rep else 1,
         "reaction": reaction,
         "duplex": scenario["duplex"], "scenario": {k: scenario.get(k) for k in ("model", "thinking", "xy", "steer", "limit", "turnLimit")},
         "task": open(os.path.join(RUN, name, "task.txt")).read(),
@@ -191,7 +186,6 @@ def trial(name):
         "turns": turns, "tools": tools, "actions": actions, "marks": sorted(marks, key=lambda m: m["t"]), "judges": judges, "clock": clock,
         "stats": {"turns": len(turns), "execs": len(execs), "execErrors": sum(x["outcome"] == "error" for x in execs),
                   "interrupted": sum(x["outcome"] == "interrupted" for x in execs),
-                  "steers": sum(e["type"] == "ws_steer" for e in ev),
                   "observations": sum(e["type"] == "user_message" and e["text"].startswith("Duplex camera update") for e in ev),
                   "cuts": sum(x["outcome"] == "cut" for x in execs) + sum(1 for u in turns if u.get("cut")),
                   "judgeCalls": len(judges), "judgeP50": statistics.median(lat) if lat else None,
@@ -252,26 +246,22 @@ def react(scenario, ev, ph, T):
 
 
 def delivery(ev, after):
-    """How the model first learned of a move: the steered reply's successor, frames sent after a cut, an
-    interrupted result or another result, a bare cut or interruption, or nothing until its next look."""
+    """How the model first learned of a move: frames after an interrupted exec, after a cut reply or after a
+    reply that ended first, a bare interruption or cut, or nothing until its next look."""
     seen = [e for e in ev if after(e)]
     first = lambda test: next((e["wall_ms"] for e in seen if test(e)), None)
     frames = first(lambda e: e["type"] == "user_message" and e["text"].startswith("Duplex camera update"))
     cut = first(lambda e: e["type"] == "assistant" and any("Generation interrupted" in c for c in e.get("content", []) if isinstance(c, str)))
     halt = first(lambda e: e["type"] == "control" and e["command"] == "interrupt")
-    steer = first(lambda e: e["type"] == "ws_steer")
-    successor = first(lambda e: e["type"] == "ws_event" and e["event"] == "response.created" and e.get("previous"))
     if frames is None:
         return "none" if cut is None and halt is None else "interrupt" if cut is None or halt is not None and halt <= cut else "cut"
-    if successor is not None and successor <= frames + 1000:
-        return "steered"
-    if steer is not None and steer <= frames:
-        return "steer-cut"
-    return "frames-interrupt" if halt is not None and halt <= frames else "frames-late"
+    if halt is not None and halt <= frames:
+        return "frames-interrupt"
+    return "frames-cut" if cut is not None and cut <= frames else "frames-late"
 
 
 def goal(scenario, states, judge):
-    """A steered run is scored on the changed goal: the bowl resting on the cabinet top, out of the gripper."""
+    """A corrected run is scored on the changed goal: the bowl resting on the cabinet top, out of the gripper."""
     if not scenario.get("steer"):
         return judge.get("success")
     last = states[-1]
@@ -295,7 +285,7 @@ def batch(run, scenarios, out=None):
     global RUN
     RUN = os.path.abspath(run)
     result = []
-    order = {"steer": 0, "cut": 1, "on": 1, "off": 2}
+    order = {"on": 0, "off": 1}
     for s in scenarios:
         names = [n for n in os.listdir(RUN) if re.fullmatch(re.escape(s) + r"-[a-z]+\d*", n) and os.path.exists(os.path.join(RUN, n, "events.jsonl"))]
         runs = []

@@ -2,7 +2,6 @@
 // fast-loop decision to TRIAL_DIR/events.jsonl. API keys never reach the log.
 import {createApplication} from '../../dist/application.js'
 import {DuplexSession} from '../../dist/integration/duplex/session.js'
-import {ResponsesSocket} from '../../dist/integration/duplex/socket.js'
 import {ExecCell} from '@kinex/core'
 import fs from 'node:fs'
 
@@ -36,24 +35,6 @@ DuplexSession.prototype.decide=async function(user,...rest){
     user===undefined&&cell&&block!==cell.block&&!interrupted?'stale':interrupted?'interrupt_exec':a.choice??'none'
   log('decision',{...a,elapsed:now()-t,outcome})
 }
-// Steering: what goes over the Responses WebSocket, without deltas or image data.
-const sent=ResponsesSocket.prototype.send
-ResponsesSocket.prototype.send=function(event){
-  const input=event.input
-  if(event.type==='response.steer')log('ws_steer',{response:event.previous_response_id,text:input[0].content[0].text,images:input[0].content.filter(c=>c.type==='input_image').length})
-  if(event.type==='response.create')log('ws_create',{previous:event.previous_response_id,items:Array.isArray(input)?input.length:0,
-    tail:(Array.isArray(input)?input.slice(-3):[]).map(i=>[i.role??i.type,(typeof i.content==='string'?i.content:i.content?.find?.(c=>c.type==='input_text')?.text??'').slice(0,50)])})
-  return sent.call(this,event)
-}
-const received=ResponsesSocket.prototype.receive
-ResponsesSocket.prototype.receive=function(event){
-  const k=event.type
-  if(k==='response.created'||k.startsWith('response.steer')||k==='response.completed'||k==='response.incomplete'||k==='response.failed'||k==='error')
-    log('ws_event',{event:k,response:event.response?.id,previous:event.response?.previous_response_id,reason:event.response?.incomplete_details?.reason,steer:event.steer?.id,error:event.error??event.message})
-  return received.call(this,event)
-}
-const reset=ResponsesSocket.prototype.reset
-ResponsesSocket.prototype.reset=function(){log('ws_reset',{from:new Error().stack.split('\n').slice(2,4).map(l=>l.trim().replace(/^at /,'').replace(/\(.*\//,'('))});return reset.call(this)}
 const originalFetch=globalThis.fetch
 let judgeID=0
 globalThis.fetch=async (url,opts)=>{
@@ -80,9 +61,9 @@ globalThis.fetch=async (url,opts)=>{
 
 const task=fs.readFileSync(out+'/task.txt','utf8')
 delete process.env.TRIAL_DIR
-log('start',{model:env.model,task,duplex:env.duplex,steering:!!env.steering,thinking:env.thinking})
+log('start',{model:env.model,task,duplex:env.duplex,thinking:env.thinking})
 const app=await createApplication({cwd:fs.realpathSync(out+'/workspace'),mode:'auto',model:env.model,
-  thinkingLevel:env.thinking,duplex:env.duplex,duplexSteer:!!env.steering,report:text=>log('report',{text})})
+  thinkingLevel:env.thinking,duplex:env.duplex,report:text=>log('report',{text})})
 const s=app.host.session
 const observe=app.owner.runtime.devices.observeCameras
 app.owner.runtime.devices.observeCameras=(send,signal)=>{

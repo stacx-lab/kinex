@@ -1,6 +1,6 @@
 #!/bin/bash
 # A batch of libero-spatial-01 trials: batch.sh BATCH MODEL [BASE]   (the env of run.sh applies)
-#   SCENARIOS (default "still moved steer"; also hover), ARMS (modes, default "cut off") and REPS (default 1) choose the
+#   SCENARIOS (default "still moved steer"; also hover), ARMS (modes, default "on off") and REPS (default 1) choose the
 #   trials, each named SCENARIO-ARM or, with REPS above 1, SCENARIO-ARMn. PARALLEL (default all) trials run
 #   at once; each trial has its own ROS domain, counting up from BASE (default 30; kinex-sim takes 0-101).
 set -u
@@ -11,7 +11,7 @@ mkdir -p "$batch"
 xy='[-0.12,-0.035]'
 steer="Change of plan: do not put the bowl on the plate. Put it on top of the wooden cabinet instead."
 reps=${REPS:-1}; trials=()
-for rep in $(seq "$reps"); do for scenario in ${SCENARIOS:-still moved steer}; do for arm in ${ARMS:-cut off}; do
+for rep in $(seq "$reps"); do for scenario in ${SCENARIOS:-still moved steer}; do for arm in ${ARMS:-on off}; do
   trials+=("$scenario $arm $([ "$reps" -gt 1 ] && echo "$scenario-$arm$rep" || echo "$scenario-$arm")")
 done; done; done
 parallel=${PARALLEL:-${#trials[@]}}; i=0
