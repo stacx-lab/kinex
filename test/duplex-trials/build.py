@@ -1,6 +1,7 @@
 """Build a batch's report: python3 build.py BATCH OUT SCENARIO...
 
-Each SCENARIO has SCENARIO-on and SCENARIO-off trials in BATCH. Writes OUT/index.html, OUT/data.json and
+Each SCENARIO has trials named SCENARIO-ARM[n] in BATCH: ARM is the mode (steer, cut, off; older batches on, off)
+and n the repetition. Writes OUT/index.html, OUT/data.json and
 OUT/video/<trial>-<view>.mp4; times are seconds since the trial's agent start. BATCH/report.json may give the page
 "title", "setup", "notes" (by scenario) and "compare": {"batch": an earlier batch, "heading", "note"}.
 """
@@ -108,6 +109,8 @@ def trial(name):
             marks.append({"t": t, "kind": "stop", "label": f"设备停止请求 {p['device']}"})
         elif p["event"] == "moved":
             marks.append({"t": t, "kind": "moved", "label": "碗被移走（扰动）"})
+        elif p["event"] == "trigger" and not scenario.get("xy"):
+            marks.append({"t": t, "kind": "trigger", "label": "碗已抬到盘子上方（改口时机）"})
         elif p["event"] == "motion":
             marks.append({"t": t, "kind": "motion", "label": "机械臂首次运动"})
     for (device, action), queue in open_actions.items():
@@ -119,6 +122,13 @@ def trial(name):
             marks.append({"t": t, "kind": "steer", "label": "用户改口：" + e["text"]})
         elif e["type"] == "user_message" and scenario.get("steer") and scenario["steer"] in e["text"]:
             marks.append({"t": t, "kind": "delivered", "label": "改口进入主模型上下文"})
+        elif e["type"] == "user_message" and e["text"].startswith("Duplex camera update"):
+            marks.append({"t": t, "kind": "observe", "label": f"相机更新进入主模型上下文（{e.get('images', 0)} 张图）"})
+        elif e["type"] == "ws_steer":
+            what = "改口" if scenario.get("steer") and scenario["steer"] in e["text"] else f"相机更新（{e['images']} 张图）"
+            marks.append({"t": t, "kind": "steered", "label": f"response.steer 插入{what}"})
+        elif e["type"] == "ws_event" and e["event"] == "response.created" and e.get("previous"):
+            marks.append({"t": t, "kind": "successor", "label": "服务端接续回复（已含插入内容）"})
         elif e["type"] in ("deadline", "turn_limit", "end", "agent_error"):
             marks.append({"t": t, "kind": "end", "label": {"deadline": "时间上限", "turn_limit": "轮数上限", "end": "主模型结束", "agent_error": "Agent 错误"}[e["type"]]})
         elif e["type"] == "control":
@@ -166,21 +176,98 @@ def trial(name):
     marks.sort(key=lambda m: m["t"])
 
     lat = [j["ms"] for j in judges if j["verdict"] != "cancelled"]
+    reaction = react(scenario, ev, ph, T)
     execs = [x for x in tools if x["name"] == "exec"]
     tokens = [sum(t["tokens"][i] for t in turns) for i in range(3)]
+    rep = re.search(r"(\d+)$", name)
     return {
-        "name": name, "duplex": scenario["duplex"], "scenario": {k: scenario.get(k) for k in ("model", "thinking", "xy", "steer", "limit", "turnLimit")},
+        "name": name, "arm": scenario.get("arm") or ("cut" if scenario["duplex"] else "off"), "rep": int(rep.group(1)) if rep else 1,
+        "reaction": reaction,
+        "duplex": scenario["duplex"], "scenario": {k: scenario.get(k) for k in ("model", "thinking", "xy", "steer", "limit", "turnLimit")},
         "task": open(os.path.join(RUN, name, "task.txt")).read(),
+        # A run that ended on a provider error (a rate limit, say) says nothing about the task.
+        "error": next((clean(e["error"], 200) for e in reversed(ev) if e["type"] == "assistant" and e.get("reason") == "error"), None),
         "end": end, "success": goal(scenario, states, judge), "taskSuccess": judge.get("success"), "simTime": judge.get("time_s"), "firstSuccessStep": judge.get("first_success_step"),
         "turns": turns, "tools": tools, "actions": actions, "marks": sorted(marks, key=lambda m: m["t"]), "judges": judges, "clock": clock,
         "stats": {"turns": len(turns), "execs": len(execs), "execErrors": sum(x["outcome"] == "error" for x in execs),
                   "interrupted": sum(x["outcome"] == "interrupted" for x in execs),
+                  "steers": sum(e["type"] == "ws_steer" for e in ev),
+                  "observations": sum(e["type"] == "user_message" and e["text"].startswith("Duplex camera update") for e in ev),
                   "cuts": sum(x["outcome"] == "cut" for x in execs) + sum(1 for u in turns if u.get("cut")),
                   "judgeCalls": len(judges), "judgeP50": statistics.median(lat) if lat else None,
                   "tokens": tokens, "cost": round(sum(t["cost"] for t in turns), 4),
                   "earlyStart": sum(1 for x in execs if x["dispatch"] - x["start"] > .05),
                   "earlySeconds": round(sum(max(0, x["dispatch"] - x["start"]) for x in execs), 1)},
     }
+
+
+def react(scenario, ev, ph, T):
+    """Seconds from the disturbance to: execution stopped; the model's first token after it learned of the change
+    (an interrupted or later exec result, a cut, camera frames or the correction); the bowl lifted again after a
+    move, or over the cabinet after a correction; and the goal holding. None where it never happened."""
+    states = [p for p in ph if p["event"] == "state"]
+    scene = next((p for p in ph if p["event"] == "scene"), None)
+    moved = next((p for p in ph if p["event"] == "moved"), None)
+    told = next((e for e in ev if e["type"] == "steer"), None)
+    start = T(moved["wall_ms"]) if moved else T(told["wall_ms"]) if told else None
+    if start is None:
+        first = next((p for p in states if p["success"]), None)
+        return {"done": T(first["wall_ms"]) if first else None}
+    after = lambda x: T(x["wall_ms"]) >= start
+    first = lambda xs: next((T(x["wall_ms"]) for x in xs if after(x)), None)
+    # An interruption is a reaction only soon after the disturbance; later ones have their own causes.
+    halt = first(e for e in ev if e["type"] == "control" and e["command"] == "interrupt" and T(e["wall_ms"]) < start + 5)
+    correction = scenario.get("steer")
+    if correction:
+        known = first(e for e in ev if e["type"] == "user_message" and correction in e["text"])
+    else:
+        known = first(e for e in ev if e["type"] == "result" or e["type"] == "user_message" and e["text"].startswith("Duplex camera update")
+                      or e["type"] == "assistant" and any("Generation interrupted" in c for c in e.get("content", []) if isinstance(c, str)))
+    informed = next((T(e["wall_ms"]) for e in ev if known is not None and e["type"] == "first_delta" and T(e["wall_ms"]) > known), None)
+    path = None
+    if moved:
+        reach = first(p for p in states if p["bowl"][2] > moved["after"][2] + .02)
+        done = first(p for p in states if p["success"])
+        # Arm targets are in arm/base: place the bowl there from the arm's pose at the move.
+        at = min((p for p in states if p["wall_ms"] >= moved["wall_ms"]), key=lambda p: p["wall_ms"], default=states[-1])
+        base = [at["tcp"][i] - at["pose"][i] for i in range(2)]
+        new, old = ([spot[i] - base[i] for i in range(2)] for spot in (moved["after"], moved["before"]))
+        retarget, stale = None, 0
+        for c in (p for p in ph if p["event"] == "command" and p["device"] == "arm" and after(p)):
+            xy = c["command"].get("position_m", [0, 0])[:2]
+            if math.dist(xy, new) < .08:
+                retarget = T(c["wall_ms"])
+                break
+            stale += math.dist(xy, old) < .08
+        path = delivery(ev, after)
+    else:
+        cabinet = scene["cabinet"] if scene else [0.036, -0.278]
+        reach = first(p for p in states if math.dist(p["bowl"][:2], cabinet[:2]) < .1)
+        done = first(p for p in states if p["bowl"][2] > 1.0 and math.dist(p["bowl"][:2], cabinet[:2]) < .1 and math.dist(p["bowl"], p["tcp"]) > .08)
+    gap = lambda x: None if x is None else round(x - start, 2)
+    result = {"start": start, "halt": gap(halt), "informed": gap(informed), "reach": gap(reach), "done": gap(done)}
+    if moved:
+        result.update(retarget=gap(retarget), stale=stale, path=path)
+    return result
+
+
+def delivery(ev, after):
+    """How the model first learned of a move: the steered reply's successor, frames sent after a cut, an
+    interrupted result or another result, a bare cut or interruption, or nothing until its next look."""
+    seen = [e for e in ev if after(e)]
+    first = lambda test: next((e["wall_ms"] for e in seen if test(e)), None)
+    frames = first(lambda e: e["type"] == "user_message" and e["text"].startswith("Duplex camera update"))
+    cut = first(lambda e: e["type"] == "assistant" and any("Generation interrupted" in c for c in e.get("content", []) if isinstance(c, str)))
+    halt = first(lambda e: e["type"] == "control" and e["command"] == "interrupt")
+    steer = first(lambda e: e["type"] == "ws_steer")
+    successor = first(lambda e: e["type"] == "ws_event" and e["event"] == "response.created" and e.get("previous"))
+    if frames is None:
+        return "none" if cut is None and halt is None else "interrupt" if cut is None or halt is not None and halt <= cut else "cut"
+    if successor is not None and successor <= frames + 1000:
+        return "steered"
+    if steer is not None and steer <= frames:
+        return "steer-cut"
+    return "frames-interrupt" if halt is not None and halt <= frames else "frames-late"
 
 
 def goal(scenario, states, judge):
@@ -208,13 +295,16 @@ def batch(run, scenarios, out=None):
     global RUN
     RUN = os.path.abspath(run)
     result = []
+    order = {"steer": 0, "cut": 1, "on": 1, "off": 2}
     for s in scenarios:
-        pair = []
-        for cond in ("on", "off"):
-            t = trial(f"{s}-{cond}")
+        names = [n for n in os.listdir(RUN) if re.fullmatch(re.escape(s) + r"-[a-z]+\d*", n) and os.path.exists(os.path.join(RUN, n, "events.jsonl"))]
+        runs = []
+        for name in names:
+            t = trial(name)
             t["videos"] = [v for v in ("third_person", "wrist") if out and video(t["name"], v, out)]
-            pair.append(t)
-        result.append({"id": s, "runs": pair})
+            runs.append(t)
+        runs.sort(key=lambda r: (order.get(r["arm"], 3), r["rep"]))
+        result.append({"id": s, "runs": runs})
     return result
 
 

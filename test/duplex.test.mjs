@@ -9,9 +9,9 @@ const { PythonSource } = await import('../dist/integration/duplex/source.js')
 after(isolation.cleanup)
 const { createApplication } = await import('../dist/application.js')
 
-async function setup(t, judge, {mode='auto', api, duplex=true, cwd}={}) {
+async function setup(t, judge, {mode='auto', api, duplex=true, cwd, model}={}) {
   cwd ??= await workspace(t)
-  const fake = await fakeProvider(t, isolation.root, api)
+  const fake = await fakeProvider(t, isolation.root, api, model)
   const app = await createApplication({ cwd, model:'fake/test', mode, duplex, judge })
   t.after(() => app.dispose())
   await seed(app.owner.runtime)
@@ -83,7 +83,7 @@ test('interrupt during unfinished tool call, preserve location, trigger and one 
   await work
   const messages = fake.requests[1].messages
   const result = messages.find(m => m.tool_call_id === 'live_1')
-  assert.equal(result.content, 'interrupted at line 3 (user input)')
+  assert.equal(result.content, 'interrupted at line 3')
   assert.equal(messages.filter(m => m.role === 'user' && m.content[0]?.text === 'use the plate').length, 1)
   assert.equal(messages.at(-1).role,'user')
   await assert.rejects(stat(file('old')), {code:'ENOENT'})
@@ -165,9 +165,18 @@ test('camera interruption stops generation and excludes late tokens from the cal
   const messages = fake.requests[1].messages
   const call = messages.find(m=>m.tool_calls)?.tool_calls[0]
   assert.equal(JSON.parse(call.function.arguments).python,before)
-  assert.equal(messages.find(m=>m.tool_call_id==='live_2').content,'interrupted at line 2 (visual observation)')
+  assert.equal(messages.find(m=>m.tool_call_id==='live_2').content,'interrupted at line 2')
   await assert.rejects(stat(file('forbidden')),{code:'ENOENT'})
 })
+
+// The frames in the camera update Duplex adds after a visual interruption, by camera: { name: base64 }.
+function frames(message) {
+  assert.equal(message.role,'user')
+  assert.match(message.content[0].text,/^Duplex camera update: .* The current frames follow\.$/)
+  const parts = message.content.slice(1)
+  const images = parts.filter(p=>p.type==='image_url').map(p=>p.image_url.url.replace('data:image/jpeg;base64,',''))
+  return Object.fromEntries(parts.filter(p=>p.type==='text').map((p,i)=>[p.text,images[i]]))
+}
 
 function captureCamera(t, runtime) {
   const ready = Promise.withResolvers()
@@ -178,7 +187,7 @@ function captureCamera(t, runtime) {
   return ready.promise
 }
 
-test('visual interruption while generating starts a new turn without manufacturing a tool result', {timeout:16000}, async t => {
+test('visual interruption while generating starts a new turn with the frames and no manufactured tool result', {timeout:16000}, async t => {
   const seen = []
   const {session, fake, runtime} = await setup(t, async snapshot => {
     seen.push(snapshot)
@@ -201,8 +210,9 @@ test('visual interruption while generating starts a new turn without manufacturi
   assert.ok(seen[0].generating && !seen[0].executing)
   assert.equal(fake.requests.length,2)
   const messages = fake.requests[1].messages
-  assert.match(JSON.stringify(messages.at(-1)),/Generation interrupted before execution \(visual observation\)/)
-  assert.deepEqual(messages.filter(m=>m.role==='user'),fake.requests[0].messages.filter(m=>m.role==='user'))
+  assert.match(JSON.stringify(messages.at(-2)),/Generation interrupted before execution\./)
+  assert.deepEqual(frames(messages.at(-1)),{cam:'changed'})
+  assert.deepEqual(messages.filter(m=>m.role==='user').slice(0,-1),fake.requests[0].messages.filter(m=>m.role==='user'))
   assert.ok(!session.messages.some(m => m.role === 'toolResult'))
   assert.equal(runtime.devices.observeCameras.mock.calls.length,1)
   assert.ok(runtime.devices.observeCameras.mock.calls[0].arguments[1].aborted)
@@ -231,7 +241,10 @@ test('one monitor spans execs, rejects a late interrupt and resets on the next p
   await send({cam:'C'})
   await work
   assert.equal(runtime.devices.observeCameras.mock.calls.length,1)
-  assert.equal(fake.requests[2].messages.at(-1).content,'interrupted at line 2 (visual observation)')
+  // The late decision about the first exec added nothing; the second's frames follow its result.
+  assert.equal(fake.requests[2].messages.at(-2).content,'interrupted at line 2')
+  assert.deepEqual(frames(fake.requests[2].messages.at(-1)),{cam:'C'})
+  assert.equal(fake.requests[2].messages.filter(m=>JSON.stringify(m).includes('Duplex camera update')).length,1)
   fake.steps.push({tool:'exec',args:{python:'open("third","w").close()\nawait asyncio.sleep(30)'}})
   const next = session.prompt('place')
   assert.ok(await exists(file('third')))
@@ -268,7 +281,8 @@ for (const fail of [false, true]) {
       await send({cam:'initial'})
       await send({cam:'moved'})
       await Promise.race([requested.promise,delay(3000,undefined,{ref:false})])
-      assert.equal(fake.requests[1]?.messages.at(-1).content,'interrupted at line 2 (visual observation)')
+      assert.equal(fake.requests[1]?.messages.at(-2).content,'interrupted at line 2')
+      assert.deepEqual(frames(fake.requests[1].messages.at(-1)),{cam:'moved'})
       await delay(50)
       await assert.rejects(stat(file('next')), {code:'ENOENT'})
     } finally {
@@ -282,7 +296,7 @@ for (const fail of [false, true]) {
   })
 }
 
-test('camera checks do not freeze, overlap, leak into history or apply to a later block', {timeout:16000}, async t => {
+test('camera checks do not freeze, overlap or apply to a later block, and only the interrupting frames reach the model', {timeout:16000}, async t => {
   const seen = []
   const late = Promise.withResolvers()
   const {session, fake, file, runtime} = await setup(t, async snapshot => {
@@ -312,8 +326,9 @@ test('camera checks do not freeze, overlap, leak into history or apply to a late
   assert.equal(seen[1].current.wrist,'two')
   assert.ok(!seen[1].generating && seen[1].executing)
   const messages = fake.requests[1].messages
-  assert.deepEqual(messages.filter(m=>m.role==='user'), fake.requests[0].messages.filter(m=>m.role==='user'))
-  assert.equal(messages.at(-1).content,'interrupted at line 4 (visual observation)')
+  assert.deepEqual(messages.filter(m=>m.role==='user').slice(0,-1), fake.requests[0].messages.filter(m=>m.role==='user'))
+  assert.equal(messages.at(-2).content,'interrupted at line 4')
+  assert.deepEqual(frames(messages.at(-1)),{wrist:'two'})
 })
 
 test('a camera decision holds for every pass of the loop block it judged', {timeout:16000}, async t => {
@@ -329,7 +344,52 @@ test('a camera decision holds for every pass of the loop block it judged', {time
   await send({cam:'before'})
   await send({cam:'after'})
   await work
-  assert.match(fake.requests[1].messages.at(-1).content,/^interrupted at line [34] \(visual observation\)$/)
+  assert.match(fake.requests[1].messages.at(-2).content,/^interrupted at line [34]$/)
+  assert.deepEqual(frames(fake.requests[1].messages.at(-1)),{cam:'after'})
+})
+
+test('a camera decision that comes after its reply ended adds the frames after that reply\'s result', {timeout:16000}, async t => {
+  const release = Promise.withResolvers()
+  const {session, fake, runtime, file} = await setup(t, async () => {
+    release.resolve()
+    await delay(150)
+    return 'INTERRUPT_GENERATION'
+  })
+  const ready = captureCamera(t,runtime)
+  const started = Promise.withResolvers()
+  const python = 'await asyncio.sleep(.5)\nopen("ran","w").close()\n'
+  fake.steps.push({stream:async send => {
+    send({role:'assistant',content:'Planning'})
+    started.resolve()
+    await release.promise
+    send({tool_calls:[{index:0,id:'call_1',type:'function',function:{name:'exec',arguments:JSON.stringify({python})}}]})
+    send({},'tool_calls')
+  }}, {text:'Looking again'})
+  const work = session.prompt('pick')
+  await started.promise
+  const send = await ready
+  await send({cam:'before'})
+  await send({cam:'after'})
+  await work
+  assert.ok(await exists(file('ran')))
+  const messages = fake.requests[1].messages
+  assert.equal(messages.at(-2).role,'tool')
+  assert.doesNotMatch(messages.at(-2).content,/interrupted/)
+  assert.deepEqual(frames(messages.at(-1)),{cam:'after'})
+})
+
+test('a main model without image input gets the camera update without frames', {timeout:16000}, async t => {
+  const {session, fake, runtime, file} = await setup(t, async () => 'INTERRUPT_EXEC', {model:{input:['text']}})
+  const ready = captureCamera(t,runtime)
+  fake.steps.push({tool:'exec',args:{python:'open("running","w").close()\nawait asyncio.sleep(30)'}})
+  const work = session.prompt('pick')
+  const send = await ready
+  assert.ok(await exists(file('running')))
+  await send({cam:'before'})
+  await send({cam:'after'})
+  await work
+  assert.equal(fake.requests[1].messages.at(-2).content,'interrupted at line 2')
+  assert.deepEqual(fake.requests[1].messages.at(-1).content,[{type:'text',text:'Duplex camera update: the view changed unexpectedly while you were working.'}])
 })
 
 test('a trailing description and a later tool call leave the streamed exec running', {timeout:16000}, async t => {
@@ -463,8 +523,10 @@ test('a regular Pi vision model judges frames without tools or main-model histor
   assert.match(req.messages[1].content[0].text,/^Task: pick the bowl\n/)
   assert.deepEqual(req.messages[1].content.filter(c=>c.type==='image_url').map(c=>c.image_url.url),
     ['data:image/jpeg;base64,Yg==','data:image/jpeg;base64,Yw=='])
-  assert.equal(fake.requests[3].messages.at(-1).content,'interrupted at line 2 (visual observation)')
-  assert.doesNotMatch(JSON.stringify(fake.requests[3]),/base64,Y[Qgw]==/)
+  // The main model gets only the frames behind the interruption, after its result.
+  assert.equal(fake.requests[3].messages.at(-2).content,'interrupted at line 2')
+  assert.deepEqual(frames(fake.requests[3].messages.at(-1)),{cam:'Yw=='})
+  assert.doesNotMatch(JSON.stringify(fake.requests[3]),/base64,Y[Qg]==/)
 })
 
 test('regular judge handles user input without cameras and rejects unavailable or malformed choices', async t => {
@@ -607,7 +669,7 @@ test('Responses API preserves the interrupted call ID and the received prefix', 
   assert.equal(JSON.parse(call.arguments).python,python)
   const result = input.find(item=>item.type==='function_call_output')
   assert.equal(result.call_id,call.call_id)
-  assert.equal(result.output,'interrupted at line 2 (user input)')
+  assert.equal(result.output,'interrupted at line 2')
 })
 
 test('a stop before the first tool call aborts generation without a synthetic exec', {timeout:16000}, async t => {

@@ -20,7 +20,7 @@ export async function isolate() {
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) }
 }
 
-export async function fakeProvider(t, root, api = 'openai-completions') {
+export async function fakeProvider(t, root, api = 'openai-completions', model = {}) {
   const requests = []
   const steps = []
   const fake = { requests, steps, respond: undefined }
@@ -53,7 +53,7 @@ export async function fakeProvider(t, root, api = 'openai-completions') {
   await mkdir(config, { recursive: true })
   await writeFile(path.join(config, 'models.json'), JSON.stringify({ providers: { fake: {
     api, baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'fake-only',
-    models: [{ id: 'test', name: 'Fake', input: ['text', 'image'], contextWindow: 128000, maxTokens: 4096, reasoning: false }],
+    models: [{ id: 'test', name: 'Fake', input: ['text', 'image'], contextWindow: 128000, maxTokens: 4096, reasoning: false, ...model }],
   } } }))
   await writeFile(path.join(config, 'settings.json'), JSON.stringify({ defaultProvider: 'fake', defaultModel: 'test', cacheWarming: 'off', retry: { enabled: true, baseDelayMs: 1, maxRetries: 1, provider: { maxRetries: 0 } } }))
   return fake

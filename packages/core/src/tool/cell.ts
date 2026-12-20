@@ -9,7 +9,6 @@ export class ExecCell {
   private end?: "seal" | "truncate"
   private mode: Command = "continue"
   readonly interruption = Promise.withResolvers<string>()
-  interruptionReason?: string
   /** The running top-level block's first and last line. Each started block is a new object. */
   block?: { start: number; end: number }
   /** Moves the call's deadline, still counted from its start. */
@@ -24,9 +23,7 @@ export class ExecCell {
   get interrupted() { return this.mode === "interrupt" }
 
   interruptionResult(location: string) {
-    const reason = this.interruptionReason
-    const output = ["interrupted", location, reason && `(${reason})`].filter(Boolean).join(" ")
-    return { title: "exec (Python)", output }
+    return { title: "exec (Python)", output: location ? `interrupted ${location}` : "interrupted" }
   }
 
   append(text: string) {

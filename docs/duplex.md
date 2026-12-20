@@ -82,29 +82,35 @@ For example, when the user changes the destination, stop generation alone
 if the submitted code contains only the grasp. If the old placement is
 already queued, choose `INTERRUPT_EXEC` to cancel it.
 
-Before an exec starts, a generation cut produces no tool call. A visual cut
-records `Generation interrupted before execution (visual observation).` and
-starts another turn so the main model can check the scene. Once Python
-has started, Pi keeps one call and its original ID. When only generation is
+Before an exec starts, a generation cut produces no tool call: the reply
+reads `Generation interrupted before execution.` Once Python has started, Pi keeps one call and its original ID. When only generation is
 cut, the normal Python result also includes `"generation": "interrupted"`
 and `executedThroughLine` (one-based, 0 if none). An unfinished suite stays
 unexecuted even if it would compile at EOF. Python errors remain visible.
 
-A judge interruption reports the location and trigger, for example
-`interrupted at line 3 (visual observation)` or `interrupted after line 2 (user input)`.
+A judge interruption reports the location, for example `interrupted at line 3`
+or `interrupted after line 2`.
 `at` names the line, or lines of a multi-line call, where the running block
 was stopped, taken from the block's own frame in the Python traceback: inside a
 function the block called, the line of that call. `after` names the end of the
-last completed block.
-The trigger identifies the input to the judge. It does not explain what changed.
-After an interruption, verify what happened before resuming.
+last completed block. After an interruption, verify what happened before
+resuming.
 Python that has not reported a location one second after the interruption is
 stuck: Kinex discards its runtime, and with it the session's names, leaving no
 location to report. Device cleanup after the location arrives has no such
 bound. A returned
 statement does not establish physical completion. The next call can inspect
-fresh feedback. Pi delivers user corrections separately. Neither camera
-images from the monitor nor judge answers enter the main model's history.
+fresh feedback. Judge answers never enter the main model's history.
+
+What follows the interruption says why. After a user correction it is the
+user's message. After a camera decision Kinex adds a user message, starting
+with `Duplex camera update:`, with the latest frame of each camera, so the
+model replans from the new view instead of looking again; a model without
+image input gets the text alone. Pi sends it with the next request, after the
+interrupted result or the stopped reply, and it starts that request. A reply
+gets one such update. A decision to stop generation that arrives after its
+reply ended still adds the message, after the result of what that reply ran:
+the reference frames have moved on, so the change would not be seen again.
 
 After a judge interrupts execution, Python reports the location once the
 program loop exits. The next model request can start while Python and the
@@ -121,7 +127,8 @@ and waits for the next user prompt. Device stop failures remain visible.
 Both backends send task and code excerpts and available camera images to
 the judge's provider. User checks also include the new message, the running
 block's line range when available and generation and execution status.
-The judge may use a different provider from the main model.
+The judge may use a different provider from the main model. The frames behind
+a visual interruption also go to the main model's provider.
 
 When Python is preapproved, the host watches loaded output image topics
 for the duration of the agent run. The monitor spans turns and inline execs.

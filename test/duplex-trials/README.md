@@ -1,17 +1,24 @@
 # Duplex trials
 
-Paired end-to-end runs of `libero/libero-spatial-01` in kinex-sim, realtime, with
-Duplex on and off. They are not part of `npm test`: each run launches a
-simulator and spends model tokens.
+End-to-end runs of `libero/libero-spatial-01` in kinex-sim, realtime, comparing
+Duplex modes. They are not part of `npm test`: each run launches a simulator and
+spends model tokens.
 
-Three scenarios each run twice, once per Duplex setting, at the same time on
-separate ROS domains:
+Each trial runs one scenario in one mode. The disturbance fires at a phase of
+the task, read from the simulator, so it comes at the same point in every mode:
 
-| Scenario | What happens once the arm has moved for 1.1 s |
+| Scenario | Disturbance |
 |---|---|
-| `still` | Nothing. |
-| `moved` | The simulator moves the bowl to another place on the table. |
-| `steer` | The user changes the goal: the bowl goes on the wooden cabinet instead. |
+| `still` | None. |
+| `moved` | The bowl moves to another place while the arm closes in on it (within 10 cm, moving). |
+| `hover` | The bowl moves once the arm has stood still near it for 0.4 s with no action running, so the model is usually writing its next step. |
+| `steer` | Once the arm has lifted the bowl over the plate (within 6 cm), the user changes the goal: the bowl goes on the wooden cabinet instead. |
+
+| Mode | Duplex |
+|---|---|
+| `steer` | On, with `--duplex-steer`: camera updates and corrections enter an OpenAI Responses reply while it plans; frames follow an interrupted exec. |
+| `cut` | On: the fast loop cuts the reply or interrupts the exec. |
+| `off` | Off. |
 
 ## Run
 
@@ -23,8 +30,14 @@ Kinex (`npm run build`), `ffmpeg` for the report, the main model's API key and
 export KINEX_SIM=/path/to/kinex-sim KINEX_ENV=/path/to/keys.sh
 export THINKING=low TURNS=150 LIMIT=1200
 export TASK_NOTE="Do not give up after a failed attempt: find out why it failed, adjust and try again until the task is done."
-test/duplex-trials/batch.sh records/sol-$(date -u +%Y%m%dT%H%MZ) openai/gpt-6.2-sol 94
+SCENARIOS="moved hover steer" ARMS="steer cut off" REPS=3 PARALLEL=9 \
+  test/duplex-trials/batch.sh records/sol-$(date -u +%Y%m%dT%H%MZ) openai/gpt-6.2-sol
 ```
+
+Trials are named `SCENARIO-MODE`, or `SCENARIO-MODEn` with `REPS` above 1, and
+run `PARALLEL` at a time (default all), each on its own ROS domain counting up
+from the optional third argument (default 30; kinex-sim takes 0–101). `steer`
+mode needs an OpenAI Responses model.
 
 `KINEX_PYTHON` may name a prepared Kinex Python environment to link into each
 workspace; otherwise Kinex prepares one. `TASK_NOTE` is appended to the task
@@ -44,14 +57,17 @@ videos.
 
 ```sh
 cd test/duplex-trials
-python3 progress.py BATCH/*-on BATCH/*-off   # while running
-python3 summary.py BATCH/still-on --turns     # one trial
-python3 grasps.py BATCH still moved steer     # every grasp, held or missed, against the finger axis
-python3 build.py BATCH BATCH/report still moved steer
+python3 progress.py BATCH/*/                   # while running
+python3 summary.py BATCH/hover-steer1 --turns   # one trial
+python3 grasps.py BATCH moved hover steer       # every grasp, held or missed, against the finger axis
+python3 build.py BATCH BATCH/report moved hover steer
 ```
 
-`build.py` writes a page with the paired videos and a timeline of the main
-model, execution, robot actions and the fast loop. `BATCH/report.json` may set
+`build.py` writes a page with a table of every trial, timed from the
+disturbance (execution stopped, the model's first token after it learned of
+the change, the bowl lifted again or over the cabinet, the goal met),
+two trials side by side with their videos, and a timeline of the main model,
+execution, robot actions, the fast loop and steering. `BATCH/report.json` may set
 its `title`, a `setup` sentence, per-scenario `notes`, and `compare`:
 `{"batch": earlier batch, "heading", "note"}` for a table against an earlier
 batch. Keys, the workspace path, the home folder and the account name are

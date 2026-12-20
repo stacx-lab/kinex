@@ -1,4 +1,5 @@
 import type { AgentSession, ExtensionContext } from "@earendil-works/pi-coding-agent"
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai"
 import { ExecCell, type KinexRuntime, type Result } from "@kinex/core"
 import { abortable } from "@kinex/core/util/abort"
 import type { KinexCapabilities } from "@kinex/core/integration"
@@ -15,6 +16,8 @@ interface Run {
   stopping?: Promise<Result>
 }
 
+const UPDATE = "Duplex camera update: the view changed unexpectedly while you were working."
+
 // Keep the original goal and recent corrections within the judge's task budget.
 function taskExcerpt(text: string) {
   return text.length <= 2000 ? text : text.slice(0, 900) + "\n...\n" + text.slice(-1095)
@@ -29,15 +32,16 @@ export class DuplexSession {
   private ctx?: ExtensionContext
   private task = ""
   private paused = false
+  private agent?: AgentSession["agent"]
   private revoked = false
   private monitor?: { stop: AbortController; done: Promise<void> }
   private frames?: Snapshot["current"]
   private previous?: Snapshot["previous"]
-  private replan = false
   private current?: Run
   private draining?: Promise<Result>
   private decision?: AbortController
-  generation?: { cut: () => void; source: () => string }
+  /** The reply being generated. observed: a camera update about it has been queued for the model. */
+  generation?: { cut: () => void; source: () => string; observed?: boolean }
   steering?: Promise<void>
 
   constructor(private tools: KinexCapabilities["tools"], private devices: KinexRuntime["devices"],
@@ -53,11 +57,11 @@ export class DuplexSession {
   }
 
   bind(session: AgentSession, eligible: () => boolean) {
-    const agent = session.agent
+    const agent = this.agent = session.agent
     const finish = agent.finishTurn
     agent.finishTurn = async (turn, signal) => {
       const outcome = await finish?.(turn, signal)
-      if (!this.paused) return outcome || (this.replan ? { action: "continue" } : undefined)
+      if (!this.paused) return outcome || undefined
       // Pi normally restarts a settled loop to drain steering. Preserve paused input
       // in the transcript without triggering any request until the user resumes.
       const queued = session.clearQueue()
@@ -78,7 +82,6 @@ export class DuplexSession {
   }
 
   beginTurn() {
-    this.replan = false
     this.revoked = false
     this.steering = undefined
     if (this.monitor || !this.ctx || !this.interaction.preapproved(this.ctx, "python_tool")) return
@@ -102,7 +105,6 @@ export class DuplexSession {
     return !!run && !run.done && !run.cell.interrupted
   }
 
-  get visualReplan() { return this.replan }
   get interrupted() { return this.revoked }
   get running() { return !!this.current }
 
@@ -188,21 +190,38 @@ export class DuplexSession {
     const choice = await abortable(response, signal).catch(() => fallback(snapshot))
     if (this.decision !== decision) return
     this.decision = undefined
-    if (decision.signal.aborted || run !== this.current) return
+    if (decision.signal.aborted) return
+    // The reply it judged ended first, and the reference frames have moved on: the model still gets these
+    // frames, after the result of whatever that reply ran.
+    if (visual && choice === "INTERRUPT_GENERATION" && generation && this.generation !== generation) return this.observe(generation)
+    if (run !== this.current) return
     // A camera decision holds for the whole block it judged, including every pass of a loop.
     if (visual && (run?.done || block !== cell?.block)) return
 
     if (choice === "INTERRUPT_EXEC" && run) {
-      run.cell.interruptionReason = visual ? "visual observation" : "user input"
+      if (visual) this.observe(generation)
       return this.interrupt(run)
     }
     if (choice === "INTERRUPT_GENERATION" && generation && this.generation === generation) {
+      if (visual) this.observe(generation)
       cell?.seal(true)
-      // With no admitted tool or steering message Pi needs an explicit next turn.
-      this.replan = visual && !run
       generation.cut()
     }
     if (!visual) cell?.control("continue")
+  }
+
+  /**
+   * Tell the model why a camera decision stopped its work, with the current frames if it takes images: a user
+   * message Pi sends with its next request, after any tool result, and that starts the next turn. Once per reply.
+   */
+  private observe(generation?: { observed?: boolean }) {
+    const agent = this.agent
+    if (!agent || generation?.observed) return
+    if (generation) generation.observed = true
+    const frames = agent.state.model?.input.includes("image") ? Object.entries(this.frames ?? {}) : []
+    const content: (TextContent | ImageContent)[] = [{ type: "text", text: frames.length ? UPDATE + " The current frames follow." : UPDATE }]
+    for (const [name, data] of frames) content.push({ type: "text", text: name }, { type: "image", mimeType: "image/jpeg", data })
+    agent.steer({ role: "user", content, timestamp: Date.now() })
   }
 
   private interrupt(run: Run) {

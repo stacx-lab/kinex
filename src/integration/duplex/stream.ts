@@ -29,10 +29,10 @@ export function streamExec(session: DuplexSession, model: Pick<AssistantMessage,
     if (session.generation !== generationState) return
     detach()
     if (!call?.run) {
-      // No exec was admitted. Discard incomplete tool calls, then let Pi deliver the steering message.
+      // No exec was admitted. Discard incomplete tool calls; the queued user message or camera update starts the next turn.
       const message: AssistantMessage = {
         ...partial, stopReason: "stop",
-        content: [{ type: "text", text: session.visualReplan ? "Generation interrupted before execution (visual observation)." : "Generation interrupted before execution." }],
+        content: [{ type: "text", text: "Generation interrupted before execution." }],
       }
       output.push({ type: "done", reason: "stop", message })
       generation.abort()
