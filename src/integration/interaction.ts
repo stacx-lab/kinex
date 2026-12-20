@@ -5,6 +5,9 @@ import { PermissionDeniedError, QuestionDeclinedError, kinexPermissionAction, lo
 import YOLO from "./yolo-answer.txt"
 import UNATTENDED from "./unattended-answer.txt"
 
+// A permission granted for the rest of a session.
+const grant = (ctx: ExtensionContext, permission: string) => `${ctx.sessionManager.getSessionId()}:${permission}`
+
 export type Mode = "ask" | "auto" | "yolo"
 export class Interaction {
   private calls = new AsyncLocalStorage<{ ctx: ExtensionContext; signal: AbortSignal }>()
@@ -14,7 +17,7 @@ export class Interaction {
   constructor(public mode: Mode) {}
 
   preapproved(ctx: ExtensionContext, permission: string) {
-    return this.mode !== "ask" || this.grants.has(ctx.sessionManager.getSessionId() + ":" + permission)
+    return this.mode !== "ask" || this.grants.has(grant(ctx, permission))
   }
 
   reset() {
@@ -51,7 +54,7 @@ export class Interaction {
       if (action === "ask" && ctx.hasUI) {
         const choice = await this.dialog(() => ctx.ui.select(`Kinex: ${request.permission}\n${request.description}`, ["Allow once", "Allow for this session", "Deny"], { signal, blockedKind: "permission" }))
         signal.throwIfAborted()
-        if (choice === "Allow for this session") this.grants.add(ctx.sessionManager.getSessionId() + ":" + request.permission)
+        if (choice === "Allow for this session") this.grants.add(grant(ctx, request.permission))
         if (choice === "Allow once" || choice === "Allow for this session") return
       }
       throw new PermissionDeniedError(request.permission)

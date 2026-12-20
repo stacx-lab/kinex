@@ -33,7 +33,8 @@ export class DuplexSession {
   private task = ""
   private paused = false
   private agent?: AgentSession["agent"]
-  private revoked = false
+  /** Work was interrupted this turn: no further tool call runs until the next one. */
+  interrupted = false
   private monitor?: { stop: AbortController; done: Promise<void> }
   private frames?: Snapshot["current"]
   private previous?: Snapshot["previous"]
@@ -82,7 +83,7 @@ export class DuplexSession {
   }
 
   beginTurn() {
-    this.revoked = false
+    this.interrupted = false
     this.steering = undefined
     if (this.monitor || !this.ctx || !this.interaction.preapproved(this.ctx, "python_tool")) return
     if (this.judge === luna && !process.env.OPENAI_API_KEY) return
@@ -105,12 +106,11 @@ export class DuplexSession {
     return !!run && !run.done && !run.cell.interrupted
   }
 
-  get interrupted() { return this.revoked }
   get running() { return !!this.current }
 
   open(id: string, args: Record<string, unknown>, signal?: AbortSignal, stream?: ExecCell) {
     const ctx = this.ctx
-    if (!ctx || this.current || this.draining || this.revoked) throw new Error("Duplex execution is unavailable")
+    if (!ctx || this.current || this.draining || this.interrupted) throw new Error("Duplex execution is unavailable")
     const cell = stream ?? new ExecCell()
     if (!stream) cell.append(String(args.python))
     const result = this.interaction.run(ctx, signal, abort => this.tools.call("exec", args, {
@@ -141,7 +141,7 @@ export class DuplexSession {
       if (typeof args.timeout_s === "number") run.cell.retime?.(args.timeout_s)
       const outcome = await Promise.race([run.result, run.cell.interruption.promise])
       // The host reports the stop location before it finishes device cleanup.
-      if (typeof outcome === "string" && this.revoked && !run.stopping && !run.fault && !signal?.aborted) {
+      if (typeof outcome === "string" && this.interrupted && !run.stopping && !run.fault && !signal?.aborted) {
         this.draining = run.result
         return run.cell.interruptionResult(outcome)
       }
@@ -225,7 +225,7 @@ export class DuplexSession {
   }
 
   private interrupt(run: Run) {
-    this.revoked = true
+    this.interrupted = true
     run.cell.control("interrupt")
     this.generation?.cut()
   }

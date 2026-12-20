@@ -133,8 +133,9 @@ class Cell:
                     raise Interrupted()
             await self.changed.wait()
 
-    async def blocks(self, filename, source):
+    async def blocks(self, source):
         # Complete calls compile once. A stream yields one top-level block at a time.
+        filename = self.filename
         if source is not None:
             await self.ready()
             linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
@@ -168,13 +169,12 @@ class Cell:
             offset += part.count("\n")
             yield tree
 
-    async def execute(self, filename, source=None):
+    async def execute(self, source=None):
         with self.lock:
             self.loop, self.task = asyncio.get_running_loop(), asyncio.current_task()
-        names = self.module.__dict__
-        value = None
+        filename, names, value = self.filename, self.module.__dict__, None
         try:
-            async for tree in self.blocks(filename, source):
+            async for tree in self.blocks(source):
                 if not tree.body:
                     continue
                 self.block = span(tree.body)

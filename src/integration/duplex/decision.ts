@@ -144,14 +144,14 @@ export const luna: Judge = async (snapshot, signal) => {
   const answers = data?.answers
   if (!Array.isArray(answers)) return fallback(snapshot)
   if (impacts) {
-    const probability = answers.find(a => a?.type === "predicate" && a.name === "change")?.probability
+    const probability = answers.find(a => a?.type === "predicate" && a.name === "change")?.probability ?? NaN
     const effect = answers.find(a => a?.type === "choice" && a.name === "effect")?.choice
     const option = impacts.find(o => o.value === effect)
-    if (!option || probability === undefined || !Number.isFinite(probability) || probability < 0 || probability > 1) return
+    if (!option || !(probability >= 0 && probability <= 1)) return
     return probability >= 0.75 ? option.decision : "CONTINUE"
   }
-  const answer = answers[0]
-  if (answer?.type !== "choice" || answer.name !== "interruption" ||
-    answer.confidence === undefined || !Number.isFinite(answer.confidence) || answer.confidence < 0.8) return fallback(snapshot)
+  const answer = answers[0], confidence = answer?.confidence ?? NaN
+  if (answer?.type !== "choice" || answer.name !== "interruption" || !(Number.isFinite(confidence) && confidence >= 0.8))
+    return fallback(snapshot)
   return available.find(option => option.value === answer.choice)?.value ?? fallback(snapshot)
 }

@@ -64,7 +64,7 @@ def program(request, cell):
     sys.path.insert(0, os.path.dirname(file) if file else os.getcwd())
     module = sys.modules["__main__"] = cell.module if cell else ModuleType("__main__")
     if cell:
-        return asyncio.run(cell.execute(cell.filename, request.get("source")))
+        return asyncio.run(cell.execute(request.get("source")))
     if file:
         module.__file__ = file
         with open(file, "rb") as handle:
@@ -129,8 +129,7 @@ def failed(error, cell=None):
     frame = trace
     while frame and not frame.tb_frame.f_code.co_filename.startswith("<exec"):
         frame = frame.tb_next
-    if frame:
-        trace = frame
+    trace = frame or trace
     text = "".join(traceback.format_exception(type(error), error, trace)).rstrip()
     # The running call reads as <exec>; functions kept from earlier calls name their own.
     return {"error": text.replace(f'File "{cell.filename}"', f'File "{SOURCE}"') if cell else text}
