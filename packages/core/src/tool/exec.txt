@@ -1,29 +1,16 @@
-Run a Python program in the workspace's Kinex Python, given as python source or a saved file. Python cannot load or unload devices or control recording.
-A program is a complete script that ends with finish:
-  import asyncio
-  from kinex import args, device, finish, lib, world
-
-  async def side(arm, gripper, above, lifted):
-      await arm.action("move")(pose=above)
-      await gripper.action("grasp")()
-      return await arm.action("move")(pose=lifted)
-
-  async def main():
-      left = side(device("left_arm"), device("left_gripper"), *args()["left"])
-      right = side(device("right_arm"), device("right_gripper"), *args()["right"])
-      results = await asyncio.gather(left, right)
-      state = await device("left_arm").topic("joint_state").next()
-      finish({"results": results, "positions": state.position})
-
-  asyncio.run(main())
-finish(result=None, file=None) is the only way to return. result is JSON data: messages, arrays, poses and times are converted. file attaches the images you must see: an image message or path, or a list of them. Printed text is returned too; keep it short.
+Run inline Python (python) or a saved script (file) in the workspace's Kinex Python. Python cannot load or unload devices or control recording.
+Inline Python has asyncio, kinex, args, device, finish, lib and world ready to use. Write top-level await directly. Put one operation per line. For example:
+  state = await device("arm").topic("joint_state").next()
+  {"positions": state.position}
+The last top-level expression returns JSON data. Messages, arrays, poses and times are converted. Without a final expression the result is null. Printed text is also returned. Use finish(result=None, file=None) for early return or to attach images by path or image message, singly or in a list.
+Inline names persist within the current session while the runtime and world stay active, devices and their operations included. Tasks, subscriptions and goals belong to the call that started them. Use fresh observations for decisions. Saved scripts run independently with their own imports and event loop and use finish to return results.
 device(name) is a device: .describe() is its description with its operations' descriptions and interfaces, .profile its whole profile. Reach a loaded device's operations by their declared names; each has .describe() for its own.
 - topic(op): await .next() is an output's next message, .latest the last received; await .publish(message) commands an input.
 - service(op)(**fields): await it for the response; a rejection raises kinex.OperationError.
 - action(op)(**fields) sends a goal and returns it at once; await the goal to wait until it has ended: that gives its result, or raises if the device rejected, aborted or cancelled it. goal.status, goal.result and goal.feedback follow it; await goal.cancel() ends it.
 A pose field takes kinex.pose(value) or [x, y, z, qx, qy, qz, qw]; a time field takes seconds.
 world is time. await world.now() is (time_s, used_s, max_s): world time and the time budget in seconds, None without one. await world.wait(seconds) waits seconds of world time; async for now in world.rate(hz) ticks. Time passes for a program only while it awaits a goal or a world wait, never with asyncio.sleep or time.sleep.
-Run devices at the same time with asyncio: send their goals and await asyncio.gather(goal_a, goal_b), or gather one coroutine per arm, each awaiting its own steps in turn, as above. Awaiting goals one after another runs them one after another.
+Run devices at the same time with asyncio: send their goals and await asyncio.gather(goal_a, goal_b), or gather one coroutine per arm, each awaiting its own steps in turn. Awaiting goals one after another runs them one after another.
 Sending is not arrival: after a topic command, wait, then read fresh feedback. Bound every loop.
 lib holds reusable functions: find them with the lib tool, call lib.module.function(...).
 await kinex.subagent(instruction, show={"wrist": image}) returns a model's judgment as text; it sees only what is shown and has no tools, so state the reply's form and check it.

@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duplex 对照实验</title>
+<meta name="claude:search" content="机器人 Agent 实验回放页：同一仿真任务下开、关 Duplex的运行任选两次并排播放录像，汇总表列出每次运行从扰动到停下、主模型得知、到达新目标和完成的时间，下方按时间轴标出主模型请求、思考与工具调用、Python 执行、机械臂动作、快速回路（Decisions API）的判定与中断。可切换场景、缩放时间轴、点击任一片段查看代码、结果和判定细节。类似带泳道的会话回放或实验报告。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#070f26);--ink:light-dark(#0b1f4b,#e6ebf7);--soft:light-dark(#53607f,#9aa6c6);--panel:light-dark(#f2f4f9,#0e1937);--line:light-dark(#d8deea,#24315c);--band:#0b1f4b;--acc:#e0115f;
+--wait:light-dark(#dfe4f0,#26345c);--think:light-dark(#a7b8e0,#465c94);--text:light-dark(#6f86c4,#7088c8);--toolcall:light-dark(#2f4a8a,#9db2ec);
+--ok:#1f8a7a;--err:#e39b2d;--int:#e0115f;--cut:#7a4fd0;--other:light-dark(#bcc4d6,#3a466f);--arm:#2e6f8e;--grip:#b07d2b;--user:#0a5cff;--j0:light-dark(#cdd3e0,#2a3660)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display","Red Hat Text",system-ui,sans-serif;font-weight:700;line-height:1.05;margin:0}
+.band{padding:clamp(22px,3.5vw,48px) max(4vw,16px)}
+.top{background:var(--band);color:#fff}
+.top h1{font-size:clamp(28px,4.2vw,46px);max-width:24ch}
+.top p{margin:.7em 0 0;color:#c9d3ee;max-width:80ch}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px;margin-top:22px}
+.fig{background:#13295f;border-radius:10px;padding:14px 16px;cursor:pointer;border:2px solid transparent}
+.fig[aria-current=true]{border-color:#fff}
+.fig h3{font-size:18px;margin-bottom:6px}
+.fig .row{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:#dbe2f5}
+.fig b{font-size:24px;color:#fff;font-family:"Red Hat Display",sans-serif}
+.fig .hit{color:#ff8fb8}
+.fig small{display:block;text-align:right;color:#aebbe0;font-size:13px;margin:-2px 0 4px}
+main{padding:0 max(4vw,16px) 48px;max-width:1500px;margin:0 auto}
+.lead{margin:22px 0 4px;font-size:17px;max-width:90ch}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px;margin-top:14px}
+figure{margin:0;background:var(--panel);border-radius:10px;overflow:hidden}
+figcaption{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:10px 14px}
+figcaption h2{font-size:22px}
+.badge{font-weight:700;font-size:14px;padding:2px 10px;border-radius:99px;background:var(--line)}
+.badge.yes{background:var(--ok);color:#fff}.badge.no{background:var(--acc);color:#fff}
+.screen{position:relative;background:#000;aspect-ratio:4/3}
+.screen video{width:100%;height:100%;display:block;object-fit:contain}
+.screen .over{position:absolute;inset:auto 0 0 0;padding:6px 10px;font-size:13px;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.75))}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:2px 14px;padding:10px 14px;font-size:14px}
+.stats div{display:flex;justify-content:space-between;gap:6px;border-bottom:1px solid var(--line);padding:3px 0}
+.stats span{color:var(--soft)}
+.controls{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);margin-top:10px}
+button,select{font:inherit;font-size:16px;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.primary{background:var(--band);color:#fff;border-color:var(--band);min-width:92px}
+button:focus-visible,select:focus-visible,input:focus-visible,.seg:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#scrub{flex:1 1 220px;accent-color:var(--acc);min-height:44px}
+#clock{font-variant-numeric:tabular-nums;font-weight:700;min-width:7ch}
+.lanes{margin-top:18px}
+.run{margin-bottom:22px}
+.run h3{font-size:19px;margin:0 0 6px}
+.lane{display:grid;grid-template-columns:7.5em minmax(0,1fr);align-items:center;gap:8px}
+.lane>span{font-size:13px;color:var(--soft);text-align:right}
+.track{position:relative;height:24px;background:var(--panel);border-bottom:1px solid var(--bg);overflow:hidden;cursor:pointer}
+.track.tall{height:60px}
+.seg{position:absolute;top:3px;bottom:3px;border-radius:3px;min-width:2px}
+.seg.thin{top:9px;bottom:9px}
+.mk{position:absolute;top:0;bottom:0;width:3px;margin-left:-1px}
+.mk.big{width:4px;margin-left:-2px}
+.mk.flag::after{content:attr(data-l);position:absolute;top:var(--row,2px);left:6px;font-size:12px;white-space:nowrap;color:var(--ink);background:var(--bg);padding:0 4px;border-radius:3px}
+.blk{position:absolute;top:0;width:1px;height:5px;background:#fff;opacity:.85}
+.early{background-image:repeating-linear-gradient(135deg,transparent 0 4px,rgba(255,255,255,.55) 4px 7px)}
+.head{position:absolute;top:0;bottom:0;width:2px;background:var(--acc);pointer-events:none;z-index:3}
+.axis{position:relative;height:20px;font-size:12px;color:var(--soft)}
+.axis i{position:absolute;top:0;font-style:normal;transform:translateX(-50%)}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--soft);margin:6px 0 0}
+.key b{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:5px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:16px;margin-top:10px}
+#detail{background:var(--panel);border-radius:10px;padding:14px 16px;min-height:120px;margin-top:6px}
+#detail h3{font-size:19px;margin-bottom:6px}
+#detail .meta{color:var(--soft);font-size:14px;margin-bottom:8px}
+pre{overflow-x:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;max-height:340px;white-space:pre-wrap;overflow-wrap:anywhere}
+ol.events{list-style:none;margin:0;padding:0;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+ol.events li{display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
+ol.events li:hover{background:var(--panel)}
+ol.events time{font-variant-numeric:tabular-nums;color:var(--soft)}
+ol.events li.hot{color:var(--acc);font-weight:700}
+h2.sec{font-size:24px;margin:30px 0 4px}
+.tablewrap{overflow-x:auto;margin-top:8px}
+table{border-collapse:collapse;font-size:15px;min-width:560px;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 12px;border-bottom:1px solid var(--line)}
+thead th{color:var(--soft);font-weight:500;font-size:14px}
+tbody th{font-weight:500}
+td b{color:var(--ink)}
+a{color:var(--acc)}
+.note{color:var(--soft);font-size:14px;max-width:95ch}
+.choose{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:10px;font-size:15px}
+.choose label{display:flex;gap:8px;align-items:center}
+tr.agg th,tr.agg td{background:var(--panel);font-weight:700}
+td.miss{color:var(--soft)}
+@media (max-width:900px){.controls{position:static}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band top">
+  <h1 id="title">Duplex 对照实验</h1>
+  <p id="setup">加载实验数据…</p>
+  <div class="figs" id="figs"></div>
+</header>
+<main>
+  <section id="comparing" hidden>
+    <h2 class="sec" id="compareHeading">和上一批对比</h2>
+    <p class="note" id="compareNote"></p>
+    <div id="compare" class="tablewrap"></div>
+  </section>
+  <section><h2 class="sec" id="tableHeading">所有运行</h2><p class="note">时间都从扰动（移碗或改口）算起，单位秒；“—”表示没有发生。停下：正在执行的代码在 5 秒内被快速回路中断。改瞄：发出第一条瞄准碗新位置（8 cm 内）的移动命令。过时命令：改瞄之前仍瞄准碗原位置的移动命令数。送达：模型第一次看到变化的方式。得知：改口进入主模型后写出的第一个 token。重新抓起：移碗后碗再次离开桌面 2 cm。到柜上：改口后碗被移到木柜上方 10 cm 内。完成：仿真判定碗在盘子上，或改口后碗留在木柜顶上、夹爪已离开。每组第一行是中位数。点击一行在下方并排查看。</p><div id="runs" class="tablewrap"></div></section>
+  <p class="lead" id="lead"></p>
+  <div class="choose"><label>左 <select id="left" aria-label="左侧运行"></select></label><label>右 <select id="right" aria-label="右侧运行"></select></label></div>
+  <div class="pair" id="pair"></div>
+  <div class="controls">
+    <button class="primary" id="play" type="button">播放</button>
+    <span id="clock">0:00</span>
+    <input id="scrub" type="range" min="0" max="100" step="0.1" value="0" aria-label="时间">
+    <select id="speed" aria-label="速度"><option value="1">1×</option><option value="2">2×</option><option value="4" selected>4×</option><option value="8">8×</option></select>
+    <select id="view" aria-label="视角"><option value="third_person">第三人称</option><option value="wrist">腕部相机</option></select>
+    <select id="zoom" aria-label="时间轴范围"><option value="0">全程</option><option value="300">5 分钟</option><option value="60" selected>1 分钟</option><option value="20">20 秒</option></select>
+  </div>
+  <div class="key" id="legend"></div>
+  <div class="lanes" id="lanes"></div>
+  <div class="grid2">
+    <section><h2 class="sec">选中片段</h2><div id="detail"><p class="note">点击时间轴上的任一片段或下方事件，查看代码、结果与判定。</p></div></section>
+    <section><h2 class="sec">关键事件</h2><div class="grid2" id="events"></div></section>
+  </div>
+  <h2 class="sec">怎么读这页</h2>
+  <p class="note" id="method">并排的是上方选中的两次运行，横轴是各自 Agent 启动后的秒数。录像按仿真时钟对齐：仿真时间与墙钟的对应来自物理日志，误差在一帧（0.1 秒）以内。主模型泳道：浅色为请求到首个 token 的等待，中间色为思考，深色为工具调用参数的生成。执行泳道：斜纹部分是工具调用参数还没生成完、Python 已经开始执行的时间（只有 Duplex 有）；白色小刻度是每个顶层代码块开始执行的时刻。快速回路泳道：灰色深浅表示每秒发出的 Decisions 请求数，彩色标记是判定为变化或给出中断的请求。事件泳道的“画面送达”是快速回路把当前画面作为用户消息加入主模型上下文的时刻。</p>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id)
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const fmt=t=>{t=Math.max(0,t);const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(t<600?1:0)}
+const NAMES={still:'静止场景',moved:'接近时移碗',hover:'悬停时移碗',steer:'放下前改口'}
+const LEAD={still:'没有任何扰动，比较各模式的执行方式和完成情况。',moved:'机械臂移向碗、夹爪离碗 10 cm 以内时，仿真把碗瞬移到新位置。此时通常在执行动作，看快速回路多快停下旧动作、主模型多快按新位置重来。',hover:'机械臂停在碗附近 0.4 秒、没有动作在执行时（主模型通常正在写下一步），仿真把碗瞬移到新位置。看快速回路截断这一步之后，主模型多快按新位置重来。',steer:'碗已被抬起、移到盘子上方 6 cm 以内时，用户改口：不放盘子，改放木柜顶上。看改口多快进入主模型、旧的放置动作有没有被打断。'}
+const PATH={'frames-interrupt':'中断后附画面','frames-cut':'截断后附画面','frames-late':'回复结束后补画面',cut:'截断，无画面',interrupt:'中断，无画面',none:'下一次 exec 才看到'}
+const ARM={on:'开 Duplex',off:'关 Duplex'}
+const ARMNOTE={on:'快速回路的决定截断生成或中断执行，并把当前画面作为用户消息附给主模型',off:'没有快速回路，改口要等当前 exec 结束'}
+const APPLIED={interrupt_exec:'已中断执行',finished:'执行已结束，未采用',stale:'代码块已变，未采用',skipped:'未发请求',none:'无结果',no_change:'继续',unrelated:'继续',handled:'继续',replan:'停止生成',invalid:'中断执行',CONTINUE:'继续',INTERRUPT_GENERATION:'停止生成',INTERRUPT_EXEC:'中断执行'}
+function compare(){
+  const rows=data.scenarios.flatMap(s=>s.runs.map(r=>{const p=data.meta.compare.runs[r.name];if(!p)return '';const g=r.actions.filter(a=>a.name==='gripper.grasp').length
+    const cell=(a,b,f)=>`<td>${f(a)} → <b>${f(b)}</b></td>`
+    return `<tr><th scope="row">${esc(NAMES[s.id]||s.id)} · ${esc(ARM[r.arm]||r.arm)}</th>${cell(p[0],r.success,v=>v?'成功':'未完成')}${cell(p[1],r.end,v=>fmt(v).replace(/\.\d$/,''))}${cell(p[2],r.stats.turns,v=>v)}${cell(p[3],g,v=>v)}${cell(p[4],r.stats.cost,v=>'$'+v.toFixed(2))}</tr>`})).join('')
+  $('compare').innerHTML=`<table><thead><tr><th>运行</th><th>结果</th><th>用时</th><th>主模型轮数</th><th>抓取次数</th><th>主模型费用</th></tr></thead><tbody>${rows}</tbody></table>`
+}
+const TOOLCOLOR={ok:'var(--ok)',error:'var(--err)',interrupted:'var(--int)',cut:'var(--cut)'}
+const VERDICT={no_change:['未见变化','var(--j0)'],unrelated:['有变化·无关','#e8a3c0'],handled:['有变化·代码已处理','#e8a3c0'],replan:['有变化·停止生成','var(--cut)'],invalid:['有变化·中断执行','var(--int)'],CONTINUE:['改口·继续','var(--user)'],INTERRUPT_GENERATION:['改口·停止生成','var(--cut)'],INTERRUPT_EXEC:['改口·中断执行','var(--int)'],cancelled:['请求取消','var(--other)'],invalid_answer:['无效回答','var(--err)']}
+let data,notes={},sc,t=0,playing=false,last=0,items=[],listed=[],shown=[]
+const multi=s=>s.runs.some(r=>r.rep>1)
+const who=r=>(ARM[r.arm]||r.arm)+(multi(sc)?` #${r.rep}`:'')
+const sec=x=>x==null?'—':typeof x==='number'?x.toFixed(1):x
+const median=xs=>{const v=xs.filter(x=>x!=null).sort((a,b)=>a-b);if(!v.length)return null;const m=v.length>>1;return v.length%2?v[m]:(v[m-1]+v[m])/2}
+
+function simAt(run,x){const c=run.clock;if(!c.length)return x;let lo=0,hi=c.length-1;if(x<=c[0][0])return c[0][1]+(x-c[0][0]);if(x>=c[hi][0])return c[hi][1]+(x-c[hi][0]);while(hi-lo>1){const m=(lo+hi)>>1;c[m][0]<=x?lo=m:hi=m}const a=c[lo],b=c[hi];return a[1]+(b[1]-a[1])*(x-a[0])/(b[0]-a[0])}
+const dur=()=>Math.max(...shown.map(r=>r.end))
+
+function arms(s){const g={};for(const r of s.runs)(g[r.arm]??=[]).push(r);return Object.entries(g)}
+
+function figures(){
+  $('figs').innerHTML=data.scenarios.map(s=>{
+    sc=s
+    const rows=arms(s).map(([arm,all])=>{const rs=all.filter(r=>r.success||!r.error),ok=rs.filter(r=>r.success).length,d=median(rs.map(r=>r.reaction.done)),e=median(rs.map(r=>r.end))
+      return `<div class="row"><span>${esc(ARM[arm]||arm)}</span><span>${ok===rs.length?'<b>':'<b class="hit">'}${ok}/${rs.length}</b> 成功</span></div><small>${s.id==='still'?'中位用时 '+fmt(e).replace(/\.\d$/,''):(median(rs.map(r=>r.reaction.retarget))!=null?'改瞄 '+sec(median(rs.map(r=>r.reaction.retarget)))+' 秒 · ':'')+'完成 '+sec(d)+' 秒（中位）'}</small>`}).join('')
+    return `<div class="fig" tabindex="0" role="button" data-id="${s.id}"><h3>${NAMES[s.id]||esc(s.id)}</h3>${rows}</div>`}).join('')
+  for(const f of document.querySelectorAll('.fig')){f.onclick=()=>{location.hash=f.dataset.id};f.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')f.click()}}
+}
+
+function table(){
+  const still=sc.id==='still',moved=!still&&sc.id!=='steer'
+  const head=still?['运行','结果','完成','总用时','轮数','exec 中断','截断生成','画面送达','费用']
+    :moved?['运行','结果','停下','改瞄','过时命令','送达','重新抓起','完成','总用时','轮数','费用']
+    :['运行','结果','停下','得知','到柜上','完成','总用时','轮数','画面送达','费用']
+  const row=(r,agg)=>{const x=r.reaction,cells=still?[r.success,sec(x.done),fmt(r.end).replace(/\.\d$/,''),r.stats.turns,r.stats.interrupted,r.stats.cuts,r.stats.observations,'$'+r.stats.cost.toFixed(3)]
+      :moved?[r.success,sec(x.halt),sec(x.retarget),x.stale??'—',agg?'':PATH[x.path]||'—',sec(x.reach),sec(x.done),fmt(r.end).replace(/\.\d$/,''),r.stats.turns,'$'+r.stats.cost.toFixed(3)]
+      :[r.success,sec(x.halt),sec(x.informed),sec(x.reach),sec(x.done),fmt(r.end).replace(/\.\d$/,''),r.stats.turns,r.stats.observations,'$'+r.stats.cost.toFixed(3)]
+    cells[0]=agg?cells[0]:r.success?'成功':r.error?'API 出错':'未完成'
+    return cells.map(c=>`<td class="${c==='—'?'miss':''}">${esc(c)}</td>`).join('')}
+  const body=arms(sc).map(([arm,all])=>{
+    // Runs a provider error ended are listed but left out of the medians.
+    const rs=all.filter(r=>r.success||!r.error)
+    const m=k=>median(rs.map(r=>r.reaction[k])),agg={success:`${rs.filter(r=>r.success).length}/${rs.length} 成功`,end:median(rs.map(r=>r.end)),
+      reaction:{halt:m('halt'),informed:m('informed'),retarget:m('retarget'),stale:median(rs.map(r=>r.reaction.stale)),reach:m('reach'),done:m('done')},stats:{turns:median(rs.map(r=>r.stats.turns)),interrupted:median(rs.map(r=>r.stats.interrupted)),cuts:median(rs.map(r=>r.stats.cuts)),observations:median(rs.map(r=>r.stats.observations)),cost:median(rs.map(r=>r.stats.cost))}}
+    return `<tr class="agg"><th scope="row">${esc(ARM[arm]||arm)}</th>${row(agg,true)}</tr>`+all.map(r=>`<tr data-run="${esc(r.name)}" tabindex="0" style="cursor:pointer"><th scope="row">${esc(who(r))}</th>${row(r)}</tr>`).join('')}).join('')
+  $('runs').innerHTML=`<table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`
+  for(const tr of document.querySelectorAll('#runs tr[data-run]')){tr.onclick=()=>{const r=sc.runs.find(r=>r.name===tr.dataset.run);if(shown[0]!==r){$('right').value=shown[0].name;$('left').value=r.name}show(sc.id,true);$('pair').scrollIntoView({behavior:'smooth'})};tr.onkeydown=e=>{if(e.key==='Enter')tr.click()}}
+}
+
+function stat(r){const s=r.stats,x=r.reaction;return [['结果',r.success?'成功':'未完成'],...(x.start!=null?[['扰动→完成',sec(x.done)+' 秒']]:[]),...(r.scenario.steer?[['原任务（放盘子）',r.taskSuccess?'成功':'未完成']]:[]),['墙钟',fmt(r.end)],['主模型轮数',s.turns],['exec 次数',s.execs],['exec 出错',s.execErrors],['被中断',s.interrupted],['截断生成',s.cuts],['画面送达',s.observations],['提前执行',r.duplex?`${s.earlyStart} 次 / ${s.earlySeconds} 秒`:'—'],['Decisions 请求',r.duplex?`${s.judgeCalls} 次 · p50 ${s.judgeP50??'—'} ms`:'—'],['主模型费用',`$${s.cost.toFixed(3)}`],['输出 token',s.tokens[2]]].map(([k,v])=>`<div><span>${k}</span>${esc(v)}</div>`).join('')}
+
+function show(id,keep){
+  const changed=!sc||sc.id!==id||!keep
+  sc=data.scenarios.find(s=>s.id===id)||data.scenarios[0]
+  for(const f of document.querySelectorAll('.fig'))f.setAttribute('aria-current',f.dataset.id===sc.id)
+  $('lead').innerHTML=`<b>${esc(NAMES[sc.id]||sc.id)}</b>：${esc(LEAD[sc.id]||'')}${notes[sc.id]?`<br>${esc(notes[sc.id])}`:''}`
+  if(changed&&!keep){
+    const opts=sc.runs.map(r=>`<option value="${esc(r.name)}">${esc(who(r))} · ${r.success?'成功':'未完成'}</option>`).join('')
+    $('left').innerHTML=$('right').innerHTML=opts
+    const a=sc.runs[0],b=sc.runs.find(r=>r.arm!==a.arm)||sc.runs[1]||a
+    $('left').value=a.name;$('right').value=b.name
+  }
+  shown=[$('left').value,$('right').value].map(n=>sc.runs.find(r=>r.name===n)).filter(Boolean)
+  table()
+  const view=$('view').value
+  $('pair').innerHTML=shown.map((r,i)=>`<figure><figcaption><h2>${esc(who(r))}</h2><span class="badge ${r.success?'yes':'no'}">${r.success?(r.scenario.steer?'完成改口目标':'任务成功'):(r.scenario.steer?'未完成改口目标':'任务未完成')}</span></figcaption><div class="screen">${r.videos.includes(view)?`<video id="v${i}" muted playsinline preload="auto" src="video/${esc(r.name)}-${view}.mp4"></video>`:'<p class="note" style="color:#fff;padding:20px">无录像</p>'}<div class="over" id="o${i}"></div></div><div class="stats">${stat(r)}</div></figure>`).join('')
+  $('scrub').max=dur().toFixed(1)
+  t=Math.min(t,dur())
+  lanes();events();seek(t)
+}
+
+function windowRange(){const z=+$('zoom').value,D=dur();if(!z||z>=D)return [0,D];let a=t-z/2;a=Math.max(0,Math.min(a,D-z));return [a,a+z]}
+
+function lanes(){
+  const [a,b]=windowRange(),W=b-a,pos=x=>((x-a)/W*100),vis=(s,e)=>e>=a&&s<=b
+  const seg=(s,e,color,cls,idx,title)=>vis(s,e)?`<div class="seg ${cls||''}" data-i="${idx}" title="${esc(title)}" style="left:${pos(s)}%;width:${Math.max(.15,(e-s)/W*100)}%;background:${color}"></div>`:''
+    // Labels take the first of three rows with room; one with no room shows on hover only.
+  const px=Math.max(200,($('lanes').clientWidth||800)-130)/100
+  let ends=[]
+  const place=(x,label)=>{const at=pos(x)*px,row=ends.findIndex(e=>e<at);if(row<0&&ends.length>=3)return -1;const r=row<0?ends.length:row;ends[r]=at+[...label].reduce((w,c)=>w+(c.charCodeAt(0)>255?13:7),20);return r}
+  const mark=(x,color,cls,idx,label)=>{if(!vis(x,x))return '';const r=label?place(x,label):-1;return `<div class="mk ${r<0?(cls||'').replace('flag',''):cls||''}" data-i="${idx}" ${r>=0?`data-l="${esc(label)}"`:''} title="${esc(label||'')}" style="left:${pos(x)}%;background:${color};--row:${2+Math.max(r,0)*19}px"></div>`}
+  items=[]
+  const add=o=>(items.push(o),items.length-1)
+  const html=shown.map(r=>{
+    const main=r.turns.map(u=>{const i=add({type:'turn',run:r,o:u});let h=seg(u.start,u.first??u.end,'var(--wait)','',i,'等待首个 token');for(const [s,e,k] of u.spans)h+=seg(s,e,`var(--${k==='thinking'?'think':k==='toolcall'?'toolcall':'text'})`,'',i,k);if(u.cut)h+=mark(u.end,'var(--cut)','big',i,'');return h}).join('')
+    const exec=r.tools.map(x=>{const i=add({type:'tool',run:r,o:x});const c=x.name==='exec'?TOOLCOLOR[x.outcome]:'var(--other)';let h=seg(x.start,x.end,c,x.name==='exec'?'':'thin',i,`${x.name} · ${x.outcome}`);if(x.dispatch-x.start>.05)h+=seg(x.start,x.dispatch,c,'early',i,'参数未生成完、已开始执行');for(const [bt] of x.blocks)if(vis(bt,bt))h+=`<div class="blk" style="left:${pos(bt)}%"></div>`;return h}).join('')
+    const robot=r.actions.map(x=>seg(x.start,x.end,x.name.startsWith('gripper')?'var(--grip)':'var(--arm)',x.ok===false?'thin':'',add({type:'action',run:r,o:x}),x.name)).join('')+r.marks.filter(m=>m.kind==='stop').map(m=>mark(m.t,'var(--acc)','',add({type:'mark',run:r,o:m}))).join('')
+    let fast=''
+    if(r.duplex){const bins={};for(const j of r.judges)bins[Math.floor(j.t)]=(bins[Math.floor(j.t)]||0)+1
+      for(const [k,n] of Object.entries(bins)){const s=+k;if(vis(s,s+1))fast+=`<div class="seg" style="left:${pos(s)}%;width:${100/W}%;background:var(--j0);opacity:${Math.min(1,.25+n/8)};top:${12-Math.min(9,n*1.5)}px;bottom:3px;pointer-events:none"></div>`}
+      for(const j of r.judges)if(j.verdict!=='no_change'){const v=VERDICT[j.verdict]||[j.verdict,'var(--other)'];fast+=mark(j.t,v[1],['invalid','replan','INTERRUPT_EXEC','INTERRUPT_GENERATION'].includes(j.verdict)?'big':'',add({type:'judge',run:r,o:j}),'')}}
+    ends=[]
+    const ev=r.marks.filter(m=>m.kind!=='stop'&&m.kind!=='control').map(m=>mark(m.t,{moved:'var(--ink)',trigger:'var(--ink)',steer:'var(--user)',delivered:'var(--user)',observe:'var(--ok)',motion:'var(--arm)',end:'var(--soft)',cut:'var(--cut)'}[m.kind]||'var(--soft)',m.kind==='cut'?'flag big':'flag',add({type:'mark',run:r,o:m}),{moved:'移碗',trigger:'改口时机',steer:'改口',delivered:'改口送达',observe:'画面送达',motion:'首次运动',end:m.label,cut:'截断生成'}[m.kind]||m.label)).join('')
+      +r.tools.filter(x=>x.outcome==='interrupted'||x.outcome==='cut').map(x=>mark(x.end,'var(--int)','flag big',add({type:'tool',run:r,o:x}),x.outcome==='cut'?'只停生成':'中断')).join('')
+    const lane=(name,inner,cls)=>`<div class="lane"><span>${name}</span><div class="track ${cls||''}" data-run="${esc(r.name)}">${inner}<div class="head"></div></div></div>`
+    return `<div class="run"><h3>${esc(who(r))}</h3>${lane('主模型 API',main)}${lane('执行',exec)}${lane('机械臂动作',robot)}${lane('快速回路',r.duplex?fast:'<span class="note" style="padding-left:8px;line-height:24px">关闭</span>')}${lane('事件',ev,'tall')}</div>`}).join('')
+  const room=Math.max(3,Math.floor((($('lanes').clientWidth||800)-130)/64))
+  const step=[1,2,5,10,15,30,60,120,300].find(s=>W/s<=room)||600
+  let ticks='';for(let x=Math.ceil(a/step)*step;x<=b;x+=step)ticks+=`<i style="left:${pos(x)}%">${fmt(x).replace(/\.0$/,'')}</i>`
+  $('lanes').innerHTML=html+`<div class="lane"><span>秒</span><div class="axis">${ticks}</div></div>`
+  for(const tr of document.querySelectorAll('.track'))tr.onclick=e=>{const el=e.target.closest('[data-i]');if(el){pick(items[+el.dataset.i]);return}const r=tr.getBoundingClientRect();seek(a+(e.clientX-r.left)/r.width*W)}
+  heads()
+}
+
+function heads(){const [a,b]=windowRange();for(const h of document.querySelectorAll('.head'))h.style.left=((t-a)/(b-a)*100)+'%'}
+
+function code(s){return `<pre>${esc(s)}</pre>`}
+function pick(it){
+  if(!it)return
+  const {type,run,o}=it,name=who(run)
+  let h=''
+  if(type==='turn')h=`<h3>${name} · 主模型第 ${run.turns.indexOf(o)+1} 轮${o.cut?' · 生成被快速回路截断':''}</h3><p class="meta">${fmt(o.start)} 发出请求 · 首 token ${o.first!=null?((o.first-o.start)*1000).toFixed(0)+' ms':'—'} · 共 ${(o.end-o.start).toFixed(1)} 秒 · 结束原因 ${esc(o.reason)} · 输入 ${o.tokens[0]}+缓存 ${o.tokens[1]} / 输出 ${o.tokens[2]} token</p>${o.error?code(o.error):''}${o.thinking?`<p class="meta">思考摘录</p>${code(o.thinking)}`:''}${o.text?`<p class="meta">回复文本</p>${code(o.text)}`:''}${o.calls.map(c=>`<p class="meta">工具调用 ${esc(c.name)} ${c.desc?'· '+esc(c.desc):''}</p>${code(c.args)}`).join('')}`
+  else if(type==='tool')h=`<h3>${name} · ${esc(o.name)} · ${{ok:'正常',error:'出错',interrupted:'被中断',cut:'生成被截断'}[o.outcome]}</h3><p class="meta">${fmt(o.start)} 开始 · ${o.dispatch-o.start>.05?`参数生成完之前已执行 ${(o.dispatch-o.start).toFixed(2)} 秒 · `:''}${fmt(o.end)} 返回 · 共 ${(o.end-o.start).toFixed(1)} 秒${o.blocks.length?` · ${o.blocks.length} 个顶层代码块`:''}</p>${code(o.result)}${o.blocks.length?`<p class="meta">代码块（开始时间 → 行号）</p>${code(o.blocks.map(([bt,s,e])=>fmt(bt)+'  行 '+(s===e?s:s+'-'+e)).join('\n'))}`:''}`
+  else if(type==='action')h=`<h3>${name} · ${esc(o.name)}</h3><p class="meta">${fmt(o.start)} → ${fmt(o.end)} · ${o.ok===false?'失败':o.ok?'完成':'未返回'}</p>${code(o.detail)}`
+  else if(type==='judge'){const v=VERDICT[o.verdict]||[o.verdict];h=`<h3>${name} · 快速回路：${esc(v[0])}</h3><p class="meta">${fmt(o.t)} 发出 · ${o.ms} ms · ${o.user?'用户输入判定':'相机判定'} · ${o.executing?'执行中':''}${o.generating?' 生成中':''}${o.block?` · 代码块 行 ${o.block[0]}-${o.block[1]}`:''}${o.applied?` · Duplex 处理：${esc(APPLIED[o.applied]||o.applied)}`:''}${o.moved!=null?` · 仿真记录：此前 1.5 秒内碗或夹爪最大位移 ${(o.moved*100).toFixed(1)} cm${o.moved<.005?'（误报）':''}`:''}</p>${o.state?`<p class="meta">发给 Decisions 的文本</p>${code(o.state)}`:''}${o.answers?`<p class="meta">回答</p>${code(JSON.stringify(o.answers,null,1))}`:''}`}
+  else h=`<h3>${name} · ${esc(o.label)}</h3><p class="meta">${fmt(o.t)}</p>`
+  $('detail').innerHTML=h
+  seek(o.start??o.t)
+}
+
+function events(){
+  listed=[]
+  $('events').innerHTML=shown.map(r=>{
+    const list=[]
+    for(const m of r.marks)if(m.kind!=='stop'&&m.kind!=='control'&&m.kind!=='cut')list.push([m.t,m.label,['moved','steer'].includes(m.kind),{type:'mark',run:r,o:m}])
+    for(const x of r.tools)if(x.outcome==='interrupted'||x.outcome==='cut')list.push([x.end,`${x.name} ${x.outcome==='cut'?'生成被截断':'被中断'}：${x.result.slice(0,80)}`,true,{type:'tool',run:r,o:x}])
+    for(const j of r.judges)if(j.verdict!=='no_change'){const v=VERDICT[j.verdict]||[j.verdict];list.push([j.t,`快速回路：${v[0]}（${j.ms} ms${j.applied?'，'+(APPLIED[j.applied]||j.applied):''}${j.moved===0?'，仿真中无运动，误报':''}）`,['invalid','INTERRUPT_EXEC','replan','INTERRUPT_GENERATION'].includes(j.verdict),{type:'judge',run:r,o:j}])}
+    list.sort((p,q)=>p[0]-q[0])
+    return `<div><h3>${esc(who(r))}</h3><ol class="events">${list.map(([x,l,hot,it])=>{const i=listed.push(it)-1;return `<li class="${hot?'hot':''}" data-i="${i}" tabindex="0"><time>${fmt(x)}</time><span>${esc(l)}</span></li>`}).join('')||'<li><time></time><span>无</span></li>'}</ol></div>`}).join('')
+  for(const li of document.querySelectorAll('ol.events li[data-i]')){li.onclick=()=>pick(listed[+li.dataset.i]);li.onkeydown=e=>{if(e.key==='Enter')li.click()}}
+}
+
+function sync(force){
+  shown.forEach((r,i)=>{
+    const v=$('v'+i),o=$('o'+i),s=simAt(r,t)
+    const turn=r.turns.find(u=>u.start<=t&&t<=u.end),tool=r.tools.find(x=>x.start<=t&&t<=x.end)
+    if(o)o.textContent=`${fmt(t)} · 仿真 ${s.toFixed(1)} 秒${turn?' · 主模型生成中':''}${tool?' · 执行 '+tool.name:''}${t>r.end?' · 运行已结束':''}`
+    if(!v)return
+    const target=Math.max(0,Math.min(s,(v.duration||1e9)-.05))
+    v.playbackRate=+$('speed').value
+    if(force||Math.abs(v.currentTime-target)>.35*+$('speed').value)v.currentTime=target
+    if(playing&&t<=r.end+2&&v.paused)v.play().catch(()=>{})
+    if((!playing||t>r.end+2)&&!v.paused)v.pause()
+  })
+}
+
+function seek(x){t=Math.max(0,Math.min(x,dur()));$('scrub').value=t;$('clock').textContent=fmt(t);const z=+$('zoom').value;if(z&&z<dur())lanes();else heads();sync(true)}
+
+function tick(now){
+  if(playing){t+=(now-last)/1000*+$('speed').value;if(t>=dur()){t=dur();playing=false;$('play').textContent='播放'}
+    $('scrub').value=t;$('clock').textContent=fmt(t);const z=+$('zoom').value;if(z&&z<dur()&&(now-(tick.redraw||0))>400){tick.redraw=now;lanes()}else heads();sync(false)}
+  last=now;requestAnimationFrame(tick)
+}
+
+$('play').onclick=()=>{playing=!playing;$('play').textContent=playing?'暂停':'播放';if(playing&&t>=dur())t=0;sync(true)}
+$('scrub').oninput=e=>seek(+e.target.value)
+$('speed').onchange=()=>sync(true)
+$('view').onchange=()=>show(sc.id,true)
+$('left').onchange=$('right').onchange=()=>show(sc.id,true)
+$('zoom').onchange=()=>lanes()
+addEventListener('hashchange',()=>show(location.hash.slice(1)))
+addEventListener('keydown',e=>{if(e.target.matches('input,select,textarea'))return;if(e.key===' '){e.preventDefault();$('play').click()}if(e.key==='ArrowRight')seek(t+5);if(e.key==='ArrowLeft')seek(t-5)})
+$('legend').innerHTML=[['等待首 token','var(--wait)'],['思考','var(--think)'],['生成工具参数','var(--toolcall)'],['exec 正常','var(--ok)'],['exec 出错','var(--err)'],['exec 被中断','var(--int)'],['截断生成','var(--cut)'],['画面送达','var(--ok)'],['其他工具','var(--other)'],['机械臂移动','var(--arm)'],['夹爪','var(--grip)'],['用户改口','var(--user)']].map(([l,c])=>`<span><b style="background:${c}"></b>${l}</span>`).join('')
+
+fetch('data.json').then(async res=>{
+  const reader=res.body.getReader();let got=0,parts=[]
+  for(;;){const {done,value}=await reader.read();if(done)break;parts.push(value);got+=value.length;$('setup').textContent=`加载实验数据… ${(got/1024).toFixed(0)} KB`}
+  data=JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()))
+  const r0=data.scenarios[0].runs[0],sc0=r0.scenario
+  const meta=data.meta||{}
+  notes=meta.notes||{}
+  if(meta.title){document.title=meta.title;$('title').textContent=meta.title}
+  const used=[...new Set(data.scenarios.flatMap(s=>s.runs.map(r=>r.arm)))]
+  $('setup').textContent=`LIBERO libero-spatial-01（“${r0.task.split('\n')[0]}”），实时模式。主模型 ${sc0.model}，思考强度 ${sc0.thinking}，最多 ${sc0.turnLimit} 轮、${sc0.limit/60} 分钟；快速回路用 OpenAI Decisions（gpt-6-luna）。模式：${used.map(a=>`${ARM[a]||a}（${ARMNOTE[a]||''}）`).join('；')}。同一场景的运行同时启动、条件相同，只差模式。${meta.setup||''}`
+  if(meta.compare){$('comparing').hidden=false;$('compareHeading').textContent=meta.compare.heading||'和上一批对比';$('compareNote').textContent=meta.compare.note||''}
+  addEventListener('claude:export',e=>e.detail.setRows('#runs',sc.runs.map(r=>({运行:r.name,模式:ARM[r.arm]||r.arm,结果:r.success?'成功':'未完成',停下:r.reaction.halt,改瞄:r.reaction.retarget,过时命令:r.reaction.stale,送达:PATH[r.reaction.path],得知:r.reaction.informed,到达:r.reaction.reach,完成:r.reaction.done,总用时:r.end,轮数:r.stats.turns,画面送达:r.stats.observations,费用:r.stats.cost}))))
+  sc=data.scenarios[0];figures();if(meta.compare)compare()
+  show(location.hash.slice(1)||data.scenarios[0].id)
+  requestAnimationFrame(n=>{last=n;tick(n)})
+}).catch(e=>{$('setup').textContent='数据加载失败：'+e})
+}
+</script>
+</body>
+</html>

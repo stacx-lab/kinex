@@ -13,6 +13,7 @@ import { PermissionDeniedError, failure, failureMetadata } from "./errors.ts"
 import { NamedError } from "../util/error.ts"
 import { create } from "../util/log.ts"
 import type { Context, Result } from "./tool.ts"
+import { ExecCell } from "./cell.ts"
 import { SubagentCall, type SubagentItem } from "./subagent.ts"
 
 const log = create("exec")
@@ -35,7 +36,7 @@ export interface ExecInput {
   argv: string[]
   timeout_s: number
 }
-interface Returned { result: unknown; files: string[] }
+interface Returned { result: unknown; files: string[]; interrupted?: string; through?: number }
 
 async function dispatch(cwd: string, request: Request, ctx: InvocationContext): Promise<Record<string, unknown>> {
   const call = request["call"]
@@ -99,39 +100,64 @@ async function invoke(cwd: string, input: ExecInput, ctx: ExecutionContext): Pro
   let failed = true
   try {
     const result = await dialog(cwd, input, { ...ctx, invocation, abort: AbortSignal.any([ctx.abort, cancel.signal]) })
-    failed = false
+    failed = result.interrupted !== undefined
     return result
   } finally {
-    await releaseInvocation(cwd, invocation, failed).catch(error => { log.warn(String(error)) })
+    await releaseInvocation(cwd, invocation, failed).catch(error => {
+      if (ctx.cell) throw error
+      log.warn(String(error))
+    })
   }
 }
 
-// What finish returned, including null; a program that ends without finish returns null. The
-// program runs in the Python runtime its devices are loaded in, which serves its calls here.
+// Counted from the start of the call. A streamed call's complete arguments may still set timeout_s.
+function deadline(seconds: number, ended: AbortSignal, cell?: ExecCell) {
+  const started = performance.now()
+  const expired = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  const set = (seconds: number) => {
+    clearTimeout(timer)
+    if (ended.aborted) return
+    timer = setTimeout(() => expired.abort(new DOMException("exec timed out", "TimeoutError")),
+      Math.max(0, started + Math.ceil(seconds * 1000) - performance.now())).unref()
+  }
+  set(seconds)
+  ended.addEventListener("abort", () => clearTimeout(timer), { once: true })
+  if (cell) cell.retime = set
+  return expired.signal
+}
+
+// Both streamed and complete cells run in the resident interpreter with the same session identity.
 async function dialog(cwd: string, input: ExecInput, ctx: InvocationContext): Promise<Returned> {
-  const timeout = AbortSignal.timeout(Math.ceil(input.timeout_s * 1000))
-  const signal = AbortSignal.any([ctx.abort, timeout])
   // A call the program stops waiting for ends with it.
   const ended = new AbortController()
+  const timeout = deadline(input.timeout_s, ended.signal, ctx.cell)
+  const signal = AbortSignal.any([ctx.abort, timeout])
   const scoped = { ...ctx, abort: AbortSignal.any([signal, ended.signal]) }
   signal.throwIfAborted()
   const { reply, executable } = await rosExec(cwd, {
-    args: input.args, source: input.python, file: input.file && path.resolve(cwd, input.file), argv: input.argv, cwd,
+    args: input.args, argv: input.argv, cwd, file: input.file && path.resolve(cwd, input.file),
+    session: ctx.cell || (input.python && ExecCell.supports(input.python)) ? ctx.sessionID : undefined,
+    source: ctx.cell ? undefined : input.python,
     // The library roots beyond the shipped one, nearest first, as they are for this program.
     lib: (await libRoots(cwd)).slice(0, -1).map(root => root.directory),
   }, {
     // A subagent's failures are the program's to handle; its other calls are the host's own.
     call: request => request["call"] === "subagent" ? subagent(cwd, request, scoped) : dispatch(cwd, request, scoped),
-    output: ctx.output,
+    output: ctx.output, cell: ctx.cell,
   }, signal).catch((error: unknown) => {
     if (timeout.aborted && !ctx.abort.aborted) throw new ExecError("exec timed out")
+    if (ctx.cell?.interrupted && signal.reason instanceof NamedError && signal.reason.name === "DeviceStopped")
+      return { reply: { interrupted: "" } as Request, executable: "" }
     signal.throwIfAborted()
     throw error
   }).finally(() => ended.abort())
   if (timeout.aborted && !ctx.abort.aborted) throw new ExecError("exec timed out")
+  if ("interrupted" in reply && ctx.cell)
+    return { result: null, files: [], interrupted: String(reply.interrupted) }
   signal.throwIfAborted()
   if ("error" in reply) throw new ExecError(pythonDiagnostic(String(reply["error"]), executable), failureMetadata(reply))
-  return { result: reply["return"], files: z.array(z.string()).parse(reply["files"]) }
+  return { result: reply["return"], through: "through" in reply ? z.number().parse(reply.through) : undefined, files: z.array(z.string()).parse(reply["files"]) }
 }
 
 export async function runExec(input: ExecInput, ctx: Context): Promise<Result> {
@@ -148,14 +174,15 @@ export async function runExec(input: ExecInput, ctx: Context): Promise<Result> {
   const text = (outcome: object) =>
     formatJSON({ output: `${dropped ? `(output truncated: ${dropped} characters dropped)\n` : ""}${output}`, ...outcome })
   try {
-    const { result, files } = await invoke(ctx.directory, input, { ...ctx, output: capture })
+    const { result, files, interrupted, through } = await invoke(ctx.directory, input, { ...ctx, output: capture })
+    if (interrupted !== undefined && ctx.cell) return ctx.cell.interruptionResult(interrupted)
     // The files finish named, in its order; those that are images are attached.
     const attachments = (await Promise.all(files.map(async file => {
       const resolved = path.resolve(ctx.directory, file)
       const mime = await imageMime(resolved)
       return mime ? [{ mime, path: resolved }] : []
     }))).flat()
-    return { title: "exec (Python)", output: text({ result, ...(files.length ? { file: files } : {}) }), ...(attachments.length ? { attachments } : {}) }
+    return { title: "exec (Python)", output: text({ ...(through === undefined ? {} : { generation: "interrupted", executedThroughLine: through }), result, ...(files.length ? { file: files } : {}) }), ...(attachments.length ? { attachments } : {}) }
   } catch (caught) {
     if (caught instanceof PermissionDeniedError) throw caught
     return { title: "exec (Python)", output: text(failure(caught)), isError: true }

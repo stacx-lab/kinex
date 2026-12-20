@@ -5,6 +5,9 @@ import { PermissionDeniedError, QuestionDeclinedError, kinexPermissionAction, lo
 import YOLO from "./yolo-answer.txt"
 import UNATTENDED from "./unattended-answer.txt"
 
+// A permission granted for the rest of a session.
+const grant = (ctx: ExtensionContext, permission: string) => `${ctx.sessionManager.getSessionId()}:${permission}`
+
 export type Mode = "ask" | "auto" | "yolo"
 export class Interaction {
   private calls = new AsyncLocalStorage<{ ctx: ExtensionContext; signal: AbortSignal }>()
@@ -12,6 +15,10 @@ export class Interaction {
   private queue: Promise<unknown> = Promise.resolve()
   private grants = new Set<string>()
   constructor(public mode: Mode) {}
+
+  preapproved(ctx: ExtensionContext, permission: string) {
+    return this.mode !== "ask" || this.grants.has(grant(ctx, permission))
+  }
 
   reset() {
     this.lifetime.abort(new Error("Session ended"))
@@ -41,14 +48,13 @@ export class Interaction {
   readonly host: NonNullable<RuntimeOptions["host"]> = {
     ask: async request => {
       const { ctx, signal } = this.current()
-      const key = `${ctx.sessionManager.getSessionId()}:${request.permission}`
-      if (this.mode !== "ask" || this.grants.has(key)) return
+      if (this.preapproved(ctx, request.permission)) return
       const action = kinexPermissionAction(request.permission, await loadPermissionRules(ctx.cwd), setupPermissionDefaults)
       if (action === "allow") return
       if (action === "ask" && ctx.hasUI) {
         const choice = await this.dialog(() => ctx.ui.select(`Kinex: ${request.permission}\n${request.description}`, ["Allow once", "Allow for this session", "Deny"], { signal, blockedKind: "permission" }))
         signal.throwIfAborted()
-        if (choice === "Allow for this session") this.grants.add(key)
+        if (choice === "Allow for this session") this.grants.add(grant(ctx, request.permission))
         if (choice === "Allow once" || choice === "Allow for this session") return
       }
       throw new PermissionDeniedError(request.permission)

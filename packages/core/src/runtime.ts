@@ -1,5 +1,5 @@
 import { shortID } from "./util/id.ts"
-import { closeRos } from "./device/ros.ts"
+import { closeRos, observeCameras } from "./device/ros.ts"
 import path from "node:path"
 import { pythonEnvironment, initializePython, preparePython } from "./python/environment.ts"
 import { createScope, inScope, withSignal } from "./scope.ts"
@@ -36,6 +36,7 @@ export interface ToolInvocation {
   signal?: AbortSignal
   ask?: Context["ask"]
   questions?: Context["questions"]
+  cell?: Context["cell"]
 }
 
 // Construction is inert: no discovery, nodes, signal handlers or filesystem writes.
@@ -84,7 +85,7 @@ export function createKinexRuntime(options: RuntimeOptions) {
       directory, sessionID: call.sessionID, abort: signal,
       ask: call.ask ?? options.host?.ask ?? (async ({ permission }) => { throw new PermissionDeniedError(permission) }),
       questions: call.questions ?? options.host?.questions ?? (async () => { throw new QuestionDeclinedError() }),
-      subagent: options.host?.subagent,
+      subagent: options.host?.subagent, cell: call.cell,
     }
     return execute(def, input, ctx).then((result) => {
       observe({ type: "tool", name: def.id, callID, status: result.isError ? "error" : "completed", isError: result.isError })
@@ -122,6 +123,8 @@ export function createKinexRuntime(options: RuntimeOptions) {
       load: (name: string) => operation(() => loadSkill(directory, name)),
     },
     devices: {
+      observeCameras: (frames: (images: Record<string, string>) => Promise<void>, signal: AbortSignal) =>
+        scopedOperation(abort => observeCameras(directory, frames, abort), signal),
       operations: () => operation(async () => (await ProfileStore.listDevices(directory)).map(device => ({
         name: device.name, loaded: device.loaded, operations: device.operations,
       }))),

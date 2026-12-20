@@ -1,0 +1,73 @@
+name: arm
+runtime:
+  domain_id: 0
+  nodes: []
+  ready_timeout_s: 30
+  observation: pose_state
+operations:
+  stop:
+    description: Stop motion and hold the measured pose.
+    transport: service
+    direction: input
+    endpoint: /arm/stop
+    type: std_srvs/srv/Trigger
+    qos:
+      depth: 1
+      reliability: reliable
+      durability: volatile
+    timeout_s: 10
+  pose_state:
+    description: 'Measured pose in arm/base, stamped at acquisition: transforms[0].translation is the gripper/tcp
+      position in metres, transforms[0].rotation the arm/flange orientation as a quaternion xyzw.'
+    transport: topic
+    direction: output
+    endpoint: /arm/pose_state
+    type: sensor_msgs/msg/MultiDOFJointState
+    qos:
+      depth: 1
+      reliability: reliable
+      durability: transient_local
+    timeout_s: 10
+  move:
+    description: Move gripper/tcp to position_m=[x,y,z] in arm/base, in metres, along a straight line; allow clearance.
+      orientation_xyzw [x,y,z,w] is an absolute arm/flange orientation in arm/base; omitted, the current one is
+      kept. Feedback every 0.05 s reports position_error_m, orientation_error_rad and steps. Result adds stop_reason
+      and the measured pose [x,y,z,qx,qy,qz,qw] as pose_state reports it. Succeeds within 2 mm and 0.035 rad (reached).
+      Holds on stalled, diverging, max_steps (80) or ended. A newer move or stop ends it.
+    transport: action
+    direction: input
+    endpoint: /arm/move
+    type: custom_interfaces/action/Json
+    qos:
+      depth: 1
+      reliability: reliable
+      durability: volatile
+    timeout_s: 10
+loaded: true
+meta:
+  created_at: '2026-10-19T00:00:00Z'
+  updated_at: '2026-10-20T17:24:01.462Z'
+type: joint
+description: Franka Panda arm moving gripper/tcp in arm/base, whose +x points horizontally toward camera_agentview,
+  +y right in its image and +z up.
+source: introspected
+calibrated_at: null
+method: introspection
+stop:
+  behavior: hold
+  affected_devices:
+  - arm
+frames:
+  base:
+    translation_m:
+    - -0.66
+    - 0.0
+    - 0.912
+    rotation_xyzw:
+    - 0.0
+    - 0.0
+    - 0.0
+    - 1.0
+    parent: world:base
+  flange:
+    parent: arm:base

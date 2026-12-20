@@ -1,0 +1,1 @@
+Has the environment changed between the BEFORE and AFTER images? Ignore changes due solely to camera or robot motion.

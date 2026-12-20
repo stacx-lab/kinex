@@ -8,5 +8,5 @@
 
 How a worker runs code:
 
-- `exec` runs one complete Python program, given as source or as a file; workers are told to save no programs. The program imports what it uses from `kinex`, runs its own `asyncio.run(main())` and ends with `finish(result, file=None)`: `result` is JSON data and `file` names the images to show. Without `finish` the result is null; an uncaught exception is the failure.
+- Workers give exec inline Python. It accepts top-level await and preloads asyncio, kinex, args, device, finish, lib and world. The final expression supplies the result. Use finish for early return or image attachments. Names persist within a session. Workers save no programs.
 - `.kinex/lib/` in a worker's workspace is a root of the `kinex.lib` package: `.kinex/lib/grasp.py` is imported as `from kinex.lib.grasp import pick` or called as `lib.grasp.pick(...)`, never as `import grasp`, which fails. Library functions take device names and reach a device with `device(name)`, imported from `kinex`. The `lib` tool shows a module's docstring and a function's signature and docstring: that is how a worker finds them.

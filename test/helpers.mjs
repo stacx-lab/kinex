@@ -20,7 +20,7 @@ export async function isolate() {
   return { root, cleanup: () => rm(root, { recursive: true, force: true }) }
 }
 
-export async function fakeProvider(t, root) {
+export async function fakeProvider(t, root, api = 'openai-completions', model = {}) {
   const requests = []
   const steps = []
   const fake = { requests, steps, respond: undefined }
@@ -35,7 +35,10 @@ export async function fakeProvider(t, root) {
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     const base = { id: `response-${requests.length}`, object: 'chat.completion.chunk', created: 1, model: 'test' }
     const send = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
-    if (step.tool || step.tools) {
+    if (step.stream) {
+      await step.stream(send, res)
+      if (res.destroyed || res.writableEnded) return
+    } else if (step.tool || step.tools) {
       const calls = step.tools ?? [{ name: step.tool, args: step.args }]
       send({ role: 'assistant', tool_calls: calls.map((call, index) => ({ index, id: `call_${requests.length}_${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) } })) })
       send({}, 'tool_calls')
@@ -49,8 +52,8 @@ export async function fakeProvider(t, root) {
   const config = path.join(root, 'config', 'agent')
   await mkdir(config, { recursive: true })
   await writeFile(path.join(config, 'models.json'), JSON.stringify({ providers: { fake: {
-    api: 'openai-completions', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'fake-only',
-    models: [{ id: 'test', name: 'Fake', input: ['text', 'image'], contextWindow: 128000, maxTokens: 4096, reasoning: false }],
+    api, baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'fake-only',
+    models: [{ id: 'test', name: 'Fake', input: ['text', 'image'], contextWindow: 128000, maxTokens: 4096, reasoning: false, ...model }],
   } } }))
   await writeFile(path.join(config, 'settings.json'), JSON.stringify({ defaultProvider: 'fake', defaultModel: 'test', cacheWarming: 'off', retry: { enabled: true, baseDelayMs: 1, maxRetries: 1, provider: { maxRetries: 0 } } }))
   return fake

@@ -7,6 +7,8 @@ import {
 import { paths, sessionDirectory, settings } from "./settings.ts"
 import { prepareAuthPath } from "./auth.ts"
 import { resolveSession } from "./sessions.ts"
+import { DuplexSession } from "./integration/duplex/session.ts"
+import { modelJudge, type Judge } from "./integration/duplex/decision.ts"
 import { RoboticsOwner } from "./integration/owner.ts"
 import { createSubagents } from "./integration/subagent.ts"
 import { kinexExtension } from "./integration/extension.ts"
@@ -34,6 +36,9 @@ export interface ApplicationOptions {
   provider?: string
   thinkingLevel?: CreateAgentSessionOptions["thinkingLevel"]
   mode?: Mode
+  duplex?: boolean
+  duplexModel?: string
+  judge?: Judge
   enableRecording?: boolean
   continue?: boolean
   session?: string
@@ -44,6 +49,8 @@ export interface ApplicationOptions {
 export async function createApplication(options: ApplicationOptions) {
   const cwd = path.resolve(options.cwd)
   const storage = paths()
+  if (options.duplexModel && (!options.duplex || options.judge))
+    throw new Error("duplexModel requires Duplex mode and cannot be combined with a custom judge")
   if (options.provider && !options.model) throw new Error("--provider requires --model")
   const sessionPath = options.session ? await resolveSession(options.session, cwd) : undefined
   const authPath = await prepareAuthPath(storage.agent, storage.state)
@@ -62,6 +69,8 @@ export async function createApplication(options: ApplicationOptions) {
     directory: () => owner.runtime?.directory ?? cwd, sessionModel: () => owner.model,
     usage: record => owner.appendUsage?.(record),
   })
+  const judge = options.duplexModel ? modelJudge(modelRuntime, options.duplexModel,
+    record => owner.appendUsage?.(record), options.report) : undefined
   const sessionDir = sessionDirectory(cwd)
   const manager = sessionPath ? SessionManager.open(sessionPath, sessionDir)
     : options.continue ? SessionManager.continueRecent(cwd, sessionDir) : SessionManager.create(cwd, sessionDir)
@@ -69,6 +78,7 @@ export async function createApplication(options: ApplicationOptions) {
     const host = await createAgentSessionRuntime(async ({ cwd: directory, sessionManager, sessionStartEvent }) => {
       const core = await owner.enter(directory)
       const capabilities = composeContributions(contributions(core))
+      const duplex = options.duplex ? new DuplexSession(capabilities.tools, core.devices, owner.interaction, judge ?? options.judge) : undefined
       const settingsManager = settings(directory)
       const compaction = await createCompactionControl()
       let submitWorkflow = async (_prompt: string): Promise<void> => { throw new Error("Session is not initialized") }
@@ -80,7 +90,7 @@ export async function createApplication(options: ApplicationOptions) {
           noExtensions: false, noSkills: false, noPromptTemplates: false, noThemes: false,
           systemPrompt: "", appendSystemPrompt: [],
           extensionFactories: [{ name: "kinex", factory: kinexExtension(owner, core, capabilities, options.report ?? (() => {}), {
-            prompt: prompt => submitWorkflow(prompt), settle: () => settle(), compaction,
+            prompt: prompt => submitWorkflow(prompt), settle: () => settle(), compaction, duplex,
           }), hidden: true }],
         },
       })
@@ -94,6 +104,13 @@ export async function createApplication(options: ApplicationOptions) {
       const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent,
         model: resolved.model, thinkingLevel: options.thinkingLevel ?? resolved.thinkingLevel })
       compaction.bind(result.session)
+      duplex?.bind(result.session, () => {
+        // Third-party vetos and rewrites need the complete arguments. The one built-in
+        // tool_call hook checks shell and file tools only.
+        const extensions = services.resourceLoader.getExtensions().extensions
+        return !options.composition && extensions.every(ext => !ext.handlers.has("message_end")) &&
+          extensions.reduce((count, ext) => count + (ext.handlers.get("tool_call")?.length ?? 0), 0) === 1
+      })
       submitWorkflow = prompt => result.session.sendUserMessage(prompt, { deliverAs: "followUp" })
       settle = async () => { await result.session.abort(); await settingsManager.flush() }
       return { ...result, services, diagnostics: services.diagnostics }
@@ -104,7 +121,7 @@ export async function createApplication(options: ApplicationOptions) {
       dispose(): Promise<void> {
         return disposed ??= (async () => {
           try { await host.session.abort(); await host.dispose() }
-          finally { await owner.dispose(); await host.services.settingsManager.flush() }
+          finally { judge?.dispose(); await owner.dispose(); await host.services.settingsManager.flush() }
         })()
       },
     }

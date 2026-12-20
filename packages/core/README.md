@@ -37,10 +37,9 @@ world waits require one. The `core.devices` context section lists every device
 with its operations' descriptions and ROS interfaces; a program reads the same:
 
 ```python
-from kinex import device, finish
 sensor = device("sensor").describe()               # description and operations, loaded or not
 sample = device("sensor").topic("sample").describe()  # one loaded operation and its interface
-finish({"sensor": sensor, "sample": sample, "frames": device("sensor").profile["frames"]})
+{"sensor": sensor, "sample": sample, "frames": device("sensor").profile["frames"]}
 ```
 
 These calls never load a device or advance time; interfaces resolve from installed
@@ -50,9 +49,9 @@ The model `device` tool accepts `{deviceID, action}` with action `load`, `unload
 `status` or `stop`; programs in exec read and command devices. Python reaches devices
 only through `kinex.communication`.
 
-For workflows a program imports `device` and `world`: a device's declared topics,
-services and actions as asyncio operations, and world time. Commands are standard ROS messages;
-sending is not arrival. Measure feedback to verify results. Use the world for time
+Inline code uses `device` for a device's declared topics, services and
+actions, and `world` for time. Commands are standard ROS messages.
+Measure feedback to verify results. Use the world for time
 and tf2 for stamped transforms. Free-form operations, including model inference,
 use `custom_interfaces/srv/Json`: calling the service sends its keyword fields as one JSON
 object and returns the decoded response. Cameras are `image` and, for rgbd, `depth`
@@ -75,20 +74,14 @@ Use bounded Python loops and finish with only selected results; cleanup follows
 For example, wait until an arm settles, then attach two camera images:
 
 ```python
-import asyncio
-from kinex import device, finish, lib, world
-
-async def main():
-    state = device("arm").topic("joint_state")
-    for step in range(50):
-        sample = await state.next(timeout_s=2)
-        if max(map(abs, sample.velocity)) < 0.005:
-            break
-        await world.wait(0.1)
-    images = [(await lib.images.camera_frame(camera))[0] for camera in ("camera_wrist", "camera_scene")]
-    finish({"steps": step + 1, "cameras": ["camera_wrist", "camera_scene"]}, file=images)
-
-asyncio.run(main())
+state = device("arm").topic("joint_state")
+for step in range(50):
+    sample = await state.next(timeout_s=2)
+    if max(map(abs, sample.velocity)) < 0.005:
+        break
+    await world.wait(0.1)
+images = [(await lib.images.camera_frame(camera))[0] for camera in ("camera_wrist", "camera_scene")]
+finish({"steps": step + 1, "cameras": ["camera_wrist", "camera_scene"]}, file=images)
 ```
 
 ## Public runtime
@@ -188,13 +181,16 @@ Kinex Python unless a device SDK needs a separate `runtime.interpreter`.
 
 ## Python scripting
 
-Use `exec` to run a complete Python program with access to the active runtime.
+Use `exec` to run Python with access to the active runtime.
 Supply exactly one of:
 
-- `python`: the program's source. Multiline source is passed directly, without
-  shell syntax.
-- `file`: the path of a saved program. Relative paths resolve from the runtime's
-  working directory.
+- `python` accepts inline code with top-level `await`. The runtime preloads
+  `asyncio`, `kinex`, `device`, `world`, `lib`, `args` and `finish`. The last
+  top-level expression supplies the result. The same session can reuse names
+  while the runtime and world remain active.
+- `file` names a standalone script with its own imports and event loop.
+  Relative paths resolve from the runtime's working directory. Inline scripts
+  with an explicit `asyncio.run(...)` entry point retain script behavior.
 
 Both run as `__main__` with ordinary imports; a file also has `__file__` and
 imports its sibling modules. Optional `description` supplies a short lowercase
@@ -202,7 +198,7 @@ label, such as `inspect arm state`, that hosts show as the call's subject;
 standalone shows the highlighted source or the file beneath it.
 
 ```json
-{"description": "describe the arm", "python": "from kinex import device, finish\nfinish(device(\"arm\").describe())"}
+{"description": "describe the arm", "python": "device(\"arm\").describe()"}
 {"file": ".kinex/programs/pick_place.py", "args": {"object": "red block", "target": "blue pad"}}
 {"file": "scripts/inspect.py", "argv": ["--samples", "10"]}
 ```
@@ -210,16 +206,16 @@ standalone shows the highlighted source or the file beneath it.
 `args` defaults to `{}` and is read with `kinex.args()`; `argv` defaults to `[]`
 and populates `sys.argv[1:]`. Execution lazily prepares and reuses Kinex's managed
 Python; exec has no interpreter option. `timeout_s` defaults to 120 wall-clock
-seconds. Each invocation uses a fresh process; stdin receives EOF. Owned
+seconds. Each invocation has its own execution scope. Owned
 subprocesses are terminated when the invocation ends, including on success.
 
-`kinex.finish(result=None, file=None)` ends the program and is the only way it
-returns. The tool's result is `{output, result, file}`:
+Use `kinex.finish(result=None, file=None)` to return early, attach images or
+return data from a standalone script. The tool reports the following fields.
 
-- `output` is bounded combined stdout/stderr; truncation is reported explicitly.
-- `result` is what `finish` was given, as plain JSON: ROS messages, poses, NumPy
-  values, dataclasses and tuples are converted and non-finite numbers become
-  `null`. It is `null` without `finish`, including after `sys.exit(0)`.
+- `output` holds bounded stdout and stderr with a truncation notice when needed.
+- `result` holds the final inline expression or explicit result as JSON. The
+  runtime converts ROS messages, poses, NumPy values, dataclasses and tuples.
+  Non-finite numbers become `null`. Without a result the value is `null`.
 - `file` lists the paths `finish` was given and is absent without them. An image
   message is saved as a PNG first. Those that are PNG, JPEG, GIF or WebP files
   are attached for the model, in order.
@@ -240,9 +236,9 @@ One `python_tool` approval covers an invocation. Python reaches devices only thr
 `kinex` root (`args`, `finish`, `device`, `world`, `subagent`, `profile`, `robot`, `pose`,
 `seconds`, `plain`, `runtime`, `RPCError` and `OperationError`)
 and `kinex.lib` form the exec API. A program attaches to the workspace's Python runtime,
-where the loaded devices' operations are kept between programs; what it awaits binds to
-its event loop and is released when it ends, so a
-program runs one `asyncio.run(main())`; `kinex.communication.communication()` is for standalone
+which keeps loaded devices' operations between programs. The runtime manages
+the event loop for each inline call and releases its tasks and subscriptions
+when the call ends. `kinex.communication.communication()` is for standalone
 clients outside exec. `kinex.node` gives device nodes command routing, JSON
 services and URDF link frames; `kinex.common` holds shared internals and
 `kinex.host` the processes the runtime launches. Cleanup follows

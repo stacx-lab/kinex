@@ -1,6 +1,8 @@
 import { overlayCommand } from "../python/ros-environment.ts"
 import path from "node:path"
 import { readFile } from "node:fs/promises"
+import { setTimeout as delay } from "node:timers/promises"
+import { observeDevices } from "./observe.ts"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { scoped } from "../scope.ts"
@@ -16,7 +18,8 @@ import type { Device } from "./profile/schema.ts"
 import { urdfSpec } from "./profile/urdf.ts"
 import type { DeviceReading } from "./reading.ts"
 
-type Pending = ReturnType<typeof Promise.withResolvers<Record<string, unknown>>>
+type Frames = (images: Record<string, string>) => Promise<void>
+type Pending = ReturnType<typeof Promise.withResolvers<Message>> & { frames?: Frames }
 type Message = Record<string, unknown>
 interface Host extends ServeProcess {
   pending: Map<string, Pending>
@@ -27,6 +30,8 @@ interface Host extends ServeProcess {
 export interface Program {
   call(request: Message): Promise<Message>
   output?: (text: string) => void
+  cell?: import("../tool/cell.ts").ExecCell
+  id?: string
 }
 // A ROS domain's Python runtime: the devices loaded into it, each by its definition, the
 // program it runs and its interpreter.
@@ -67,16 +72,37 @@ async function definition(directory: string, device: Device) {
   return hash.digest("hex")
 }
 
+// Camera samples use the same asynchronous RPC replies as program calls.
+// Only the observer waits for its consumer, independently of any running exec.
+async function sample(host: Host, request: Message) {
+  const frames = host.pending.get(z.string().parse(request.observer))?.frames
+  if (!frames) return { ok: false, error: "camera observation ended" }
+  await frames(z.record(z.string(), z.string()).parse(request.frames))
+  return { ok: true }
+}
+
 async function receive(host: Host & { program?: Program }) {
   try {
     for (;;) {
       const line = await readLine(host.source, Date.now() + 2_147_483_647)
       if (line === undefined) throw new Error(`ROS host exited: ${host.stderr.tail}`)
       const result = z.record(z.string(), z.unknown()).parse(JSON.parse(line))
+      if ("cell" in result) {
+        const program = host.program
+        if (program?.cell && program.id === result.cell) {
+          if ("interrupted" in result) program.cell.interruption.resolve(z.string().parse(result.interrupted))
+          else {
+            const [start, end] = z.tuple([z.number(), z.number()]).parse(result.block)
+            program.cell.block = { start, end }
+          }
+        }
+        continue
+      }
       if ("output" in result) { host.program?.output?.(String(result.output)); continue }
       if ("call" in result) {
         // Answered when it settles, so a slow call, such as a subagent, holds back no other.
-        const answer = host.program?.call(result) ?? Promise.resolve({ ok: false, error: "no program is running" })
+        const answer = result.call === "frames" ? sample(host, result)
+          : host.program?.call(result) ?? Promise.resolve({ ok: false, error: "no program is running" })
         void answer.catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : String(error) }))
           .then(response => host.proc.stdin.write(JSON.stringify({ ...response, id: result.id }) + "\n"))
         continue
@@ -95,16 +121,16 @@ async function receive(host: Host & { program?: Program }) {
   }
 }
 
-async function request(host: Host, action: string, args: Record<string, unknown>, signal?: AbortSignal, timeout = 30_000) {
+async function request(host: Host, action: string, args: Record<string, unknown>, signal?: AbortSignal, timeout = 30_000, frames?: Frames) {
   signal?.throwIfAborted()
   const id = shortID()
-  const pending = Promise.withResolvers<Record<string, unknown>>()
-  host.pending.set(id, pending)
+  const pending = Promise.withResolvers<Message>()
+  host.pending.set(id, { ...pending, frames })
   const cancel = () => {
     host.proc.stdin.write(JSON.stringify({ id: shortID(), cancel: id }) + "\n")
     pending.reject(signal?.reason ?? new NamedError("RosTimeout", `ROS ${action} timed out`))
   }
-  const timer = setTimeout(cancel, timeout)
+  const timer = timeout ? setTimeout(cancel, timeout) : undefined
   signal?.addEventListener("abort", cancel, { once: true })
   try {
     host.proc.stdin.write(JSON.stringify({ id, action, args }) + "\n")
@@ -208,6 +234,36 @@ async function sharedDomain(cwd: string) {
   return [...domains][0] ?? 0
 }
 
+function hasCamera(device: Device) {
+  return Object.entries(device.operations).some(([name, op]) => op.transport === "topic" &&
+    op.direction === "output" && op.type === "sensor_msgs/msg/Image" && !name.endsWith(".depth"))
+}
+
+/** One read-only subscription per agent run, outside the serialized program lane. */
+export async function observeCameras(cwd: string, frames: Frames, signal: AbortSignal) {
+  while (!signal.aborted) {
+    const changed = new AbortController()
+    const watching = AbortSignal.any([signal, changed.signal])
+    const unsubscribe = observeDevices(({ action, device }) => {
+      if ((action === "load" || action === "unload") && hasCamera(device)) changed.abort()
+    })
+    try {
+      const camera = (await readyDevices(cwd)).find(({ device }) => hasCamera(device))
+      if (camera && !watching.aborted) {
+        const host = await runtime(cwd, camera.device.runtime?.domain_id ?? 0, signal)
+        if (host) await request(host, "observe", {}, watching, 0, frames)
+      }
+      // Without loaded images, sleep until the catalog changes.
+      if (!watching.aborted) await new Promise<void>(resolve => watching.addEventListener("abort", () => resolve(), { once: true }))
+    } catch {
+      // A killed interpreter can be replaced by the next program.
+      if (!watching.aborted) await delay(1000, undefined, { signal: watching }).catch(() => {})
+    } finally {
+      unsubscribe()
+    }
+  }
+}
+
 /**
  * Run a program in the runtime of the ready devices' domain, which runs one at a time: what its
  * finish returned or the error that ended it, with the interpreter that ran it. Aborting cancels
@@ -220,19 +276,34 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
     signal.throwIfAborted()
     const id = shortID()
     const pending = Promise.withResolvers<Message>()
+    host.pending.set(id, pending)
+    host.program = { ...serve, id }
+    let disconnect: (() => void) | undefined
+    let interrupted = false
+    let watchdog: NodeJS.Timeout | undefined
+    // Python that does not stop within a second is stuck. Once a cell reports where it stopped, device
+    // cleanup may take longer: the runtime keeps the session's names.
+    const interrupt = () => {
+      if (interrupted) return
+      interrupted = true
+      watchdog = setTimeout(() => void terminate(host), 1000)
+      void serve.cell?.interruption.promise.then(() => clearTimeout(watchdog))
+    }
     const cancel = () => {
       host.proc.stdin.write(JSON.stringify({ cancel: id }) + "\n")
-      const timer = setTimeout(() => void terminate(host), 1000)
-      void pending.promise.catch(() => {}).finally(() => clearTimeout(timer))
+      interrupt()
     }
-    host.pending.set(id, pending)
-    host.program = serve
     signal.addEventListener("abort", cancel, { once: true })
     try {
       host.proc.stdin.write(JSON.stringify({ id, action: "exec", args: program }) + "\n")
+      disconnect = serve.cell?.connect((command, text) => {
+        host.proc.stdin.write(JSON.stringify({ id, action: "cell", command, text }) + "\n")
+        if (command === "interrupt") interrupt()
+      })
       const reply = await pending.promise.catch(async (error: unknown) => {
         // The runtime is gone. A program may end it itself, as os._exit does: its exit code is then its outcome.
         const code = await Promise.race([host.proc.exit, new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 1000))])
+        if (interrupted && !signal.aborted) return { interrupted: "" }
         if (signal.aborted || code === undefined) throw error
         return code === 0 ? { return: null, files: [] } : { error: `script exited with code ${code}` }
       })
@@ -240,6 +311,8 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
     } finally {
       signal.removeEventListener("abort", cancel)
       host.pending.delete(id)
+      disconnect?.()
+      clearTimeout(watchdog)
       host.program = undefined
     }
   })

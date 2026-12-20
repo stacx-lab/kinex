@@ -1,0 +1,14 @@
+identity:
+  id: libero-panda-tabletop
+  name: LIBERO Panda tabletop
+  kind: arm
+  model: Panda
+  source: user
+devices:
+  source: user
+safety:
+  source: user
+  keep_out_zones: []
+meta:
+  created_at: '2026-10-19T00:00:00Z'
+  updated_at: '2026-10-19T00:00:00Z'
