@@ -7,6 +7,8 @@ import { createScope, inScope } from "@kinex/core/scope"
 import { readJson } from "@kinex/core/util/filesystem"
 import { deepMerge } from "@kinex/core/util/json"
 import { which } from "@kinex/core/util/process"
+import { prepareAuthPath } from "../auth.ts"
+import { paths } from "../settings.ts"
 
 // A self-improvement campaign's command, `kinex <mode>`, is the Python program beside this
 // file's source: this process becomes it, and it runs its children's Kinex with this Node.
@@ -23,6 +25,10 @@ export async function runCampaignCommand(args: string[]): Promise<boolean> {
   }
   const python = await which("python3")
   if (!python) throw new Error(`kinex ${command} runs on Python 3: install python3`)
+  if (action === "run" && workspace && args.length === 3) {
+    const { agent, state } = paths()
+    await prepareAuthPath(agent, state, true)
+  }
   return process.execve!(python, [python, CAMPAIGN, ...args], { ...process.env, KINEX_NODE: process.execPath })
 }
 

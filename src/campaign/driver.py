@@ -4,10 +4,9 @@ and starts jobs; what it decides is its mode's (the mode's controller.py). What 
 mode's loop does is here: jobs that ended are reported and what they left running is
 removed, a job that left no verdict is tried again after a doubling delay, and episodes
 start one per free slot, one a ramp, each on the least occupied GPU."""
-import fcntl
 import time
 
-from jobs import Job, last_line, now, seconds, start_job
+from jobs import Job, last_line, locked, now, seconds, start_job
 from sandbox import containers_of, remove_containers
 from sim import recover_simulators
 
@@ -35,12 +34,8 @@ def episodes(jobs):
 def driver_pid(layout):
     """The driver holds a lock on driver.pid while it runs, and names itself in it."""
     with open(layout.pid) as file:
-        try:
-            fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            return None
-        except BlockingIOError:
-            pid = file.read().strip()
-            return int(pid) if pid.isdigit() else None
+        pid = file.read().strip() if locked(file) else ""
+        return int(pid) if pid.isdigit() else None
 
 
 def heading(layout):
@@ -70,12 +65,12 @@ class Driver:
                 remove_containers(containers_of(job.claim["pid"]))
             outcome = "abandoned: its process is gone without a result" if job.state == "abandoned" else last_line(job.dir / "job.log")
             self.log(f"{job.id} ended: {outcome}")
-        for outcome in recover_simulators(self.layout.jobs, self.campaign.sim.command):
+        for outcome in recover_simulators(jobs, self.campaign.sim.command):
             self.log(outcome)
 
-    def unscored(self, jobs):
+    def unscored(self, jobs, verdict=scored):
         """Those of `jobs` that this run of the driver started and that ended without a verdict."""
-        return [job for job in jobs if not running(job) and not scored(job) and (job.claim or {}).get("startedAt", "") >= self.started]
+        return [job for job in jobs if not running(job) and not verdict(job) and (job.claim or {}).get("startedAt", "") >= self.started]
 
     def due(self, failures):
         """Whether what left `failures`, its earlier jobs without a verdict, may be tried again now: not after RETRIES of

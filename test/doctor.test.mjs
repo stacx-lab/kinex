@@ -2,7 +2,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isolate, fakeProvider, workspace } from './helpers.mjs'
@@ -19,6 +19,22 @@ for (const tool of ['uv', 'pixi']) await writeFile(path.join(bin, tool), '#!/bin
 process.env.PATH = [bin, process.env.PATH].join(path.delimiter)
 
 const byName = checks => Object.fromEntries(checks.map(check => [check.name, check]))
+
+test('doctor tries the sandbox, falls back to Docker and reports startup failures', async t => {
+  for (const tool of ['kinex-sim', 'bwrap', 'docker']) {
+    const file = path.join(bin, tool)
+    await writeFile(file, '#!/bin/sh\necho "permission denied" >&2\nexit 1\n', { mode: 0o755 })
+    t.after(() => rm(file))
+  }
+  const cwd = await workspace(t)
+  const failed = byName(await doctor(cwd)).sandbox
+  assert.equal(failed.status, 'warn')
+  assert.match(failed.detail, /bwrap: permission denied; docker: permission denied/)
+  await writeFile(path.join(bin, 'docker'), '#!/bin/sh\nexit 0\n')
+  assert.deepEqual(byName(await doctor(cwd)).sandbox, { name: 'sandbox', status: 'ok', detail: 'docker' })
+  assert.deepEqual(await readdir(cwd), [])
+})
+
 async function kinexWorkspace(t, python, venv) {
   const cwd = await workspace(t)
   await mkdir(path.join(cwd, '.kinex'), { recursive: true })

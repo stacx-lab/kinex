@@ -2,7 +2,7 @@
 empty root: bubblewrap's, or where that cannot run a Docker container's; there is no
 other way to run one. It sees the system, Node, Kinex, Python, the campaign's shared
 Kinex Python environment and Kinex's configuration, and writes its workspace, its record
-and Kinex's agent folders, where credentials are refreshed under a lock every child
+and the credentials folder, where credentials are refreshed under a lock every child
 shares; a principal's pi-subagents reads the configuration its campaign wrote for it.
 The campaign's other files, kinex-sim and the verdicts have no name inside. It shares
 the host's network, which DDS to a worker's simulator and the model's API need."""
@@ -63,19 +63,24 @@ def _interpreter(python):
 
 def _binds(python, folders):
     agent, state = CONFIG / "agent", DATA / "agent"
-    # The credentials live in the data folder's agent folder behind a link from the configuration's; Pi locks them
-    # beside the real file, so that folder is shared, less what each child keeps to itself: its sessions, and the
-    # missions pi-subagents records of a principal's helpers, which no other session may read.
+    # Pi creates and removes its lock beside the real auth.json. Only that directory
+    # needs to be writable. Sessions and helper missions are private to the child.
+    credentials = state / "credentials"
+    auth = credentials / "auth.json"
+    if credentials.is_symlink() or auth.is_symlink():
+        raise RuntimeError(f"Expected a real credential directory and file at {auth}")
+    # Pin the file as a mount too: a child can refresh it but cannot replace it with a link.
+    writable = [str(credentials), str(auth)] if auth.is_file() else []
     private = [state / "sessions"] + ([agent / "missions"] if agent.exists() else [])
     # Made here, as the host user: a mount point Docker makes is root's, and the child could not write it.
     for folder in private:
         folder.mkdir(parents=True, exist_ok=True)
     readonly = []
-    for target in (os.path.dirname(os.path.dirname(os.path.realpath(NODE))), _kinex_root(), sys.base_prefix, python, _interpreter(python), CONFIG):
+    for target in (os.path.dirname(os.path.dirname(os.path.realpath(NODE))), _kinex_root(), sys.base_prefix, python, _interpreter(python), CONFIG, state):
         # Docker refuses a second mount of one folder; one inside a read-only folder already shows.
         if target and os.path.exists(target) and not any(str(target) == bound or str(target).startswith(bound + "/") for bound in folders + readonly):
             readonly.append(str(target))
-    return readonly, [str(target) for target in (agent, state) if target.exists()], [str(folder) for folder in private]
+    return readonly, writable, list(map(str, private))
 
 
 def sandboxed(kind, argv, cwd, own, python, name=None, env=None, subagents=None):
@@ -125,7 +130,7 @@ def sandbox_of(python):
             reason = str(error)
         if not reason:
             return kind
-        reasons.append(f"{kind}: {reason}")
+        reasons.append(f"{kind}: {reason.removeprefix(kind + ': ')}")
     raise RuntimeError(f"A campaign runs its workers and principals in a sandbox, and none can start here ({'; '.join(reasons)}). "
                        "Install bubblewrap and allow unprivileged user namespaces, or give this user a Docker that can bind Node, Kinex and its folders.")
 
@@ -145,3 +150,10 @@ def remove_containers(prefix):
     errors = [line for line in removed.stderr.splitlines() if line and not re.search(r"is already in progress|No such container", line)]
     if removed.returncode and errors:
         raise RuntimeError("docker rm: " + "; ".join(errors))
+
+
+if __name__ == "__main__":
+    try:
+        print(sandbox_of(None))
+    except RuntimeError as error:
+        sys.exit(str(error))

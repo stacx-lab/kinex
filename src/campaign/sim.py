@@ -4,9 +4,8 @@ import os
 import re
 import subprocess
 import time
-from pathlib import Path
 
-from jobs import alive, entries, raise_if_stopped, read_json, write_json
+from jobs import raise_if_stopped, read_json, write_json
 
 
 def _command(line):
@@ -50,23 +49,22 @@ def gpu_pool(gpus):
     return [line.strip() for line in listed.split("\n") if line.strip().isdigit()]
 
 
-def recover_simulators(folders, line):
-    """Stops the episodes whose job, in one of `folders`, died while its lease still names them; returns what happened to each."""
-    outcomes = []
-    for folder in folders:
-        for job in entries(folder):
-            lease_file = Path(folder) / job / "simulator.json"
-            lease = read_json(lease_file)
-            if not lease or alive(lease["pid"]):
-                continue
-            # A lease that cannot be stopped now is kept, and tried again next cycle.
-            try:
-                kinex_sim(_command(line), "stop", lease["id"])
-                lease_file.unlink()
-                outcomes.append(f"stopped the simulator of {job}: {lease['id']}")
-            except RuntimeError as error:
-                outcomes.append(f"could not stop the simulator of {job} ({lease['id']}): {error}")
-    return outcomes
+def recover_simulators(jobs, line):
+    """Stop any simulator left behind by a job that no longer holds its claim."""
+    for job in jobs:
+        if job.state == "running":
+            continue
+        lease_file = job.dir / "simulator.json"
+        lease = read_json(lease_file)
+        if not lease:
+            continue
+        # A lease that cannot be stopped now is kept, and tried again next cycle.
+        try:
+            kinex_sim(_command(line), "stop", lease["id"])
+            lease_file.unlink()
+            yield f"stopped the simulator of {job.id}: {lease['id']}"
+        except RuntimeError as error:
+            yield f"could not stop the simulator of {job.id} ({lease['id']}): {error}"
 
 
 def _instruction(description, task, headed=True):
@@ -97,7 +95,7 @@ class Sim:
         seeds = ["--seed", seed]
         run = kinex_sim(self.command, "launch", task, "--execution-mode", "stepped", "--early-stop", "--detach", *seeds, *launch)
         self.id = run["id"]
-        write_json(lease, {"pid": os.getpid(), "id": self.id})
+        write_json(lease, {"id": self.id})
         try:
             # setup takes the launch's --config, so that the workspace it exports is the one the launch serves.
             at = next((index for index, option in enumerate(launch) if option == "--config" or option.startswith("--config=")), None)

@@ -108,7 +108,9 @@ When every open task has reported under the newest version and no practice
 trial runs or waits to start, a principal reads every scored trial. If its
 session ends normally and its library passes the gate, the library is published
 as the next version; a library the gate refuses gets two short repair turns in
-the same conversation, and a failed session is retried twice. Past `maxEpisodes`, `maxVersions` or
+the same conversation. A failed principal uses the same one- and two-minute
+retry delays as a trial. Restarting the driver gives it a fresh retry budget
+on the same evidence. A gate refusal still needs new evidence. Past `maxEpisodes`, `maxVersions` or
 `deadline` nothing new starts. The campaign ends when nothing runs and nothing
 more can start: every task solved, a budget or the deadline reached, or stalled.
 Running it again after raising a budget continues it.
@@ -167,7 +169,8 @@ Children run only in a sandbox built from an empty root: bubblewrap's, or a
 Docker container's where bubblewrap cannot run. A child sees the system, Node,
 Python, Kinex, the campaign's shared Python environment with the interpreter it
 links to (read-only, so a job builds it before its child starts) and Kinex's
-configuration, and writes its workspace and record. Its Pi sessions and the
+configuration, including settings, skills and extensions, read-only.
+It writes its workspace and record. Its Pi sessions and the
 missions pi-subagents keeps for a principal's helpers are its own, empty when it
 starts, so no session reads another's. kinex-sim runs outside, in
 the trial's own process, so a worker can neither stop its simulator nor change
@@ -176,9 +179,11 @@ if the trial dies first.
 
 The sandbox does not isolate everything:
 
-- A child writes Kinex's agent folders, where it refreshes the credentials under
-  the lock every Kinex process shares; it can also change the settings,
-  extensions and skills there that later sessions load.
+- A child can read and update credentials. On the first campaign run, Kinex
+  puts the existing credential file in `agent/credentials/` under its data
+  directory. The original `agent/auth.json` path links to it. Only the
+  credential directory is shared writable so Pi can create and remove its
+  refresh lock beside the file.
 - A child inherits the driver's environment, and can read the credentials it
   uses.
 - A child shares the host's network, which DDS and the model API need: the
@@ -205,6 +210,6 @@ Everything is in the workspace's `.kinex/code-as-skill/`:
 - `libraries/V<n>/`, `trials/t<n>/`, `principals/p<n>/`;
 - the shared `python/`.
 
-Jobs are detached processes: a stopped driver leaves them running and
+Each detached job holds a lock on `claim.json` until it exits. A stopped driver leaves jobs running and
 adopts them when run again; `stop --jobs` ends them too, and a stopped job leaves
 no result. The driver removes the container of a job that was killed.

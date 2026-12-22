@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { parseArgs, promisify } from "node:util"
 import { ModelRuntime, resolveCliModel } from "@earendil-works/pi-coding-agent"
 import { createKinexRuntime, type KinexRuntime } from "@kinex/core"
@@ -95,10 +96,12 @@ async function simulation(): Promise<Check[]> {
   const sim = await which("kinex-sim")
   if (!sim) return [warn("kinex-sim", "not on PATH; needed only for simulators and campaigns", "Install it from https://github.com/stacx-lab/kinex-sim.")]
   const gpus = await run("nvidia-smi", ["--query-gpu=name", "--format=csv,noheader"]).then(({ stdout }) => stdout.trim().split("\n").filter(Boolean), () => [])
-  const sandbox = await which("bwrap") ? "bwrap" : await which("docker") ? "docker" : undefined
+  const probe = fileURLToPath(new URL("../src/campaign/sandbox.py", import.meta.url))
+  const sandbox = await run("python3", [probe], { timeout: 15000, env: { ...process.env, KINEX_NODE: process.execPath } })
+    .then(({ stdout }) => ok("sandbox", stdout.trim()), error => warn("sandbox", error.stderr?.trim() || error.message))
   return [ok("kinex-sim", sim),
     gpus.length ? ok("gpu", Object.entries(Object.groupBy(gpus, name => name)).map(([name, all]) => `${all!.length} × ${name}`).join(", ")) : warn("gpu", "nvidia-smi lists no GPU", "Simulators that render need an NVIDIA GPU and its driver."),
-    sandbox ? ok("sandbox", sandbox) : warn("sandbox", "neither bwrap nor docker is on PATH", "Campaigns run their agents in bubblewrap or Docker; install one.")]
+    sandbox]
 }
 
 /** Why Kinex would not run in `cwd`, without changing the workspace: it never builds Python, starts devices or calls a model. */

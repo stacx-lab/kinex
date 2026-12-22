@@ -16,7 +16,7 @@ from controller import standing
 from jobs import MAIN, copy, finish_job, jobs_in, now, raise_if_stopped, read_json, write_json
 from library import NOT_CACHE, check, memory, publish
 from sandbox import PYTHON, package, sandbox_of
-from session import run_session
+from session import model_error, run_session
 
 FRAME, NOTICE, PROTOCOL, REFERENCE, REPAIR, RULES = (Path(__file__).with_name(f"{name}.txt").read_text()
                                                      for name in ("frame", "notice", "protocol", "reference", "repair", "rules"))
@@ -129,8 +129,13 @@ def _run(campaign, layout, dir, input):
     _prepare(campaign, layout, workspace, input, trials)
     sandbox = sandbox_of(layout.python)
     deadline = time.time() + campaign.principal.hours * 3600
-    turn = lambda prompt, resume: run_session(campaign.principal, workspace, dir / "record", prompt, deadline + GRACE_S,
-                                              sandbox, layout.python, resume, dir / "subagent")
+    def turn(prompt, resume):
+        ended = run_session(campaign.principal, workspace, dir / "record", prompt, deadline + GRACE_S,
+                            sandbox, layout.python, resume, dir / "subagent")
+        if error := model_error(dir / "record"):
+            raise RuntimeError(f"the model call failed: {error}")
+        return ended
+
     ended = turn(fill(f"{FRAME.strip()}\n\n{RULES.strip()}", {
         "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS), "HELPERS": str(campaign.principal.helpers),
         # Named with its base too: a library inherited from another campaign may hold rows of a principal of the same id.

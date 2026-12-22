@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs"
+import { linkSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { lock } from "proper-lockfile"
 import { NamedError } from "@kinex/core/util/error"
@@ -6,21 +6,37 @@ import { shortID } from "@kinex/core/util/id"
 
 // Pi-created child sessions use agentDir/auth.json. Keep the credentials in
 // Kinex data storage, but use this same entrypoint (and lock path) in the host.
-export async function prepareAuthPath(agent: string, state: string): Promise<string> {
+export async function prepareAuthPath(agent: string, state: string, campaign = false): Promise<string> {
+  const auth = await linkAuth(agent, state, false)
+  if (campaign) await linkAuth(state, path.join(state, "credentials"), true)
+  return auth
+}
+
+// Campaigns share only the directory containing the real file and Pi's adjacent
+// lock. Keep both existing entry points and the original credential inode.
+async function linkAuth(agent: string, state: string, move: boolean): Promise<string> {
   const auth = path.resolve(agent, "auth.json")
   const target = path.resolve(state, "auth.json")
   if (auth === target) return auth
-  mkdirSync(path.dirname(auth), { recursive: true, mode: 0o700 })
-  mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
   const linked = () => lstatSync(auth, { throwIfNoEntry: false })?.isSymbolicLink()
     && path.resolve(path.dirname(auth), readlinkSync(auth)) === target
   // An existing bridge needs no mutation or wait for another session's refresh.
   if (linked()) return auth
+  mkdirSync(path.dirname(auth), { recursive: true, mode: 0o700 })
+  mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
+  if (move && !lstatSync(state).isDirectory()) throw new NamedError("AuthPathConflict", `Expected a credential directory at ${state}`)
   const unlock = await lock(auth, { realpath: false, retries: { retries: 10, minTimeout: 20, maxTimeout: 100 } })
   try {
     if (linked()) return auth
     const existing = lstatSync(auth, { throwIfNoEntry: false })
-    if (existing) {
+    if (move) {
+      const saved = lstatSync(target, { throwIfNoEntry: false })
+      if ((existing && !existing.isFile()) || (saved && (!existing || existing.ino !== saved.ino || existing.dev !== saved.dev))) {
+        throw new NamedError("AuthPathConflict", `Cannot move ${auth} into ${state} without replacing a different entry.`)
+      }
+      if (!existing) writeFileSync(target, "{}", { flag: "wx", mode: 0o600 })
+      else if (!saved) linkSync(auth, target)
+    } else if (existing) {
       // A child SDK session may already have created an empty auth file.
       if (!existing.isFile() || !/^\s*\{\s*\}\s*$/.test(readFileSync(auth, "utf8"))) {
         throw new NamedError("AuthPathConflict", `Cannot link ${auth} to ${target}: the SDK auth path already contains credentials or a different filesystem entry. Reconcile it before restarting Kinex; neither path was changed.`)
