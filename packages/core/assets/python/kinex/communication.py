@@ -32,6 +32,11 @@ CLOCK = "rosgraph_msgs/msg/Clock"
 STATUS = {4: "succeeded", 5: "canceled", 6: "aborted"}
 
 
+def operation_device(reference):
+    """A device name may contain dots. Its operation name cannot."""
+    return reference.rsplit(".", 1)[0]
+
+
 def duration(seconds):
     """A builtin_interfaces Duration or Time payload from seconds."""
     nanoseconds = round(seconds * 1e9)
@@ -119,7 +124,8 @@ class Subscription:
     def __init__(self, scope, spec, depth):
         from rosidl_runtime_py.utilities import get_message
         self.scope, self.spec = scope, spec
-        self.buffer = deque(maxlen=qos(spec, depth).depth)
+        profile = qos(spec, depth)
+        self.buffer = deque(maxlen=profile.depth)
         self.waiters = set()  # futures of the next message, one for each task waiting for it
         self.latest = None
         self.closed = False
@@ -130,7 +136,7 @@ class Subscription:
         self.lock = threading.Lock()
         self.scheduled = False
         self.subscribe = lambda: scope.bridge.node.create_subscription(
-            get_message(spec["type"]), spec["endpoint"], self._receive, qos(spec, depth))
+            get_message(spec["type"]), spec["endpoint"], self._receive, profile)
         self.handle, self.fresh = self.subscribe(), True  # fresh until its first message
 
     def _receive(self, message):
@@ -262,7 +268,7 @@ class Goal:
 
     async def _finish(self):
         result = await self.accepted
-        reply = await self.scope._future(result, None, withdraw=False)
+        reply = await self.scope._future(result, withdraw=False)
         self.status, result = STATUS.get(reply.status, "aborted"), reply.result
         self.result = json.loads(result.response or "null") if self.json else result
         if self.status != "succeeded":
@@ -321,7 +327,7 @@ class Bridge:
         """Release the clients this bridge made for a device's operations."""
         for clients, destroy in ((self.publishers, self.node.destroy_publisher), (self.clients, self.node.destroy_client),
                                  (self.actions, lambda client: client.destroy())):
-            for reference in [reference for reference in clients if reference.split(".")[0] == device]:
+            for reference in [reference for reference in clients if operation_device(reference) == device]:
                 destroy(clients.pop(reference))
 
     def action(self, reference, spec):
@@ -496,13 +502,13 @@ class Scope:
 
     def _enroll(self, reference):
         """Report a commanded device so the host stops it if this program fails."""
-        device = reference.split(".", 1)[0]
+        device = operation_device(reference)
         if device not in self.enrolled:
             if self.enroll:
                 self.enroll(device)
             self.enrolled.add(device)
 
-    async def _future(self, ros_future, timeout_s, withdraw=True):
+    async def _future(self, ros_future, timeout_s=None, withdraw=True):
         """Await a ROS future in the program's loop. Abandoned, its request is withdrawn, unless a reply may still
         come that nothing else would take."""
         future = self.open().loop.create_future()
@@ -543,7 +549,7 @@ class Scope:
         timeout_s = spec.get("timeout_s", 10) if timeout_s is None else timeout_s
         async with asyncio.timeout(timeout_s):
             await self._discovered(client)
-            result = await self._future(client.call_async(message_value(client.srv_type.Request, fields)), timeout_s)
+            result = await self._future(client.call_async(message_value(client.srv_type.Request, fields)))
         if hasattr(result, "success") and not result.success:
             raise OperationError(reference, spec["type"], result)
         return result
@@ -579,7 +585,7 @@ class Scope:
             publisher = self.bridge.publishers.get(reference)
             if publisher is None:
                 publisher = self.bridge.publishers[reference] = self.bridge.node.create_publisher(type(value), spec["endpoint"], qos(spec))
-            stop = reference.split(".", 1)[0] + ".stop"
+            stop = operation_device(reference) + ".stop"
             async with asyncio.timeout(spec.get("timeout_s", 10)):
                 # Nodes serve stop after their command subscriptions: once it is discovered,
                 # the command reaches the device itself, not only another subscriber.

@@ -19,7 +19,7 @@ from types import ModuleType
 import kinex
 import kinex.lib
 from kinex import _emit, _listen, _Output, _rpc
-from kinex.communication import Bridge, Scope, ambient
+from kinex.communication import Bridge, Scope, ambient, operation_device
 from kinex.errors import RPCError
 
 SOURCE = "<exec>"
@@ -141,7 +141,7 @@ class Runtime:
 
     def unload(self, name):
         """A device has no live host, loaded or not: its operations leave the catalog, its frames the graph."""
-        for reference in [reference for reference in self.catalog if reference.split(".")[0] == name]:
+        for reference in [reference for reference in self.catalog if operation_device(reference) == name]:
             del self.catalog[reference]
         if self.bridge is not None:
             self.bridge.unload(name)

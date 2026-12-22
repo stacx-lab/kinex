@@ -16,7 +16,7 @@ import weakref
 from collections import namedtuple
 from numbers import Real
 
-from kinex.communication import NOW, scope
+from kinex.communication import NOW, operation_device, scope
 from kinex.errors import OperationError, RPCError
 
 Now = namedtuple("Now", "time_s used_s max_s")
@@ -37,7 +37,7 @@ class World:
         """The world device's operation by name: the device is the one that serves now."""
         catalog = self.scope.catalog
         if self.device is None:
-            self.device = next((reference.split(".")[0] for reference, spec in catalog.items() if spec["type"] == NOW), None)
+            self.device = next((operation_device(reference) for reference, spec in catalog.items() if spec["type"] == NOW), None)
         if self.device is None:
             raise RPCError("no world: load the world device", code="world_unavailable")
         return f"{self.device}.{name}", catalog[f"{self.device}.{name}"]
@@ -106,7 +106,9 @@ class World:
         is done keeps a stepped world resting."""
         task = asyncio.current_task()
         self.waits[task] = waiting
-        self._changed()
+        self.kick.set()
+        if self.driver is None:
+            self.driver = asyncio.create_task(self._drive())
         try:
             yield
         finally:
@@ -114,7 +116,7 @@ class World:
             for future, goal in waiting.items():
                 if goal is None and future is not self.broken:
                     future.cancel()  # its own deadline
-            self._changed()
+            self.kick.set()
 
     async def _until(self, **when):
         future = self._deadline(**when)
@@ -140,12 +142,6 @@ class World:
             future = heapq.heappop(self.deadlines)[2]
             if not future.done():
                 future.set_result(reached)
-
-    def _changed(self):
-        """What waits on the world changed: the driver considers it."""
-        self.kick.set()
-        if self.driver is None:
-            self.driver = asyncio.ensure_future(self._drive())
 
     def _wanted(self):
         """What to ask of the world's wait, (world time, goals, waits yet to place): None while the world must
@@ -262,6 +258,8 @@ class World:
         if self.driver is not None:
             self.driver.cancel()
             await asyncio.gather(self.driver, return_exceptions=True)
+        if self.waits:  # An idle scope may outlive its program's event loop.
+            self._fail(asyncio.CancelledError())
 
 
 class _Ticks:
