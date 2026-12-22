@@ -372,34 +372,36 @@ class StubWorld:
 
 
 class WorldTime(unittest.IsolatedAsyncioTestCase):
-    async def test_a_wait_past_its_operations_timeout_goes_on_while_time_advances(self):
-        """A world slower than its wait's timeout_s: each wait is stopped at it and asked again from where the world is."""
-        for speed in (10., 0.):
-            stub, loop = StubWorld(), asyncio.get_running_loop()
-            stub.io.catalog["world.wait"] = {**WORLD["world.wait"], "timeout_s": .05}
-            stopped, request = asyncio.Event(), stub.request
+    async def test_wait_timeout_resumes_only_its_own_cancellation_with_progress(self):
+        """A refusal may already be on its way when the driver calls stop."""
+        from kinex.errors import OperationError
+        convert = ModuleType("rosidl_runtime_py.convert")
+        convert.message_to_ordereddict = vars
+        self.enterContext(patch.dict(sys.modules, {"rosidl_runtime_py.convert": convert}))
+        for message, reached in (("cancelled", .3), ("cancelled", 0.), ("refused joint target", .3)):
+            stub, stopped = StubWorld(), asyncio.Event()
+            stub.io.catalog["world.wait"] = {**WORLD["world.wait"], "timeout_s": .02}
 
             async def slow(reference, spec, fields, timeout_s=None):
                 if reference == "world.stop":
                     stopped.set()
-                if reference != "world.wait":
-                    return await request(reference, spec, fields)
-                stopped.clear()
-                began, start = loop.time(), stub.time
-                try:
-                    await asyncio.wait_for(stopped.wait(), fields["seconds"] / speed if speed else None)
-                    stub.time = start + speed * (loop.time() - began)
-                except TimeoutError:
-                    stub.time = start + fields["seconds"]
-                return NS(success=True, message="", time_s=stub.time, ended=[])
+                if reference == "world.wait" and not stopped.is_set():
+                    await asyncio.wait_for(stopped.wait(), 1)
+                    stub.time = reached
+                    raise OperationError(reference, spec["type"], NS(success=False, message=message, time_s=reached, ended=[]))
+                return await stub.request(reference, spec, fields)
 
             stub.io._request = slow
-            with self.subTest(speed=speed):
-                if speed:
-                    self.assertGreaterEqual(await stub.io.world.wait(2), 2 - 1e-9)
+            with self.subTest(message=message, reached=reached):
+                if message != "cancelled":
+                    with self.assertRaisesRegex(OperationError, message):
+                        await stub.io.world.wait(1)
+                elif not reached:
+                    with self.assertRaisesRegex(TimeoutError, "world.wait advanced no world time in 0.02 s"):
+                        await stub.io.world.wait(1)
                 else:
-                    with self.assertRaisesRegex(TimeoutError, "world.wait advanced no world time in 0.05 s"):
-                        await stub.io.world.wait(2)
+                    self.assertEqual(await stub.io.world.wait(1), 1.)
+                    self.assertEqual(stub.asked, [(1., 0)])
             await stub.io.world.close()
 
     async def test_now_is_the_worlds_time_and_budget(self):

@@ -327,8 +327,10 @@ world time or a goal, it lets the world advance during that wait. When it resume
 the world rests again until the next such wait, the next tick or loop exit.
 Before each request the driver waits until the commands sent so far are
 acknowledged. A message or a reply never advances time.
-A wait that reaches the `wait` operation's `timeout_s` of wall time is ended and asked
-again from where the world is, and fails only if world time did not advance.
+At the `wait` operation's wall-time limit (`timeout_s`), the driver stops the wait.
+It resumes from the time reached if the world advanced, or raises `TimeoutError`
+if it stalled. Only a reply with `success=false` and `message="cancelled"` confirms
+a cancellation. Other failures propagate even if the driver just sent a stop.
 
 `wait` is `custom_interfaces/srv/Wait`: `seconds` of world time, and a reply with
 `time_s` and `ended`, the ids of the goals that have ended since the world's previous

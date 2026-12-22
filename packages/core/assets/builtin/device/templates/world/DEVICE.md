@@ -48,8 +48,9 @@ A physical workspace copies the sibling `node.py`: it publishes system time on
   and one where time passes by itself waits until its `stop`. A world admits one wait
   at a time and rejects a second with `success` false.
 - `stop`: service `std_srvs/srv/Trigger` that cancels the pending wait. Kinex calls
-  it when what a program waits for changes, and when a program fails during a wait or
-  abandons one.
+  it when the wait reaches its wall-time limit, changes or is abandoned. The
+  interrupted wait replies with `success=false` and `message="cancelled"`. Reserve
+  this message for cancellation so a concurrent refusal reaches the program.
 
 A world may end a wait early with `success` false, for example when a device refuses
 a command: `time_s` says how far it ran, and a stepped world never advances the rest.
