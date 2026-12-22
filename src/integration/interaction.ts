@@ -13,6 +13,11 @@ export class Interaction {
   private grants = new Set<string>()
   constructor(public mode: Mode) {}
 
+  setMode(mode: Mode) {
+    this.mode = mode
+    this.grants.clear()
+  }
+
   reset() {
     this.lifetime.abort(new Error("Session ended"))
     this.lifetime = new AbortController()
