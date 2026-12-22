@@ -184,7 +184,7 @@ class World:
         call, asked = None, False  # asked: a wait the world may still be running
         try:
             now, wait = self._operation("now"), self._operation("wait")
-            await self.scope._enroll(wait[0])
+            self.scope._enroll(wait[0])
             while self.waits:
                 await self.scope._flush()  # the commands sent so far have reached their devices
                 self.kick.clear()

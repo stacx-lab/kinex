@@ -157,7 +157,7 @@ class Transforms(unittest.IsolatedAsyncioTestCase):
 def scope(catalog, **bridge):
     """A Scope on a bridge whose ROS side is stubbed."""
     from kinex.communication import Scope
-    return Scope(NS(**{**dict(catalog=catalog, scopes=set(), spin_error=None, publishers={}, clock=None, world_stamp=None,
+    return Scope(NS(**{**dict(catalog=catalog, scopes=set(), spin_error=None, publishers={}, actions={}, clock=None, world_stamp=None,
                               world_epoch=0, budget=None), **bridge}))
 
 
@@ -231,6 +231,16 @@ class Errors(unittest.IsolatedAsyncioTestCase):
             await io.close(error)
             self.assertEqual(calls, [["arm", "world"]] if stopped else [])
 
+    async def test_discovery_failure_releases_the_standalone_bridge(self):
+        from kinex.communication import communication
+        for error in (asyncio.CancelledError(), ValueError("invalid client")):
+            bridge = scope({}, find_actions=AsyncMock(side_effect=error), close=AsyncMock()).bridge
+            with patch("kinex.communication.Bridge", return_value=bridge), self.assertRaises(type(error)):
+                async with communication():
+                    self.fail("discovery failed")
+            bridge.close.assert_awaited_once()
+            self.assertFalse(bridge.scopes)
+
     async def test_unacknowledged_commands_fail_the_scope_and_stop_devices(self):
         rclpy, duration = ModuleType("rclpy"), ModuleType("rclpy.duration")
         duration.Duration = lambda **_: None
@@ -281,6 +291,46 @@ class ProgramLoop(unittest.TestCase):
         with self.assertRaises(RPCError) as caught:  # only what the host keeps for itself is loaded
             Scope(catalog={"_world.time": {}}, enroll=AsyncMock()).device("arm").topic("joint_state")
         self.assertEqual(caught.exception.code, "devices_not_ready")
+
+
+class Goals(unittest.TestCase):
+    """Calling an action sends its goal, and finishing leaves it to its device."""
+
+    def run_program(self, ready, accepted=True):
+        """Send a goal and finish, as exec does with the program's loop ended before its scope closes."""
+        from concurrent.futures import Future
+        log, answer = [], Future()
+        client = NS(server_is_ready=lambda: ready, send_goal_async=lambda goal, feedback_callback: log.append("sent") or answer)
+        io = scope({"arm.move": {"transport": "action", "direction": "input", "type": "x/action/Move"}}, actions={"arm.move": client})
+        io.enroll, io._stop = lambda device: log.append(f"enrolled {device}"), AsyncMock()
+
+        async def program():
+            io.act("arm.move", x=1)
+            log.append("returned")
+            raise SystemExit(0)
+
+        utilities = ModuleType("rosidl_runtime_py.utilities")
+        utilities.get_action = lambda type: NS(Goal=dict)
+        with patch.dict(sys.modules, {"rosidl_runtime_py": ModuleType("rosidl_runtime_py"), "rosidl_runtime_py.utilities": utilities}), \
+                patch("kinex.communication.message_value", lambda cls, fields: fields):
+            try:
+                asyncio.run(program())
+            except SystemExit as finished:
+                asyncio.run(io.close(finished))
+        io._stop.assert_not_called()
+        # The goal response can arrive after the loop is gone. Collect even a rejection.
+        get_result = Mock(return_value=Future())
+        answer.set_result(NS(accepted=accepted, get_result_async=get_result))
+        get_result.assert_called_once_with()
+        return log
+
+    def test_a_goal_leaves_in_its_call_and_finish_does_not_wait_for_its_answer(self):
+        for accepted in (True, False):
+            self.assertEqual(self.run_program(ready=True, accepted=accepted), ["enrolled arm", "sent", "returned"])
+
+    def test_a_goal_without_a_server_raises_in_its_call(self):
+        with self.assertRaisesRegex(RPCError, "no action server"):
+            self.run_program(ready=False)
 
 
 class StubWorld:

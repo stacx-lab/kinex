@@ -18,7 +18,7 @@ from types import ModuleType
 
 import kinex
 import kinex.lib
-from kinex import _call, _emit, _listen, _Output
+from kinex import _emit, _listen, _Output, _rpc
 from kinex.communication import Bridge, Scope, ambient
 from kinex.errors import RPCError
 
@@ -123,10 +123,11 @@ class Runtime:
         self.bridge, self.tasks = None, {}
         self.programs = asyncio.Lock()  # one program at a time
 
-    def load(self, profile):
+    async def load(self, profile):
         """A device's nodes are up: its operations join the catalog, and the bridge that programs attach to."""
         name = profile["name"]
-        self.catalog.update({f"{name}.{operation}": spec for operation, spec in profile["operations"].items()})
+        operations = {f"{name}.{operation}": spec for operation, spec in profile["operations"].items()}
+        self.catalog.update(operations)
         if self.bridge is None:
             try:
                 self.bridge = Bridge(self.catalog, self.domain)
@@ -136,6 +137,7 @@ class Runtime:
             from kinex.host.frame_graph import HISTORY_S
             self.bridge.transforms(HISTORY_S)
         self.bridge.tf.device(name, True)
+        await self.bridge.find_actions(operations)
 
     def unload(self, name):
         """A device has no live host, loaded or not: its operations leave the catalog, its frames the graph."""
@@ -147,8 +149,8 @@ class Runtime:
 
     async def exec(self, request):
         """Run one program: {return, files} from its finish, or {error, ...} for its failure."""
-        async def enroll(device):
-            await _call({"call": "ros_enroll", "device": device})
+        def enroll(device):
+            _rpc({"call": "ros_enroll", "device": device})
         async with self.programs:
             scope = Scope(self.bridge, catalog=self.catalog, domain_id=self.domain, enroll=enroll)
             work = asyncio.ensure_future(asyncio.to_thread(run, scope, request))
@@ -167,7 +169,7 @@ class Runtime:
 
     async def run(self, action, args):
         if action == "load":
-            return self.load(args["profile"])
+            return await self.load(args["profile"])
         if action == "unload":
             return self.unload(args["device"])
         return await self.exec(args)
