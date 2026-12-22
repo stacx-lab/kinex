@@ -4,7 +4,7 @@ code, V<n>. Its jobs are trials and principal sessions."""
 from pathlib import Path
 
 import config
-from controller import Controller as Driver, episodes, standing, studied
+from controller import Controller as Driver, episodes, principal_jobs, standing, studied
 from driver import heading, success
 from jobs import cost, jobs_in, read_json
 from library import PARTS, check, install as install_library, publish, task_dir, versions
@@ -38,7 +38,7 @@ def begin(campaign, layout, folder):
 
 
 def status(campaign, layout):
-    trials, principals = jobs_in(layout.trials), jobs_in(layout.principals)
+    trials, principals = jobs_in(layout.trials), principal_jobs(layout)
     found = standing(trials, campaign.policy.backtest)
     solved = {task for task, (stood, _) in found.items() if stood == "solved"}
     awaiting = [task for task, (stood, _) in found.items() if stood == "due"]

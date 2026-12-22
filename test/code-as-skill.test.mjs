@@ -91,6 +91,20 @@ test('campaign.json takes H13 defaults and refuses what it does not know', async
   await assert.rejects(python(`config.parse({${minimal}, 'episodes': {'perTrial': 0}, 'policy': {'deadline': 'soon'}})`), /episodes\.perTrial: must be a positive integer\npolicy\.deadline/)
 })
 
+test('async scheduling is opt-in, validates trial counts and permits zero extra tasks', async () => {
+  const policy = value => `config.parse({${minimal}, 'policy': ${value}}).policy.asynchronous`
+  assert.equal(await python(policy('{}')), null)
+  assert.deepEqual(await python(`vars(${policy("{'asynchronous': {}}")})`), { first: 10, then: 20, warmup: 10 })
+  assert.deepEqual(await python(`vars(${policy("{'asynchronous': {'first': 20, 'warmup': 0}}")})`), { first: 20, then: 20, warmup: 0 })
+  await assert.rejects(python(policy("{'asynchronous': True}")), /policy\.asynchronous: must be an object/)
+  await assert.rejects(python(policy("{'asynchronous': {'then': 0}}")), /policy\.asynchronous\.then: must be a positive integer/)
+  await assert.rejects(python(policy("{'asynchronous': {'warmup': -1}}")), /policy\.asynchronous\.warmup/)
+})
+
+test('async controller cycles across publications, restarts, retries and the version cap', async () => {
+  await exec('python3', [fileURLToPath(new URL('./fixtures/skill_schedule.py', import.meta.url))])
+})
+
 test('a task takes its seeds in order, each trial from where its earlier trials stopped, cyclically', async () => {
   const campaign = `config.parse({${minimal}, 'episodes': {'perTrial': 3, 'seeds': [5, 6]}})`
   assert.deepEqual(await python(`[controller.seeds_for(${campaign}, 'a/b'), controller.seeds_for(${campaign}, 'a/b', 1)]`),
@@ -371,6 +385,71 @@ test('batches open in order, and a library the gate refuses is repaired in the s
   assert.match(output, /every task solved: 2\/2 tasks/)
   assert.equal((await json(path.join(dir, KEPT, 'principals/p0001/result.json'))).version, 'V1')
   assert.match(await readFile(path.join(dir, KEPT, 'principals/p0001/record/session.jsonl'), 'utf8'), /did not pass/)
+})
+
+test('a warm-up trial runs during distillation and waits for its own failure to be incorporated', { timeout: 180000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  // P1 waits for the warm-up worker. That worker finishes only after P2 takes its snapshot.
+  const warm = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  t.after(() => { warm.resolve(); second.resolve() })
+  fake.respond = request => {
+    const said = JSON.stringify(request.messages)
+    if (said.includes(PRINCIPAL)) {
+      if (said.includes('This session is p0002')) second.resolve()
+      return { wait: warm.promise, ...principal(request, { next: [] }) }
+    }
+    if (said.includes('press the button')) {
+      warm.resolve()
+      return { wait: second.promise, text: 'Done.' }
+    }
+    return { text: 'Done.' }
+  }
+  const dir = await campaignDir(t, {
+    tasks: ['sim/open-door', 'sim/press-button'], episodes: { perTrial: 1 },
+    policy: { batches: [1], asynchronous: { first: 1, then: 1, warmup: 1 } },
+  })
+  const { code, output } = await driver(dir).exited
+  assert.equal(code, 0, output)
+  assert.match(output, /every task solved: 2\/2 tasks after 4 episodes/)
+  const trials = await jobs(path.join(dir, KEPT, 'trials'))
+  assert.deepEqual(trials.map(job => [job.input.task, job.input.label, job.result.success]), [
+    ['sim/open-door', 'V0', false], ['sim/press-button', 'V0', false],
+    ['sim/open-door', 'V1', true], ['sim/press-button', 'V3', true],
+  ])
+  const principals = await jobs(path.join(dir, KEPT, 'principals'))
+  assert.deepEqual(principals.map(job => job.input.fresh), [['t0001'], ['t0003'], ['t0002']])
+  assert.deepEqual(principals[1].input.running, { 'sim/press-button': 'V0' })
+  const runs = id => path.join(dir, KEPT, 'principals', id, 'workspace/runs')
+  assert.match(await readFile(path.join(runs('p0001'), 'TASKS.md'), 'utf8'), /Not yet opened/)
+  assert.match(await readFile(path.join(runs('p0002'), 'TASKS.md'), 'utf8'), /A trial with V0 was running/)
+  const index = (await readFile(path.join(runs('p0003'), 'INDEX.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(index.map(row => [row.version, row.new]), [['V0', false], ['V0', true], ['V1', false]])
+})
+
+test('async backtesting reopens practice and waits for the new success to be incorporated', { timeout: 180000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  fake.respond = request => {
+    const said = JSON.stringify(request.messages)
+    if (!said.includes(PRINCIPAL)) return { text: 'Done.' }
+    // First teach the task, then make its skill global in the session that sees the failed backtest.
+    const local = /This session is p000[12]-/.test(said)
+    return principal(request, { next: [], press: local ? 'library/payload/tasks/sim/press-button/skills/press/SKILL.md' : undefined })
+  }
+  const dir = await campaignDir(t, {
+    tasks: ['sim/press-button'], episodes: { perTrial: 1, seeds: [1, 2, 3, 4, 5] },
+    policy: { backtest: true, asynchronous: { then: 1 } },
+  })
+  const { code, output } = await driver(dir).exited
+  assert.equal(code, 0, output)
+  assert.match(output, /every task passed its backtest: 1\/1 tasks after 5 episodes, 4 distilled versions/)
+  const trials = await jobs(path.join(dir, KEPT, 'trials'))
+  assert.deepEqual(trials.map(job => [job.input.label, job.input.seeds, job.result.success]), [
+    ['V0', [1], false], ['V1', [2], true], ['back-V2', [3], false], ['V2', [4], true], ['back-V4', [5], true],
+  ])
+  const principals = await jobs(path.join(dir, KEPT, 'principals'))
+  assert.deepEqual(principals[2].input.running, { 'sim/press-button': 'V2' })
+  assert.deepEqual(principals[3].input.fresh, ['t0004'])
 })
 
 test('stop --jobs stops the driver and its trials: a stopped trial leaves no result, its simulator is stopped, and running again retries it at once', { timeout: 300000 }, async t => {

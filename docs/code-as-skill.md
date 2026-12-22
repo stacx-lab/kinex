@@ -9,7 +9,7 @@ stock headless Kinex sessions (`kinex run --yolo`) in a sandbox:
 ```
 kinex code-as-skill run campaign.json   the driver
  ├─ trial t0042       one task, up to N episodes in order, until the first success
- └─ principal p0003   while no trial practises: distills the records into the next version
+ └─ principal p0003   distills the records into the next version
       └─ helpers      pi-subagents `delegate`, loaded by the principal's workspace alone
 ```
 
@@ -60,8 +60,9 @@ running again with an edited one changes the campaign. Only `tasks`,
 | `capacity` | one per GPU | trials at once |
 | `policy.maxAttempts` | 1 | trials per task under one version |
 | `policy.batches` | all at once | sizes of the first batches of tasks |
-| `policy.backtest` | true | a solved task passes only once the next version, global library only, solves it in one episode (see below); false solves a task with its first practice success |
-| `policy.maxEpisodes`, `.maxVersions`, `.deadline` | none | budgets: past one, nothing new starts |
+| `policy.backtest` | true | require a one-episode success with the global library after distilling a practice success. With false the practice success alone suffices |
+| `policy.maxEpisodes`, `.maxVersions`, `.deadline` | none | episode and time limits stop all new jobs. The version limit stops new principals |
+| `policy.asynchronous` | omitted | [overlap trials with distillation](#asynchronous-scheduling) with `{}` or a set of thresholds |
 | `policy.cycleS` | 30 | seconds between the loop's cycles |
 
 ```json
@@ -95,7 +96,7 @@ in batches, in the order of `tasks` unless the principal wrote one in
 `memory/schedule.json` (`next`), each batch once the library was distilled since
 the last one opened; `hold` skips tasks the version that session wrote adds
 nothing for (each session writes its own schedule). Every open, unsolved task
-gets `maxAttempts` trials with the newest version, at most `capacity` at once,
+gets up to `maxAttempts` trials with the newest version, at most `capacity` at once,
 one start every `sim.rampS` seconds, each simulator on the least occupied GPU.
 
 A trial that leaves no verdict is not counted: its simulator or sandbox failed,
@@ -104,18 +105,68 @@ which says nothing of the task. Its task is tried again after a minute, then two
 twice at most in one run of the driver; running the campaign again retries
 afresh, so a stop or an outage does not use a task up.
 
-When every open task has reported under the newest version and no practice
-trial runs or waits to start, a principal reads every scored trial. If its
-session ends normally and its library passes the gate, the library is published
-as the next version; a library the gate refuses gets two short repair turns in
-the same conversation, and a failed session is retried twice. Past `maxEpisodes`, `maxVersions` or
-`deadline` nothing new starts. The campaign ends when nothing runs and nothing
-more can start: every task solved, a budget or the deadline reached, or stalled.
-Running it again after raising a budget continues it.
+By default the campaign runs in rounds. When every open task has reported under
+the newest version and no trial runs or waits to start, a principal reads every
+scored trial. If its session ends normally and its library passes the gate, the
+library is published as the next version. A library the gate refuses gets two
+short repair turns in the same conversation, and a failed session is retried twice.
 
-With `library`, the first version is that library, under its own name, and the next is numbered on from it.
+Past `maxEpisodes` or `deadline` nothing new starts. At `maxVersions` no principal
+starts, but eligible trials can still use the last version. The campaign ends
+when nothing runs and nothing more can start. Running it again after raising a
+budget continues it. With `library`, the first version is that library under its
+own name and the next is numbered on from it.
 
-Unless `policy.backtest` is false, a task a practice trial solved is backtested with the next version: one trial labelled `back-V<n>`, one episode on the task's next starting state, which no trial of it has taken, with the version's global payload alone, as in an evaluation: no task part, so no task skill and no task lib. Its worker's whole prompt is kinex-eval task06's RoboDojo template (`backtest.txt`, a copy of `robodojo-native-instruction.md`) with the task's instruction and detailed instruction: it names no skill, so the worker loads the playbook only if it chooses to, as in that evaluation. Only a task whose backtest succeeded counts as solved; until then it gets no practice trials. A failed backtest reopens the task at once: it gets practice trials with the same version, and a later success is backtested with the version after. A principal waits for the backtests of its round, reads them with the practice trials, and is told the rule. The campaign ends when every task passed its backtest.
+Unless `policy.backtest` is false, a practice success suspends further practice
+until a backtest. In rounds, the next version runs that backtest. The trial
+labelled `back-V<n>` runs one episode on the task's next starting state (supply
+enough seeds to avoid cycling), with the version's global payload alone. Its
+worker's whole prompt is kinex-eval task06's RoboDojo template (`backtest.txt`,
+a copy of `robodojo-native-instruction.md`) with the task's instruction and
+detailed instruction. It names no skill, so the worker loads the playbook only
+if it chooses to, as in that evaluation.
+
+A failed backtest reopens the task at once. A later success needs its own backtest.
+A pass counts the task as solved for the rest of the campaign. In rounds, a
+principal waits for all the round's backtests and reads them alongside practice.
+
+## Asynchronous scheduling
+
+Set `policy.asynchronous` to `{}` to let trials continue while one principal distills.
+The first principal starts after 10 scored trials and later ones after 20 new trials each.
+With batches, 10 extra tasks open while the first principal works. To change these counts,
+for example to split a first group of 40 tasks into two groups of 20, use this policy.
+
+```json
+{
+  "policy": {
+    "batches": [20, 80],
+    "asynchronous": { "first": 20, "then": 20, "warmup": 20 }
+  }
+}
+```
+
+Here the first 20 tasks open at the start, another 20 when the first principal starts,
+80 when it publishes, then the rest at the next publication. Set `warmup` to zero to
+skip the extra group. Without `batches` all tasks open together.
+
+Each campaign task name has at most one active trial across all versions, even
+when `maxAttempts` exceeds one. Different names sharing a task part can run together.
+A failed practice trial waits for a publication that included it before another attempt. A successful one
+likewise waits for inclusion before its backtest. Practice and backtests share the
+same slots. Each uses the latest published library at launch and keeps it until it
+ends. A failed backtest reopens practice immediately. Without backtests a practice
+success still solves the task immediately.
+
+Both practice and backtests count toward the threshold. Each principal takes all
+scored history available at launch, including late trials on older versions. Retries
+keep that snapshot. The threshold counts trials absent from the last attempted input.
+The records marked new are those absent from the published library's evidence.
+
+If no trial runs or can start and no retry delay remains, the principal can distill
+a smaller remainder. If only eligible backtests remain, the driver lets them finish
+before deciding whether another version is needed. At the version cap, a practice
+success outside the last publication's input stays unverified.
 
 ## Trials
 

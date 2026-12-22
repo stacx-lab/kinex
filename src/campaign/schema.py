@@ -64,6 +64,8 @@ def fields(value, schema, where, problems):
         item = value[key] if key in value else default
         if item is REQUIRED:
             problems.append(f"{where}{key}: required")
+        elif key not in value and default is None:
+            parsed[key] = None
         elif isinstance(kind, dict):
             parsed[key] = fields(item, kind, f"{where}{key}.", problems)
         elif key in value and not kind[1](item):

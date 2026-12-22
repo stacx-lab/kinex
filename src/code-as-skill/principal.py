@@ -23,6 +23,7 @@ FRAME, NOTICE, PROTOCOL, REFERENCE, REPAIR, RULES = (Path(__file__).with_name(f"
 # What the protocol and the rules say under a backtest policy, and the protocol without one.
 SOLVED, SOLVED_BACKTEST, RULES_BACKTEST = (Path(__file__).with_name(f"{name}.txt").read_text().strip()
                                            for name in ("protocol-solved", "protocol-solved-backtest", "rules-backtest"))
+ROUNDS, ASYNCHRONOUS = (Path(__file__).with_name(f"{name}.txt").read_text().strip() for name in ("rounds", "asynchronous"))
 REPAIRS, REPAIR_S = 2, 30 * 60
 # The session is told its deadline and ends itself; it is ended this much later.
 GRACE_S = 10 * 60
@@ -44,7 +45,8 @@ def goal(trials, task):
                  if trial.input["task"] == task and trial.result.get("instruction")), "(no trial yet)")
 
 
-def write_runs(campaign, runs, trials, fresh):
+def write_runs(campaign, runs, trials, input):
+    fresh = set(input["fresh"])
     runs.mkdir(parents=True, exist_ok=True)
     for trial in trials:
         copy(trial.dir / "record", runs / trial.id)
@@ -64,6 +66,10 @@ def write_runs(campaign, runs, trials, fresh):
         own = [trial for trial in trials if trial.input["task"] == task]
         tag = tags[found[task][0]] if task in found else "UNSOLVED"
         lines += [f"## {task}{_part(campaign, task)} [{tag}]", f"goal: {goal(own, task)}"]
+        if task in input.get("running", {}):
+            lines.append(f"A trial with {input['running'][task]} was running when this input was captured.")
+        elif "opened" in input and task not in input["opened"]:
+            lines.append("Not yet opened when this input was captured.")
         for version in dict.fromkeys(trial.input["label"] for trial in own):
             shipped = [trial for trial in own if trial.input["label"] == version]
             outcomes = " ".join(f"{trial.id}[{'success' if trial.result['success'] else 'failure'}]" for trial in shipped)
@@ -101,7 +107,7 @@ def write_reference(folder, trials, tasks, python):
 
 
 def _prepare(campaign, layout, workspace, input, trials):
-    write_runs(campaign, workspace / "runs", trials, set(input["fresh"]))
+    write_runs(campaign, workspace / "runs", trials, input)
     write_reference(workspace / "reference", trials, [vars(campaign.definitions[task]) for task in campaign.tasks], layout.python)
     # The schedule is each session's own: holds are for the version that session writes.
     base = layout.libraries / input["base"]
@@ -135,6 +141,7 @@ def _run(campaign, layout, dir, input):
         "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS), "HELPERS": str(campaign.principal.helpers),
         # Named with its base too: a library inherited from another campaign may hold rows of a principal of the same id.
         "SESSION": f"{dir.name}-{input['base']}", "DEADLINE": now(deadline), "HOURS": f"{campaign.principal.hours:.1f}",
+        "LOOP": ASYNCHRONOUS if campaign.policy.asynchronous else ROUNDS,
         "BACKTEST": f"\n{RULES_BACKTEST}\n" if campaign.policy.backtest else "",
         "TASKS": "\n".join(f"- {task}{_part(campaign, task)}: {goal(trials, task)}" for task in campaign.tasks)}), False)
     gate = lambda: check(workspace / "library", python=layout.python, tasks={task: campaign.definitions[task] for task in campaign.tasks})

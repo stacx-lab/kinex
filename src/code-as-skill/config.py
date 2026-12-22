@@ -1,5 +1,4 @@
-"""campaign.json: what a campaign practises and its budgets. The loop's own policy is
-rsi's H13 and is not configured. docs/code-as-skill.md describes every field."""
+"""campaign.json: tasks, budgets and scheduling. docs/code-as-skill.md describes every field."""
 import schema
 from schema import BOOL, CAPACITY, COUNT, DEADLINE, POSITIVE, REQUIRED, SIM, TEXT, WORKER, agent, integer, listed, tasks_of
 
@@ -13,6 +12,13 @@ def _task(value):
 TASKS = ("a non-empty list of kinex-sim task ids or {name, sim, part} objects", listed(_task, 1))
 SEEDS = ("a non-empty list of integers, or an object giving one to each task",
          lambda value: listed(integer, 1)(value) or isinstance(value, dict) and all(map(listed(integer, 1), value.values())))
+
+# Omitted for rounds. With batches the first principal admits an extra group without consuming the next batch.
+ASYNCHRONOUS = {
+    "first": (COUNT, 10),
+    "then": (COUNT, 20),
+    "warmup": (("a nonnegative integer", lambda value: integer(value) and value >= 0), 10),
+}
 
 CAMPAIGN = {
     # Tasks, all on one robot: a kinex-sim task id, or {"name", "sim", "part"}, a task launching kinex-sim task `sim` whose
@@ -28,11 +34,11 @@ CAMPAIGN = {
     "capacity": CAPACITY,  # trials at once
     "policy": ({
         "maxAttempts": (COUNT, 1),
-        # A backtest: a task a practice trial solved passes only once the next version, with its global payload alone (no
-        # task part), succeeds in one episode on a starting state no trial of it has seen; a failed backtest reopens it.
-        # Without it, a task is solved once a practice trial succeeded.
+        # After a practice success, test a version distilled from it on the next seed with the global payload alone.
+        # A failed backtest reopens practice. Without backtests the practice success alone solves the task.
         "backtest": (BOOL, True),
         "batches": (("a list of positive integers", listed(COUNT[1])), None),  # first batches of tasks
+        "asynchronous": (ASYNCHRONOUS, None),
         "cycleS": (POSITIVE, 30),
         "maxEpisodes": (COUNT, None),  # episodes of scored trials
         "maxVersions": (COUNT, None),
