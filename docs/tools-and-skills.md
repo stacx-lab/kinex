@@ -105,9 +105,9 @@ One execution approval covers an invocation's reads and commands; Python cannot
 load/unload devices or control recording. A failed, timed-out or cancelled
 invocation stops every device it commanded, and a device stop cancels the
 invocations that commanded it; see
-[commands and cleanup](communication.md#commands-and-cleanup). Each invocation
-uses a fresh process with a default 120-second wall-clock `timeout_s` and returns
-its bounded printed output with the result or an error.
+[commands and cleanup](communication.md#commands-and-cleanup). Invocations
+share a Python runtime that stays up between them. Each has a default 120-second
+wall-clock `timeout_s` and returns its bounded printed output with the result or an error.
 
 See [Python scripting](../packages/core/README.md#python-scripting) for all inputs,
 the [control example](../packages/core/README.md#feedback-control-with-exec) for a
