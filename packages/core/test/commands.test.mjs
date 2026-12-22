@@ -32,6 +32,8 @@ test('shared commands validate arguments, preserve approval boundaries and disti
   assert.match((await executeRoboticsCommand(core, 'unregister', 'sensor', context)).text, /Cancelled/)
   assert.equal((await core.devices.list()).length, 1)
   await assert.rejects(core.tools.call('device', { deviceID: 'sensor', action: 'unload' }, { sessionID: 'model' }), /Permission/)
+  await executeRoboticsCommand(core, 'unload', 'sensor', context)
+  assert.equal((await core.devices.list())[0].loaded, false)
   await executeRoboticsCommand(core, 'unregister', 'sensor', { ...context, confirm: async () => true })
   assert.equal((await core.devices.list()).length, 0)
 })
