@@ -43,16 +43,34 @@ def _link(pose, mode):
 
 def _motions(links, boards):
     """The relative motions A X = X B between all pairs of views, refused unless they determine X."""
-    pairs = [(np.linalg.inv(links[j]) @ links[i], boards[j] @ np.linalg.inv(boards[i]))
-             for i, j in itertools.combinations(range(len(links)), 2)]
-    # Turning about one axis leaves the mount's translation along it unknown, while the residual stays small.
-    axes = np.array([_axis(a[:3, :3]) for a, _ in pairs])
-    main = np.linalg.svd(axes)[2][0]
-    spread = np.degrees(2 * np.arcsin(np.linalg.norm(axes - np.outer(axes @ main, main), axis=1).max() / 2))
+    link_inv, board_inv = np.linalg.inv(links), np.linalg.inv(boards)
+    pairs, axes, targets = [], [], []
+    limit = 2 * np.sin(np.deg2rad(170) / 2)
+    for i, j in itertools.combinations(range(len(links)), 2):
+        a, b = link_inv[j] @ links[i], boards[j] @ board_inv[i]
+        u, v = _axis(a[:3, :3]), _axis(b[:3, :3])
+        if max(np.linalg.norm(u), np.linalg.norm(v)) >= limit:
+            continue  # near a half turn the axis has no sure sign
+        pairs.append((a, b))
+        axes.append(u)
+        targets.append(v)
+
+    # Only motions used by the solver can constrain translation along the dominant axis.
+    if not pairs:
+        raise CalibrationError("insufficient rotation diversity: no usable pairs")
+    axes = np.asarray(axes)
+    main = np.linalg.svd(axes, full_matrices=False)[2][0]
+    spread = np.degrees(2 * np.arcsin(np.linalg.norm(np.cross(axes, main), axis=1).max() / 2))
     if spread < 15:
         raise CalibrationError(f"insufficient rotation diversity (max relative rotation {spread:.1f} deg about a second axis; "
-                               "need > 15, ideally > 20)")
-    return [(a, b) for a, b in pairs if _angle(a[:3, :3]) < 170]  # near a half turn the axis has no sure sign
+                               "need >= 15, ideally > 20)")
+    return pairs, axes, np.asarray(targets)
+
+
+def _translation(pairs, rotation):
+    rows = np.vstack([a[:3, :3] - np.eye(3) for a, _ in pairs])
+    rhs = np.concatenate([rotation @ b[:3, 3] - a[:3, 3] for a, b in pairs])
+    return np.linalg.lstsq(rows, rhs, rcond=None)[0]
 
 
 def tsai(views, mode, min_pairs=5):
@@ -62,14 +80,13 @@ def tsai(views, mode, min_pairs=5):
         raise CalibrationError(f"only {len(views)} pose pairs (need >= {min_pairs})")
     links = [_link(view["frame_pose"], mode) for view in views]
     boards = [_matrix(_rodrigues(view["rvec"]), view["tvec"]) for view in views]
-    motions = _motions(links, boards)
-    axes = [(_axis(a[:3, :3]), _axis(b[:3, :3])) for a, b in motions]
-    rows = [(_skew(a + b), b - a) for a, b in axes]
-    P_prime, *_ = np.linalg.lstsq(np.vstack([row for row, _ in rows]), np.concatenate([rhs for _, rhs in rows]), rcond=None)
+    pairs, a, b = _motions(links, boards)
+    rows = np.vstack([_skew(axis) for axis in a + b])
+    P_prime = np.linalg.lstsq(rows, (b - a).ravel(), rcond=None)[0]
     P = 2 * P_prime / np.sqrt(1 + P_prime @ P_prime)
     n2 = P @ P
     R = (1 - n2 / 2) * np.eye(3) + .5 * (np.outer(P, P) + np.sqrt(max(0., 4 - n2)) * _skew(P))
-    t, *_ = np.linalg.lstsq(np.vstack([a[:3, :3] - np.eye(3) for a, _ in motions]), np.concatenate([R @ b[:3, 3] - a[:3, 3] for a, b in motions]), rcond=None)
+    t = _translation(pairs, R)
     X = _matrix(R, t)
     # The board in the fixed frame should be the same in every view.
     fixed = [link @ X @ board for link, board in zip(links, boards)]
@@ -135,11 +152,9 @@ def stereo(views, mode, reference, between=None, min_pairs=5):
     other = fixed if fixed is not None else mean([ref @ np.linalg.inv(o) for ref, o in zip(boards[reference], boards[partner])])
     if robot:
         # Initialize AX=XB from rotation axes, then the board in the fixed frame.
-        motions = _motions(links, boards[reference])
-        rotation, _ = Rotation.align_vectors(*zip(*((_axis(a[:3, :3]), _axis(b[:3, :3])) for a, b in motions)))
-        translation, *_ = np.linalg.lstsq(np.vstack([a[:3, :3] - np.eye(3) for a, _ in motions]),
-                                          np.concatenate([rotation.as_matrix() @ b[:3, 3] - a[:3, 3] for a, b in motions]), rcond=None)
-        mount = T(rotation, translation)
+        pairs, a, b = _motions(links, boards[reference])
+        rotation, _ = Rotation.align_vectors(a, b)
+        mount = T(rotation, _translation(pairs, rotation.as_matrix()))
         board = mean([link @ mount @ ref for link, ref in zip(links, boards[reference])])
         start = [pack6(mount), pack6(board)] + ([] if fixed is not None else [pack6(other)])
     else:

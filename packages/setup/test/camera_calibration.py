@@ -263,6 +263,12 @@ class HandEye(unittest.TestCase):
             with self.assertRaisesRegex(calibration.CalibrationError, "about a second axis"):
                 solve()
 
+    def test_a_discarded_half_turn_cannot_supply_the_second_axis(self):
+        turns = [(0, tilt) for tilt in range(-40, 41, 10)] + [(175, 0)]
+        for solve in self.solve(turns):
+            with self.assertRaisesRegex(calibration.CalibrationError, "about a second axis"):
+                solve()
+
     def test_a_ring_of_close_views_solves_in_any_order(self):
         ring = [(25 * np.cos(a), 25 * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 12, endpoint=False)]
         for turns in (ring, ring[::2] + ring[1::2]):
