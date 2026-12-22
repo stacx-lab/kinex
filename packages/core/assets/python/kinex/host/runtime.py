@@ -92,7 +92,7 @@ def run(scope, request):
                 failure = None if exit.code in (None, 0) else exit
             except BaseException as error:
                 failure = error
-            # The program's own loop has ended: failure stops the devices it commanded.
+            # The program's own loop has ended: success flushes its commands, failure stops its devices.
             try:
                 asyncio.run(scope.close(failure))
             except BaseException as error:

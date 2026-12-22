@@ -232,6 +232,33 @@ class Errors(unittest.IsolatedAsyncioTestCase):
             await io.close(error)
             self.assertEqual(calls, [["arm", "world"]] if stopped else [])
 
+    async def test_discovery_failure_releases_the_standalone_bridge(self):
+        from kinex.communication import communication
+        for error in (asyncio.CancelledError(), ValueError("invalid client")):
+            bridge = scope({}, find_actions=AsyncMock(side_effect=error), close=AsyncMock()).bridge
+            with patch("kinex.communication.Bridge", return_value=bridge), self.assertRaises(type(error)):
+                async with communication():
+                    self.fail("discovery failed")
+            bridge.close.assert_awaited_once()
+            self.assertFalse(bridge.scopes)
+
+    async def test_unacknowledged_commands_fail_the_scope_and_stop_devices(self):
+        rclpy, duration = ModuleType("rclpy"), ModuleType("rclpy.duration")
+        duration.Duration = lambda **_: None
+        io, calls = scope({}, publishers={"arm.joint_target": NS(wait_for_all_acked=lambda timeout: False)}), []
+        io.enrolled.add("arm")
+        io.unacknowledged.add("arm.joint_target")
+
+        async def stop(devices):
+            calls.append(devices)
+
+        io._stop = stop
+        with patch.dict(sys.modules, {"rclpy": rclpy, "rclpy.duration": duration}), \
+                self.assertRaisesRegex(TimeoutError, "arm.joint_target"):
+            await io.close()
+        self.assertEqual(calls, [["arm"]])
+        self.assertEqual(io.bridge.publishers.keys(), {"arm.joint_target"})  # the bridge keeps what it made
+
     async def test_stop_calls_each_declared_stop_service(self):
         io, endpoints = scope({**WORLD, "detector.detect": {"type": "custom_interfaces/srv/Json", "endpoint": "/detect"}}), []
 
@@ -273,8 +300,8 @@ class Goals(unittest.TestCase):
     def run_program(self, ready):
         """Send a goal and finish, as exec does with the program's loop ended before its scope closes."""
         from concurrent.futures import Future
-        log = []
-        client = NS(server_is_ready=lambda: ready, send_goal_async=lambda goal, feedback_callback: log.append("sent") or Future())
+        log, answer = [], Future()
+        client = NS(server_is_ready=lambda: ready, send_goal_async=lambda goal, feedback_callback: log.append("sent") or answer)
         io = scope({"arm.move": {"transport": "action", "direction": "input", "type": "x/action/Move"}}, actions={"arm.move": client})
         io.enroll, io._stop = lambda device: log.append(f"enrolled {device}"), AsyncMock()
 
@@ -292,6 +319,10 @@ class Goals(unittest.TestCase):
             except SystemExit as finished:
                 asyncio.run(io.close(finished))
         io._stop.assert_not_called()
+        # Acceptance can arrive after the loop is gone. The ROS client must still collect the result.
+        get_result = Mock(return_value=Future())
+        answer.set_result(NS(accepted=True, get_result_async=get_result))
+        get_result.assert_called_once_with()
         return log
 
     def test_a_goal_leaves_in_its_call_and_finish_does_not_wait_for_its_answer(self):
