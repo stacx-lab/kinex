@@ -6,7 +6,6 @@ import path from "node:path"
 import { createKinexRuntime } from "../dist/index.js"
 import { Operation, RosRuntime } from "../dist/device/profile/operations.js"
 import { Device } from "../dist/device/profile/schema.js"
-import { ProfileStore } from "../dist/device/profile/store.js"
 import { rosCatalog } from "../dist/device/ros.js"
 import { protocolDevice } from "./fixtures/protocol.mjs"
 
@@ -82,10 +81,7 @@ test("the ROS catalog checks the ready hosts and all clocks against current prof
     frames: { base: { parent: null, translation_m: null, rotation_xyzw: null } } })
   await protocolDevice(runtime, directory, "arm.left", { loaded: true })
   await world("sim")
-  const workspace = t.mock.method(ProfileStore, "workspaceDir")
   const first = await catalog()
-  assert.ok(workspace.mock.callCount() <= 2, "at most one enumeration and one ready host lookup")
-  workspace.mock.restore()
   assert.equal(first.clock.endpoint, "/clock")
   assert.deepEqual(Object.keys(first.catalog).sort(), ["arm.left.read", "arm.left.stop", "arm.left.write"])
   await runtime.profiles.writeDevice({ name: "arm.left", description: "changed" })

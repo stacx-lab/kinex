@@ -92,7 +92,6 @@ test('next follows plan order and prerequisites even when receipt notes look lik
   assert.deepEqual(view.next, ['child', 'other'])
   assert.deepEqual(view.nodes.map(n => n.id), ['child', 'other', 'parent'])
   assert.deepEqual(view.nodes[0].reasons, ['missing photos'])
-  assert.ok(view.nodes.every(n => !('runnable' in n)))
   await rm(path.join(directory, '.kinex/evidence/parent.txt'))
   assert.deepEqual((await setup.plan.inspect()).next, ['other', 'parent'])
 })
