@@ -296,7 +296,7 @@ class ProgramLoop(unittest.TestCase):
 class Goals(unittest.TestCase):
     """Calling an action sends its goal, and finishing leaves it to its device."""
 
-    def run_program(self, ready):
+    def run_program(self, ready, accepted=True):
         """Send a goal and finish, as exec does with the program's loop ended before its scope closes."""
         from concurrent.futures import Future
         log, answer = [], Future()
@@ -318,14 +318,15 @@ class Goals(unittest.TestCase):
             except SystemExit as finished:
                 asyncio.run(io.close(finished))
         io._stop.assert_not_called()
-        # Acceptance can arrive after the loop is gone. The ROS client must still collect the result.
+        # The goal response can arrive after the loop is gone. Collect even a rejection.
         get_result = Mock(return_value=Future())
-        answer.set_result(NS(accepted=True, get_result_async=get_result))
+        answer.set_result(NS(accepted=accepted, get_result_async=get_result))
         get_result.assert_called_once_with()
         return log
 
     def test_a_goal_leaves_in_its_call_and_finish_does_not_wait_for_its_answer(self):
-        self.assertEqual(self.run_program(ready=True), ["enrolled arm", "sent", "returned"])
+        for accepted in (True, False):
+            self.assertEqual(self.run_program(ready=True, accepted=accepted), ["enrolled arm", "sent", "returned"])
 
     def test_a_goal_without_a_server_raises_in_its_call(self):
         with self.assertRaisesRegex(RPCError, "no action server"):
