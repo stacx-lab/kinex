@@ -19,10 +19,9 @@ export function createKinexSetup(runtime: KinexRuntime) {
     },
     tools: {
       list: () => runtime.operation(async () => ({ tools: tools.map(toModelSchema), problems: [] as string[] })),
-      call(name: string, input: unknown, call: ToolInvocation) {
+      async call(name: string, input: unknown, call: ToolInvocation) {
         const def = tools.find(tool => tool.id === name)
-        if (!def) throw new Error(`unknown setup tool "${name}"`)
-        return runtime.tools.execute(def, input, call)
+        return def && runtime.tools.execute(def, input, call)
       },
     },
   }

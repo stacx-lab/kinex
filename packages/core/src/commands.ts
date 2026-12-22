@@ -93,14 +93,20 @@ export async function executeRoboticsCommand(runtime: KinexRuntime, name: Roboti
   const names = device === "all"
     ? (await runtime.devices.list()).filter(item => name === "load" ? !item.loaded : item.loaded).map(item => item.name)
     : [device]
-  const results = await Promise.allSettled(names.map(async target => {
+  const run = async (target: string) => {
     if (name === "unload") { await runtime.devices.unload(target); return `${target} unloaded` }
     if (name === "ping") return `${target}: ${JSON.stringify(await runtime.devices.ping(target))}`
     const activation = await runtime.devices.load(target, context.signal)
     context.notify?.(`${target}: activating`)
     await activation.ready
     return `${target} loaded`
-  }))
+  }
+  const pending: Promise<string>[] = []
+  for (const target of names) {
+    pending.push(run(target))
+    if (name === "unload") await Promise.allSettled(pending) // One at a time, as in closeRos.
+  }
+  const results = await Promise.allSettled(pending)
   return { kind: "output", isError: results.some(result => result.status === "rejected"), text: results.map((result, index) =>
     result.status === "fulfilled" ? result.value : `${names[index]}: ${String(result.reason)}`).join("\n") || "No matching devices" }
 }

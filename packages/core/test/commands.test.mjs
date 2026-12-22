@@ -1,6 +1,6 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createKinexRuntime, executeRoboticsCommand } from '../dist/index.js'
@@ -53,4 +53,21 @@ test('manual recording omits empty optional fields by default and accepts --verb
   const refused = await run('start sensor=5 sensor.read=2:bag task text')
   assert.match(refused.refusals.sensor, /requires a world device/)
   assert.equal(refused.manifest.task, 'task text')
+})
+
+test('unload all releases one device at a time', async t => {
+  const core = await fixture(t)
+  const log = path.join(core.directory, 'unloads')
+  for (const name of ['first', 'second']) await protocolDevice(core, core.directory, name, { loaded: true, handler: `import time
+def dispatch(action, args, cancelled):
+    if action == 'unload':
+        with open(${JSON.stringify(log)}, 'a', buffering=1) as file:
+            file.write('start\\n')
+            time.sleep(.2)
+            file.write('end\\n')
+    return {'ready': True}
+` })
+  const result = await executeRoboticsCommand(core, 'unload', 'all', { sessionID: 'command', confirm: async () => false })
+  assert.equal(result.text, 'first unloaded\nsecond unloaded')
+  assert.equal(await readFile(log, 'utf8'), 'start\nend\nstart\nend\n')
 })

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { scoped } from "../scope.ts"
+import { abortable } from "../util/abort.ts"
 import { serialize } from "../util/serialize.ts"
 import { spawnProcess } from "../util/process.ts"
 import { shortID } from "../util/id.ts"
@@ -36,7 +37,8 @@ interface Runtime extends Host {
   clock?: unknown
   executable: string
 }
-const hosts = scoped(() => new Map<string, Host>())
+interface DeviceHost extends Host { device: Device }
+const hosts = scoped(() => new Map<string, DeviceHost>())
 const runtimes = scoped(() => new Map<string, Runtime>())
 const transitions = scoped(() => new Map<string, Promise<void>>())
 
@@ -121,35 +123,53 @@ async function request(host: Host, action: string, args: Record<string, unknown>
 const CLOCK = { description: "", transport: "topic", direction: "output", endpoint: "/clock", type: "rosgraph_msgs/msg/Clock",
   qos: { depth: 1, reliability: "reliable", durability: "transient_local" } }
 
-/** The domain's clock, if the workspace has a world device there. */
-async function worldClock(cwd: string, domain: number) {
-  const worlds = (await ProfileStore.listDevices(cwd)).filter(value => value.type === "world" && (value.runtime?.domain_id ?? 0) === domain)
+/** The domain's clock, if one of the devices is a world there. */
+function worldClock(devices: Device[], domain: number) {
+  const worlds = devices.filter(value => value.type === "world" && (value.runtime?.domain_id ?? 0) === domain)
   if (worlds.length > 1) throw new NamedError("RosClockError", "one world is required per ROS domain")
   return worlds.length ? CLOCK : undefined
 }
 
-/** The devices whose nodes are up, by their definitions. */
-async function readyDevices(cwd: string) {
+/** The devices this runtime has started, as they were loaded: no profile is read. */
+export function hostedDevices() {
+  return [...hosts().values()].map(host => host.device)
+}
+
+/** Those of the devices whose nodes are up, by their definitions. */
+async function readyDevices(cwd: string, devices: Device[]) {
   const ready: Array<{ device: Device; definition: string }> = []
-  for (const device of await ProfileStore.listDevices(cwd)) {
+  for (const device of devices) {
     const host = device.loaded && device.runtime ? hosts().get(await ProfileStore.deviceDir(cwd, device.name)) : undefined
     if (host && await rosReady(cwd, device)) ready.push({ device, definition: host.definition })
   }
   return ready
 }
 
-async function runtimeKey(cwd: string, domain: number) {
-  return `${await ProfileStore.workspaceDir(cwd)}:runtime:${domain}`
+/** The ROS domain the ready devices share, the default without any. */
+function sharedDomain(ready: Array<{ device: Device }>) {
+  const domains = new Set(ready.map(({ device }) => device.runtime?.domain_id ?? 0))
+  if (domains.size > 1) throw new NamedError("RosDomainError", "one invocation requires a shared ROS domain")
+  return [...domains][0] ?? 0
+}
+
+// The lane in which a workspace's runtimes, kept by domain, start and change.
+async function runtimeLane(cwd: string) {
+  return `${await ProfileStore.workspaceDir(cwd)}:runtime`
 }
 
 /**
- * The domain's runtime, holding exactly the domain's ready devices. It starts on first use and
- * stays up between programs; one that has died, or whose world clock changed, is replaced.
+ * A domain's runtime, by default the ready devices' shared one, holding exactly the domain's ready
+ * devices. It starts on first use and stays up between programs; one that has died, or whose world
+ * clock changed, is replaced.
  */
-async function runtime(cwd: string, domain: number, signal?: AbortSignal, start = true) {
-  const key = await runtimeKey(cwd, domain)
-  return serialize(transitions(), key, async () => {
-    const clock = await worldClock(cwd, domain)
+async function runtime(cwd: string, signal?: AbortSignal, only?: number, start = true) {
+  const lane = await runtimeLane(cwd)
+  return serialize(transitions(), lane, async () => {
+    const devices = await ProfileStore.listDevices(cwd)
+    const up = await readyDevices(cwd, devices)
+    const domain = only ?? sharedDomain(up)
+    const key = `${lane}:${domain}`
+    const clock = worldClock(devices, domain)
     const fingerprint = JSON.stringify(clock ?? null)
     let host = runtimes().get(key)
     if (host && (!host.ready || host.proc.exitCode !== null || host.definition !== fingerprint)) {
@@ -171,7 +191,7 @@ async function runtime(cwd: string, domain: number, signal?: AbortSignal, start 
       runtimes().set(key, host)
       void receive(host)
     }
-    const ready = (await readyDevices(cwd)).filter(({ device }) => (device.runtime?.domain_id ?? 0) === domain)
+    const ready = up.filter(({ device }) => (device.runtime?.domain_id ?? 0) === domain)
     for (const name of [...host.devices.keys()].filter(name => !ready.some(({ device }) => device.name === name))) {
       await request(host, "unload", { device: name }, signal)
       host.devices.delete(name)
@@ -191,21 +211,14 @@ async function runtime(cwd: string, domain: number, signal?: AbortSignal, start 
  * whether or not the device ever became ready.
  */
 async function forget(cwd: string, device: Device, signal?: AbortSignal) {
-  const key = await runtimeKey(cwd, device.runtime?.domain_id ?? 0)
-  await serialize(transitions(), key, async () => {
-    const host = runtimes().get(key)
+  const lane = await runtimeLane(cwd)
+  await serialize(transitions(), lane, async () => {
+    const host = runtimes().get(`${lane}:${device.runtime?.domain_id ?? 0}`)
     if (!host?.ready || host.proc.exitCode !== null) return
     host.devices.delete(device.name)
     // A runtime that ends before it answers has nothing left to forget.
     await request(host, "unload", { device: device.name }, signal).catch((error: unknown) => { if (host.ready) throw error })
   })
-}
-
-/** The ROS domain the ready devices share, the default without any. */
-async function sharedDomain(cwd: string) {
-  const domains = new Set((await readyDevices(cwd)).map(({ device }) => device.runtime?.domain_id ?? 0))
-  if (domains.size > 1) throw new NamedError("RosDomainError", "one invocation requires a shared ROS domain")
-  return [...domains][0] ?? 0
 }
 
 /**
@@ -214,10 +227,14 @@ async function sharedDomain(cwd: string) {
  * the program, which stops what it commanded; one that does not end in a second ends with its runtime.
  */
 export async function rosExec(cwd: string, program: Message, serve: Program, signal: AbortSignal) {
-  const host = await runtime(cwd, await sharedDomain(cwd), signal)
-  if (!host) throw new NamedError("RosRuntimeError", "the Python runtime did not start")
-  return serialize(transitions(), `${host.proc.pid}:program`, async () => {
+  const started = Promise.withResolvers<void>()
+  const run = serialize(transitions(), `${await ProfileStore.workspaceDir(cwd)}:program`, async () => {
     signal.throwIfAborted()
+    // Taken in the lane: the program ahead may have ended the runtime it ran in.
+    const host = await runtime(cwd, signal)
+    signal.throwIfAborted()
+    if (!host?.ready) throw new NamedError("RosRuntimeError", "the Python runtime did not start")
+    started.resolve()
     const id = shortID()
     const pending = Promise.withResolvers<Message>()
     const cancel = () => {
@@ -243,6 +260,9 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
       host.program = undefined
     }
   })
+  // Aborting releases a program that has not started; one that has is waited for until it ends.
+  await abortable(Promise.race([started.promise, run]), signal)
+  return run
 }
 
 export async function rosReady(cwd: string, device: Device) {
@@ -285,12 +305,13 @@ async function dispatch(cwd: string, device: Device, action: string, args: Recor
       await forget(cwd, device, signal)
       host = { ...serveProcess(spawnProcess([...launch.command, "-u", "-m", "kinex.host.device"], {
         cwd: directory, env: launch.env, group: true,
-      })), definition: fingerprint, ready: false, pending: new Map() }
+      })), device, definition: fingerprint, ready: false, pending: new Map() }
       hosts().set(directory, host)
       void receive(host)
     }
-    const clock = await worldClock(cwd, domain)
+    const clock = worldClock(await ProfileStore.listDevices(cwd), domain)
     try {
+      if (host.proc.pid === undefined) await host.proc.exited // Rejects with why it did not start.
       await request(host, "load", { profile: { ...device, operations: resolvedOperations(device) }, clock }, signal, (device.runtime?.ready_timeout_s ?? 30) * 1000)
       host.ready = true
     } catch (error) {
@@ -301,7 +322,7 @@ async function dispatch(cwd: string, device: Device, action: string, args: Recor
     }
     // The device joins its domain's runtime, which programs attach to. A domain with a world clock
     // starts it now, so the first program finds it up; without one Kinex Python stays untouched until a program runs.
-    await runtime(cwd, domain, signal, clock !== undefined)
+    await runtime(cwd, signal, domain, clock !== undefined)
     return { deviceID: device.name, data: { ready: true } }
   }
   if (!host?.ready || (action !== "stop" && host.definition !== await definition(directory, device)))
@@ -314,10 +335,11 @@ async function dispatch(cwd: string, device: Device, action: string, args: Recor
 }
 
 export async function rosCatalog(cwd: string) {
-  const ready = (await readyDevices(cwd)).map(({ device }) => device)
-  const domain_id = await sharedDomain(cwd)
-  return { domain_id, clock: await worldClock(cwd, domain_id),
-    catalog: Object.fromEntries(ready.flatMap(device => Object.entries(resolvedOperations(device)).map(([name, op]) => [`${device.name}.${name}`, op]))) }
+  const devices = await ProfileStore.listDevices(cwd)
+  const ready = await readyDevices(cwd, devices)
+  const domain_id = sharedDomain(ready)
+  return { domain_id, clock: worldClock(devices, domain_id),
+    catalog: Object.fromEntries(ready.flatMap(({ device }) => Object.entries(resolvedOperations(device)).map(([name, op]) => [`${device.name}.${name}`, op]))) }
 }
 
 // One process at a time, the program runtimes last. Deleting a participant while a discovery callback runs in it

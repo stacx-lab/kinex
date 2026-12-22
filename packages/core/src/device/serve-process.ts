@@ -34,6 +34,7 @@ export function serveProcess(proc: ServeProcess["proc"], onOutput?: (text: strin
 // then force termination; replacement must await actual exit.
 export function terminate(entry: ServeProcess, graceful = false): Promise<void> {
   entry.stopping ??= (async () => {
+    if (entry.proc.pid === undefined) return // It never started.
     if (graceful) entry.proc.stdin.end()
     if (!graceful) entry.proc.kill()
     const timer = graceful ? setTimeout(() => entry.proc.kill(), 5000) : undefined

@@ -18,7 +18,8 @@ export interface KinexContribution {
   id: string
   tools?: {
     list(): Promise<{ tools: ToolSchema[]; problems: string[] }>
-    call(name: string, input: unknown, invocation: Invocation): Promise<Result>
+    /** Undefined when this source has no such tool. */
+    call(name: string, input: unknown, invocation: Invocation): Promise<Result | undefined>
   }
   skills?: {
     list(): Promise<SkillInfo[]>
@@ -33,7 +34,10 @@ export function coreContribution(runtime: KinexRuntime): KinexContribution {
   return {
     id: "core", tools: {
       list: () => runtime.tools.list(),
-      call: (name, input, call) => runtime.tools.call(name, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, ask: call.ask, questions: call.questions }),
+      async call(name, input, call) {
+        const def = await runtime.tools.find(name)
+        return def && runtime.tools.execute(def, input, { sessionID: call.sessionID, callID: call.callID, signal: call.abort, ask: call.ask, questions: call.questions })
+      },
     },
     skills: runtime.skills,
     commands: roboticsCommands.map(command => ({
@@ -65,31 +69,29 @@ export function composeContributions(input: readonly KinexContribution[]) {
       commands.set(command.name, command)
     }
   }
-  const catalog = async () => {
-    const tools = new Map<string, { schema: ToolSchema; source: KinexContribution }>()
-    const problems: string[] = []
-    for (const source of contributions) {
-      const loaded = await source.tools?.list()
-      problems.push(...(loaded?.problems ?? []).map(problem => `${source.id}: ${problem}`))
-      for (const schema of loaded?.tools ?? []) {
-        if (tools.has(schema.name)) throw new Error(`Duplicate tool: ${schema.name}`)
-        tools.set(schema.name, { schema, source })
-      }
-    }
-    return { tools, problems: problems.sort() }
-  }
   return {
     commands: [...commands.values()],
     tools: {
       async list() {
-        const { tools, problems } = await catalog()
-        return { tools: [...tools.values()].map(value => value.schema).sort((a, b) => a.name.localeCompare(b.name)), problems }
+        const tools = new Map<string, ToolSchema>()
+        const problems: string[] = []
+        for (const source of contributions) {
+          const loaded = await source.tools?.list()
+          problems.push(...(loaded?.problems ?? []).map(problem => `${source.id}: ${problem}`))
+          for (const schema of loaded?.tools ?? []) {
+            if (tools.has(schema.name)) throw new Error(`Duplicate tool: ${schema.name}`)
+            tools.set(schema.name, schema)
+          }
+        }
+        return { tools: [...tools.values()].sort((a, b) => a.name.localeCompare(b.name)), problems: problems.sort() }
       },
       async call(name: string, input: unknown, invocation: Invocation) {
         invocation.abort.throwIfAborted()
-        const item = (await catalog()).tools.get(name)
-        if (!item?.source.tools) throw new Error(`Unknown Kinex tool: ${name}`)
-        return item.source.tools.call(name, input, invocation)
+        for (const source of contributions) {
+          const result = await source.tools?.call(name, input, invocation)
+          if (result) return result
+        }
+        throw new Error(`Unknown Kinex tool: ${name}`)
       },
     },
     skills: {

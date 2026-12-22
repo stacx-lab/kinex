@@ -12,6 +12,7 @@ const globals = await mkdtemp(path.join(os.tmpdir(), 'kinex-node-home-'))
 process.env.KINEX_CONFIG_DIR = path.join(globals, 'config')
 after(() => rm(globals, { recursive: true, force: true }))
 const { createKinexRuntime, PermissionDeniedError, executeRoboticsCommand } = await import('../dist/index.js')
+const { composeContributions, coreContribution } = await import('../dist/integration.js')
 
 const host = { ask: async () => {}, questions: async () => ({}) }
 async function fixture(t, { preparePython = true, ...options } = {}) {
@@ -398,6 +399,22 @@ test('dynamic TypeScript and JavaScript tools reload under Node', async t => {
   assert.equal((await runtime.tools.call('custom', {}, { sessionID: 's' })).output, 'second')
   await writeFile(path.join(dir, 'plain.js'), 'export default { description: "js", execute: async () => ({title:"js", output:"js"}) }')
   assert.equal((await runtime.tools.call('plain', {}, { sessionID: 's' })).output, 'js')
+})
+
+test('custom tools are evaluated once to be called and never for a builtin', async t => {
+  const { runtime, directory } = await fixture(t)
+  await mkdir(path.join(directory, '.kinex/tools'), { recursive: true })
+  const log = path.join(directory, 'evaluated')
+  await writeFile(path.join(directory, '.kinex/tools/custom.js'), `import { appendFileSync } from 'node:fs'
+appendFileSync(${JSON.stringify(log)}, 'x')
+export default { description: 'custom', execute: async () => ({ title: 'custom', output: 'custom' }) }`)
+  const { tools } = composeContributions([coreContribution(runtime)])
+  const call = { ...host, sessionID: 's', directory, abort: new AbortController().signal }
+  assert.equal((await tools.call('device_stop', {}, call)).title, 'nothing to stop')
+  await assert.rejects(readFile(log), { code: 'ENOENT' })
+  assert.equal((await tools.call('custom', {}, call)).output, 'custom')
+  assert.equal(await readFile(log, 'utf8'), 'x')
+  await assert.rejects(tools.call('record', { action: 'status' }, call), /Unknown Kinex tool/)
 })
 
 test('recording works concurrently in two runtimes and finalizes on disposal', async t => {

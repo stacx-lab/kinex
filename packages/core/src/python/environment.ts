@@ -11,6 +11,9 @@ import { loadRawConfig } from "../config/loader.ts"
 import { PythonSettings } from "../config/config.ts"
 import { prepareRosPython, rosReceipt } from "./ros-environment.ts"
 
+// Projects whose first preparation has not succeeded: it may leave a Python executable before its packages exist.
+const incomplete = new Set<string>()
+
 // Core owns a project separate from the host coding agent's Python environment.
 export async function pythonEnvironment(cwd: string) {
   const project = path.join(await ConfigPaths.projectDir(cwd), "python")
@@ -23,7 +26,7 @@ export async function pythonEnvironment(cwd: string) {
   const overlays = distro ? [path.join(venv, "setup.bash"), path.join(project, "ros/install/local_setup.bash")] : []
   const receipt = distro
     ? await readFile(path.join(project, "ros-ready.json"), "utf8").catch(() => "") : undefined
-  const present = await exists(executable) && (!distro || receipt === await rosReceipt(distro, interfaces))
+  const present = !incomplete.has(project) && await exists(executable) && (!distro || receipt === await rosReceipt(distro, interfaces))
   const { PYTHONHOME: _home, VIRTUAL_ENV: _venv, UV_PROJECT: _project, UV_PROJECT_ENVIRONMENT: _environment, ...inherited } = process.env
   if (distro) {
     for (const key of ["PYTHONPATH", "LD_LIBRARY_PATH", "AMENT_PREFIX_PATH", "CMAKE_PREFIX_PATH", "COLCON_PREFIX_PATH", "CONDA_PREFIX", "ROS_DISTRO", "ROS_VERSION", "ROS_PYTHON_VERSION"]) delete inherited[key]
@@ -31,7 +34,7 @@ export async function pythonEnvironment(cwd: string) {
   const env: NodeJS.ProcessEnv = { ...inherited, UV_PROJECT: project, UV_PROJECT_ENVIRONMENT: venv,
     VIRTUAL_ENV: venv, PATH: [bin, process.env.PATH].filter(Boolean).join(path.delimiter) }
   return {
-    project, venv, executable, present, provider: config.provider, distro, overlays, interfaces,
+    project, venv, executable, present, receipt, provider: config.provider, distro, overlays, interfaces,
     env,
   }
 }
@@ -79,20 +82,18 @@ async function synchronize(runtime: PythonEnvironment, signal?: AbortSignal) {
 
 // Preparations are shared by runtimes in this process.
 const preparations = new Map<string, Promise<PythonEnvironment>>()
-// A failed bootstrap may leave a Python executable before its packages exist.
-const incomplete = new Set<string>()
 async function prepare(cwd: string, onlyIfMissing: boolean, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const runtime = await pythonEnvironment(cwd)
   signal?.throwIfAborted()
   const { project } = runtime
   const previous = preparations.get(project)
-  if (onlyIfMissing && runtime.present && !previous && !incomplete.has(project)) return runtime
+  if (onlyIfMissing && runtime.present && !previous) return runtime
   const pending = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
     signal?.throwIfAborted()
-    const present = runtime.distro ? (await pythonEnvironment(cwd)).present : await exists(runtime.executable)
+    const { present } = await pythonEnvironment(cwd)
     signal?.throwIfAborted()
-    if (onlyIfMissing && present && !incomplete.has(project)) return { ...runtime, present }
+    if (onlyIfMissing && present) return { ...runtime, present }
     if (!present) incomplete.add(project)
     const prepared = await synchronize(runtime, signal)
     incomplete.delete(project)

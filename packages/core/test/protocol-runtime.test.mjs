@@ -90,6 +90,23 @@ test('the devices section gives each operation its interface once Kinex Python r
      "interfaces unavailable: No module named 'rosidl_runtime_py' (std_msgs/msg/Float64, std_srvs/srv/Trigger)",'</devices>'].join('\n'))
 })
 
+test('an interface that cannot be resolved is looked for once',async t=>{
+ const {runtime,directory}=await fixture(t)
+ const python=(await runtime.python.status()).executable
+ const real=execFileSync('python3',['-c','import sys;print(sys.executable)'],{encoding:'utf8'}).trim()
+ const log=path.join(directory,'starts')
+ await rm(python)
+ await writeFile(python,`#!/bin/sh\necho >> '${log}'\nexec '${real}' "$@"\n`,{mode:0o755})
+ await runtime.profiles.writeDevice({ name:'gauge', type:'other', description:'', loaded:false, runtime:{interpreter:'/never/start'},
+   operations:{value:{...outputOperation('value'),type:'missing_msgs/msg/Nothing'}},
+   frames: { base: {parent: null, translation_m: null, rotation_xyzw: null} } })
+ const section=async()=>(await coreContribution(runtime).context()).sections.devices
+ const first=await section()
+ assert.match(first,/interfaces unavailable: .*missing_msgs\/msg\/Nothing/)
+ assert.equal(await section(),first)
+ assert.equal(await readFile(log,'utf8'),'\n')
+})
+
 test('devices without a runtime and invalid profiles fail with actionable diagnostics',async t=>{
  const {runtime,directory}=await fixture(t)
  await runtime.profiles.writeDevice({ name:'old',
@@ -154,9 +171,9 @@ test('the device tool manages lifecycle only, asking before it acts',async t=>{
  const {runtime,directory}=await fixture(t)
  const dir=await protocolDevice(runtime,directory,'sensor',{loaded:true})
  const before=(await events(dir)).length
- await assert.rejects(runtime.tools.call('device',{deviceID:'sensor',action:'stop'},
+ await assert.rejects(runtime.tools.call('device',{deviceID:'sensor',action:'unload'},
  {sessionID:'test',ask:async({permission})=>{if(permission==='device_act')throw new PermissionDeniedError(permission)}}),PermissionDeniedError)
- for(const action of ['read','write']) {
+ for(const action of ['read','write','stop']) {
    const refused=await runtime.tools.call('device',{deviceID:'sensor',action},{sessionID:'test'})
    assert.equal(refused.isError,true);assert.match(refused.output,/invalid arguments/)
  }
@@ -180,10 +197,9 @@ for(const mode of ['success','failure','cancel']) test(`a commanded device is st
  assert.equal(await stops(dir),mode==='success'?0:1)
 })
 
-// device_stop, a device call's stop action and the runtime dispatch share invocation cancellation.
+// device_stop and the runtime dispatch share invocation cancellation.
 const stoppers={
  device_stop:(runtime,deviceID)=>runtime.tools.call('device_stop',{deviceID},{sessionID:'stop'}),
- device:(runtime,deviceID)=>runtime.tools.call('device',{deviceID,action:'stop'},{sessionID:'stop'}),
  dispatch:(runtime,deviceID)=>runtime.devices.dispatch(deviceID,'stop').then(()=>({})),
 }
 for(const [via,stop] of Object.entries(stoppers)) test(`a device stop cancels only the invocations that commanded it (${via})`,async t=>{
@@ -202,6 +218,60 @@ for(const [via,stop] of Object.entries(stoppers)) test(`a device stop cancels on
  const result=await running
  assert.equal(result.isError,true);assert.match(result.output,/device stop cancelled this invocation/)
  assert.equal(await stops(dir),2)
+})
+
+test('device_stop stops the running devices and their program whatever the profiles hold',async t=>{
+ const {runtime,directory}=await fixture(t)
+ const dir=await protocolDevice(runtime,directory,'sensor',{loaded:true})
+ await protocolDevice(runtime,directory,'camera')
+ const marker=path.join(directory,'enrolled')
+ const running=exec(runtime,`from kinex import _rpc\n${enroll}\nopen(${JSON.stringify(marker)},'w').close()\nimport time;time.sleep(30)`)
+ while(!await access(marker).then(()=>true,()=>false)) await delay(20)
+ await writeFile(path.join(directory,'.kinex/devices/camera/profile.yaml'),'name: "broken')
+ await writeFile(path.join(directory,'.kinex/workspace.yaml'),'identity: "broken')
+ const stop=deviceID=>runtime.tools.call('device_stop',{deviceID},{sessionID:'stop'})
+ assert.deepEqual([(await stop('sensor')).output,(await stop()).output],['sensor: stopped','sensor: stopped'])
+ assert.match((await running).output,/device stop cancelled this invocation/)
+ assert.equal((await stop('camera')).isError,true)
+ assert.equal(await stops(dir),3)
+})
+
+test('a program queued behind one that ends its runtime gets another, and leaves the queue when aborted',{timeout:20000},async t=>{
+ const {runtime,directory}=await fixture(t)
+ const marker=path.join(directory,'started')
+ const first=exec(runtime,`import os,time\nopen(${JSON.stringify(marker)},'w').close()\ntime.sleep(1)\nos._exit(3)`)
+ while(!await access(marker).then(()=>true,()=>false)) await delay(20)
+ let ended=false
+ void first.then(()=>{ended=true})
+ const queued=exec(runtime,'from kinex import finish\nfinish("ran")')
+ const aborted=await exec(runtime,'raise SystemExit(9)',{signal:AbortSignal.timeout(100)})
+ assert.equal(aborted.isError,true)
+ assert.equal(ended,false,'an aborted program does not wait for its turn')
+ assert.match((await first).output,/script exited with code 3/)
+ assert.equal(JSON.parse((await queued).output).result,'ran')
+})
+
+test('a device whose interpreter does not start can be corrected and loaded',async t=>{
+ const {runtime,directory}=await fixture(t)
+ await protocolDevice(runtime,directory)
+ const {runtime:correct}=(await runtime.devices.list())[0]
+ await runtime.profiles.writeDevice({name:'sensor',runtime:{...correct,interpreter:'/missing/python'}})
+ await assert.rejects((await runtime.devices.load('sensor')).ready,/ENOENT/)
+ await runtime.devices.unload('sensor')
+ await runtime.profiles.writeDevice({name:'sensor',runtime:correct})
+ await (await runtime.devices.load('sensor')).ready
+ assert.equal((await runtime.devices.ping('sensor')).serving,true)
+})
+
+test('restoring loaded devices can be tried again after it fails',async t=>{
+ const {runtime,directory}=await fixture(t)
+ await protocolDevice(runtime,directory)
+ const file=path.join(directory,'.kinex/devices/sensor/profile.yaml')
+ const profile=await readFile(file,'utf8')
+ await writeFile(file,'name: "broken')
+ await assert.rejects(runtime.devices.warmLoaded(),/ProfileFileError|broken|profile.yaml/)
+ await writeFile(file,profile)
+ assert.deepEqual(await runtime.devices.warmLoaded(),[])
 })
 
 test('device_stop reports a world stop as its pending wait cancelled',async t=>{
