@@ -232,8 +232,8 @@ class Goal:
             "operation": self.reference, "type": self.type, **({} if self.result is None else {"result": plain(self.result)})})
 
     def _send(self, client, goal):
-        # The ROS client outlives the program. Request the result even if its loop has already
-        # ended: rclpy releases the feedback callback when it receives the result.
+        # The ROS client outlives the program. Even for a rejected goal, rclpy releases
+        # the feedback callback on the result reply. Request it independently of the loop.
         owner, answer = weakref.ref(self), Future()
 
         def feedback(message):
@@ -243,7 +243,7 @@ class Goal:
         def received(done):
             try:
                 handle = done.result()
-                result = handle.get_result_async() if handle.accepted else None
+                result = handle.get_result_async()
             except Exception as error:
                 answer.set_exception(error)
             else:
