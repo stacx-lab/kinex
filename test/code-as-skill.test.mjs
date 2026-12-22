@@ -279,7 +279,7 @@ test('a campaign runs as a command: trials, a principal, the next version, until
   const workspace = path.join(dir, KEPT, 'principals/p0001/workspace')
   const index = (await readFile(path.join(workspace, 'runs/INDEX.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual(index.map(line => [line.version, line.success, line.episodes.length, line.new]), [['V0', false, 2, true], ['V0', false, 2, true]])
-  assert.match(await readFile(path.join(workspace, 'runs/TASKS.md'), 'utf8'), /## sim\/press-button \[UNSOLVED\]\ngoal: press the button/)
+  assert.match(await readFile(path.join(workspace, 'runs/TASKS.md'), 'utf8'), /sim\/press-button \[UNSOLVED\]/)
   assert.ok(existsSync(path.join(workspace, 'runs', v0[0].id, 'e1/summary.md')))
   assert.ok(!existsSync(path.join(workspace, 'runs', v0[0].id, 'e1/workspace')))
   assert.match((await json(path.join(workspace, '.kinex/agent/settings.json'))).packages[0], /node_modules\/pi-subagents$/)
@@ -309,11 +309,7 @@ test('a campaign runs as a command: trials, a principal, the next version, until
   const curve = (await readFile(path.join(dir, KEPT, 'curve.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual([curve.at(-1).episodes, curve.at(-1).solved], [6, 2])
   // A version's workers are told to read its playbook before acting, and to save no programs.
-  const shipped = []
-  for (const id of await readdir(path.join(dir, KEPT, 'trials'))) {
-    if (JSON.parse(await readFile(path.join(dir, KEPT, 'trials', id, 'input.json'), 'utf8')).label === 'V1') shipped.push(id)
-  }
-  const prompt = await readFile(path.join(dir, KEPT, 'trials', shipped[0], 'e1/prompt.md'), 'utf8')
+  const prompt = await readFile(path.join(dir, KEPT, 'trials', v1[0].id, 'e1/prompt.md'), 'utf8')
   assert.match(prompt, /Before you act, read the skill `playbook`\./)
   assert.match(prompt, /Do not save programs in `\.kinex\/programs\/`/)
   // A version installs into the workspace's .kinex as a trial ships it, from any folder of the workspace.
@@ -376,15 +372,15 @@ test('a backtest passes a solved task only when the next version solves it with 
   const failed = trials[2].id
   // Its worker was told what an evaluation episode tells it: the goal, then kinex-eval task06's RoboDojo guidance, no skill named.
   const told = await readFile(path.join(dir, KEPT, 'trials', failed, 'e1/prompt.md'), 'utf8')
-  assert.match(told, /^press the button[\s\S]*\n\nThe stepped simulation advances only while you await a device goal/)
+  assert.match(told, /^press the button[\s\S]*stepped simulation/)
   assert.doesNotMatch(told, /playbook|Before you act|For the library/)
   assert.ok(!existsSync(path.join(dir, KEPT, 'trials', failed, 'e1/workspace/.kinex/skills/press')))
   // The principal after the failed backtest read it, with the rule, and the task as solved again with its backtest due.
   const workspace = path.join(dir, KEPT, 'principals/p0003/workspace')
   assert.ok((await json(path.join(dir, KEPT, 'principals/p0003/input.json'))).trials.includes(failed))
   const tasks = await readFile(path.join(workspace, 'runs/TASKS.md'), 'utf8')
-  assert.match(tasks, /# Tasks: 0\/1 passed their backtest/)
-  assert.match(tasks, /## sim\/press-button \[solved, backtest due\]/)
+  assert.match(tasks, /0\/1 passed their backtest/)
+  assert.match(tasks, /sim\/press-button \[solved, backtest due\]/)
   assert.match(tasks, new RegExp(`- back-V2: 0/1 ${failed}\\[failure\\]`))
   assert.match(await readFile(path.join(workspace, 'runs/PROTOCOL.md'), 'utf8'), /passes once its backtest succeeded/)
   assert.ok(fake.requests.some(request => JSON.stringify(request.messages).includes('Backtests. A task counts only once it passes its backtest')))

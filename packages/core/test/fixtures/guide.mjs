@@ -3,9 +3,10 @@
 import { readFile } from 'node:fs/promises'
 import { parse as parseYaml } from 'yaml'
 
-export function parseDeviceGuide(text) {
+export async function deviceGuideProfile(file) {
+  const text = await readFile(file, 'utf8')
   const state = { fence: '', section: '', profile: false }
-  const setup = [], profile = []
+  const profile = []
   const seen = new Set()
   for (const line of text.split(/\r?\n/)) {
     const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
@@ -19,7 +20,6 @@ export function parseDeviceGuide(text) {
       state.profile = false
       continue
     }
-    if (state.section === 'Setup') setup.push(line)
     if (state.fence) {
       if (fence && fence[1][0] === state.fence[0] && fence[1].length >= state.fence.length && !fence[2].trim()) {
         state.fence = ''
@@ -43,15 +43,6 @@ export function parseDeviceGuide(text) {
     if (state.profile && line.trim()) throw new Error('Profile must contain one YAML code block')
   }
   if (state.fence) throw new Error('unclosed code fence')
-  return { setup: setup.join('\n').trim(), profile: profile.join('\n').trim() }
-}
-
-export async function readDeviceGuide(file) {
-  return parseDeviceGuide(await readFile(file, 'utf8'))
-}
-
-export async function deviceGuideProfile(file) {
-  const guide = await readDeviceGuide(file)
-  if (!guide.profile) throw new Error(`${file}: missing Setup/Profile YAML block`)
-  return parseYaml(guide.profile)
+  if (!profile.length) throw new Error(file + ': missing Setup/Profile YAML block')
+  return parseYaml(profile.join('\n'))
 }

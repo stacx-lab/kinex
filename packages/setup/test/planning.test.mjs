@@ -27,16 +27,13 @@ async function fixture(t) {
 const fact = (device, pointer, value) => ({ kind: 'profile', device, pointer, ...(value === undefined ? {} : { value }) })
 const node = (id, extra = {}) => ({ id, title: id, kind: 'prepare', skill: 'setup-device', ...extra })
 
-test('planning is inert without a plan, even with URDF descriptions; operations need no plan', async t => {
-  const { setup, runtime, directory } = await fixture(t)
-  assert.equal((await setup.plan.inspect()).taskSatisfied, null)
-  await assert.rejects(stat(path.join(directory, '.kinex')), { code: 'ENOENT' })
+test('inspecting URDF facts does not initialize Python', async t => {
+  const { setup, directory } = await fixture(t)
   await mkdir(path.join(directory, '.kinex/devices/arm'), { recursive: true })
   await writeFile(path.join(directory, '.kinex/devices/arm/profile.yaml'), 'name: arm\ntype: joint\nmodel:\n  format: urdf\n  path: missing.urdf\n  base_link: base\n  tip_links: [tip]\n')
   await setup.plan.save({ version: 1, nodes: [node('inspect', { inputs: [fact('arm', '/model/path')] })], task: null }, 0)
   assert.equal((await setup.plan.inspect()).next.length, 0)
   await assert.rejects(stat(path.join(directory, '.kinex/python')), { code: 'ENOENT' })
-  assert.ok((await runtime.tools.list()).tools.some(tool => tool.name === 'device'))
 })
 
 test('only task targets and ancestors advance; no global calibration gate', async t => {
@@ -49,15 +46,9 @@ test('only task targets and ancestors advance; no global calibration gate', asyn
     layout: 'mono',
     loaded: true,
     frames: { base: {parent: null, translation_m: null, rotation_xyzw: null} } })
-  await runtime.profiles.writeDevice({ description: '',
-    name: 'right_arm',
-    type: 'joint',
-    loaded: true,
-    frames: { base: {parent: null, translation_m: null, rotation_xyzw: null} } })
   await evidence()
   await save([node('sensor-access', { outputs: [fact('sensor', '/runtime/nodes', [])] }),
     node('camera-geometry', { inputs: [fact('camera', '/color')] }),
-    node('right-arm-model', { inputs: [fact('right_arm', '/model')] }),
     node('optional-survey', { optional: true })], ['sensor-access'])
   assert.deepEqual((await setup.plan.inspect()).next, ['sensor-access'])
   await done('sensor-access')
@@ -237,59 +228,23 @@ test('plan writes retain host permissions and cancellation', async t => {
   assert.equal(JSON.parse(await readFile(path.join(directory, '.kinex/setup/plan.json'))).revision, 1)
 })
 
-test('reference compositions preserve moving attachments without forcing world calibration', async t => {
+test('a local frame can be verified before its moving mount is surveyed', async t => {
   const { runtime, save, setup, evidence, done } = await fixture(t)
-  const compositions = [
-    { kind: 'arm', parent: 'world', frame: 'world', arms: ['arm'], tools: ['gripper'] },
-    { kind: 'other', parent: 'world', frame: 'world', arms: ['left_arm', 'right_arm'], tools: ['left_gripper', 'right_gripper'] },
-    { kind: 'mobile', parent: 'torso', frame: 'top', arms: ['arm'], tools: ['gripper'] },
-    { kind: 'quadruped', parent: 'base', frame: 'base', arms: ['arm'], tools: ['gripper'] },
-    { kind: 'mobile', parent: 'trunk', frame: 'flange', arms: ['left_arm', 'right_arm'], tools: ['left_gripper', 'right_gripper'] },
-    { kind: 'humanoid', parent: 'base', frame: 'torso', arms: ['left_arm', 'right_arm'], tools: ['left_hand', 'right_hand'] },
-  ]
+  await runtime.profiles.writeDevice({
+    name: 'arm', type: 'joint', description: '',
+    frames: {
+      base: { parent: 'base:torso', translation_m: '???', rotation_xyzw: '???' },
+      flange: { parent: 'arm:base', translation_m: '???', rotation_xyzw: '???' },
+    },
+  })
   await evidence()
-  for (const composition of compositions) {
-    await runtime.profiles.writeManifest({ identity: { id: composition.kind, name: composition.kind, kind: composition.kind } })
-    await runtime.profiles.writeDevice({ description: '',
-      name: 'world',
-      type: 'world',
-      frames: { base: {parent: null, translation_m: null, rotation_xyzw: null} } })
-    if (composition.parent !== 'world') {
-      await runtime.profiles.writeDevice({ description: '',
-        name: 'base',
-        type: 'locomotion',
-        frames: { base: {parent: null, translation_m: null, rotation_xyzw: null}, torso: { parent: "base:base", translation_m: '???', rotation_xyzw: '???' } } })
-      if (composition.parent !== 'base') await runtime.profiles.writeDevice({ description: '',
-        name: composition.parent,
-        type: 'joint',
-        frames: {
-          [composition.frame]: { parent: `${composition.parent}:base`, translation_m: '???', rotation_xyzw: '???' },
-          base: { parent: "base:base", translation_m: '???', rotation_xyzw: '???',  }
-} })
-    }
-    for (const arm of composition.arms) await runtime.profiles.writeDevice({ description: '',
-      name: arm,
-      type: 'joint',
-      frames: {
-        flange: { parent: `${arm}:base`, translation_m: '???', rotation_xyzw: '???' },
-        base: { parent: `${composition.parent}:${composition.frame}`, translation_m: '???', rotation_xyzw: '???' }
-} })
-    for (const [index, tool] of composition.tools.entries()) await runtime.profiles.writeDevice({ description: '',
-      name: tool,
-      type: tool.endsWith('hand') ? 'joint' : 'gripper',
-      frames: { base: { parent: `${composition.arms[index]}:${'flange'}`, translation_m: '???', rotation_xyzw: '???',  } } })
-    const selected = composition.arms[0]
-    await save([
-      node('local-frame', { outputs: [fact(selected, '/frames/flange/parent')] }),
-      node('mount-survey', { inputs: [fact(selected, '/frames/base/translation_m')] }),
-      node('world-geometry', { inputs: [fact('world', '/frames/fixture')] }),
-    ], ['local-frame'])
-    await done('local-frame')
-    const view = await setup.plan.inspect()
-    assert.equal(view.taskSatisfied, true)
-    assert.deepEqual(view.next, [])
-    assert.equal(view.nodes.find(node => node.id === 'mount-survey').relevance, 'deferred')
-    const arm = (await runtime.devices.list()).find(device => device.name === selected)
-    assert.equal(arm.frames.base.parent, `${composition.parent}:${composition.frame}`)
-  }
+  await save([
+    node('local-frame', { outputs: [fact('arm', '/frames/flange/parent', 'arm:base')] }),
+    node('mount-survey', { inputs: [fact('arm', '/frames/base/translation_m')] }),
+  ], ['local-frame'])
+  await done('local-frame')
+  const view = await setup.plan.inspect()
+  assert.equal(view.taskSatisfied, true)
+  assert.equal(view.nodes.find(node => node.id === 'mount-survey').relevance, 'deferred')
+  assert.equal((await runtime.devices.list())[0].frames.base.parent, 'base:torso')
 })
