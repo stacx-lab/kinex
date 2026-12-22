@@ -57,7 +57,7 @@ interface Active {
   manifestTimer?: ReturnType<typeof setInterval>
   persisting?: Promise<void>
   stopping?: Promise<RecordingManifest>
-  reads: Set<Promise<unknown>>
+  reads: Set<Promise<void>>
   // The clock and TF capture has failed, and the host has been told.
   tfWarned?: boolean
   // Set by a tool-initiated stop: the trace export waits for the final
@@ -509,36 +509,34 @@ async function open(cwd: string, kind: RecordingManifest["kind"], sessionID: str
 
 // One read of each device now, tapped with origin "snap"; the staged frame
 // path comes back so the caller can name it without touching the frame.
-async function captureReads(active: Active, devices: string[], refusals: Record<string, string>): Promise<Record<string, SnapReading>> {
+async function readAll(active: Active, devices: string[], refusals: Record<string, string>): Promise<Record<string, SnapReading>> {
   const readings: Record<string, SnapReading> = {}
-  await Promise.all(
-    devices.map(async (name) => {
-      const resolved = await resolveDevice(active, name)
-      if (typeof resolved === "string") {
-        refusals[name] = resolved
-        return
-      }
-      active.designated.add(name)
-      const reading: DeviceReading | string = await sampleDevice(active.cwd, resolved, {}, "snap").catch(
-        (error: unknown) => (error instanceof Error ? error.message : String(error)),
-      )
-      if (typeof reading === "string") {
-        readings[name] = { error: reading }
-        return
-      }
-      const file = reading.filePath
-        ? frameFile(name, active.seq.get(name) ?? 0, path.extname(reading.filePath) || ".bin")
-        : undefined
-      readings[name] = { ...(reading.data ? { data: boundedData(reading.data) } : {}), ...(file ? { file } : {}) }
-    }),
-  )
+  async function read(name: string) {
+    const resolved = await resolveDevice(active, name)
+    if (typeof resolved === "string") {
+      refusals[name] = resolved
+      return
+    }
+    active.designated.add(name)
+    const reading: DeviceReading | string = await sampleDevice(active.cwd, resolved, {}, "snap").catch(
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    if (typeof reading === "string") {
+      readings[name] = { error: reading }
+      return
+    }
+    const file = reading.filePath
+      ? frameFile(name, active.seq.get(name) ?? 0, path.extname(reading.filePath) || ".bin")
+      : undefined
+    readings[name] = { ...(reading.data ? { data: boundedData(reading.data) } : {}), ...(file ? { file } : {}) }
+  }
+  // A snapshot can reject while other devices are still writing to the recording.
+  await Promise.all(devices.map(name => {
+    const pending = read(name)
+    active.reads.add(pending)
+    return pending.finally(() => { active.reads.delete(pending) })
+  }))
   return readings
-}
-
-function readAll(active: Active, devices: string[], refusals: Record<string, string>) {
-  const pending = captureReads(active, devices, refusals)
-  active.reads.add(pending)
-  return pending.finally(() => { active.reads.delete(pending) })
 }
 
 // Reserve the singleton before any filesystem or node await (including snaps).
@@ -662,7 +660,7 @@ export const Recorder = {
     clearInterval(active.manifestTimer)
     active.stopping = (async () => {
       const manifest = active.manifest
-      await Promise.all([...active.reads])
+      const failed = (await Promise.allSettled(active.reads)).find(read => read.status === "rejected")
       await active.streams.stop()
       active.unobserve()
       manifest.ended = new Date().toISOString()
@@ -690,6 +688,7 @@ export const Recorder = {
         }).catch((error: unknown) => log.warn("trace export failed", { error: String(error) })).finally(() => { state().exporting.delete(exporting) })
         state().exporting.add(exporting)
       }
+      if (failed) throw failed.reason
       return manifest
     })().finally(() => {
       active.unobserve()

@@ -437,6 +437,44 @@ test('recording works concurrently in two runtimes and finalizes on disposal', a
   }
 })
 
+test('stop drains outstanding device reads and closes both captures after a snapshot fails', async t => {
+  const { runtime, directory } = await fixture(t)
+  const { currentScope } = await import('../dist/scope.js')
+  const { ProfileStore } = await import('../dist/device/profile/store.js')
+  await recordingDevices(runtime, directory)
+  const owned = () => runtime.operation(async () => currentScope().processes.size)
+  const before = await owned()
+  const sessionID = 'shutdown'
+  const start = () => runtime.recording.start({ specs: { telemetry: { rate: 1 } }, sessionID })
+  const { manifest } = await start()
+  const bad = path.join(directory, '.kinex/devices/bad')
+  await mkdir(bad)
+  await writeFile(path.join(bad, 'profile.yaml'), 'invalid: [')
+  const release = Promise.withResolvers()
+  const read = ProfileStore.readDevice
+  t.mock.method(ProfileStore, 'readDevice', async (cwd, name) => {
+    if (name === 'telemetry') await release.promise
+    return read(cwd, name)
+  })
+  const snap = () => runtime.recording.snap({ devices: ['bad', 'telemetry'], sessionID })
+  const failure = /profile\.yaml/
+  const snapshot = assert.rejects(snap(), failure)
+  const stops = [runtime.recording.stop(), runtime.recording.stop()].map(stop => assert.rejects(stop, failure))
+  try { await snapshot } finally { release.resolve() }
+  await Promise.all(stops)
+  assert.equal(await owned(), before)
+  const dir = path.join(directory, '.kinex/recordings', manifest.id)
+  const saved = JSON.parse(await readFile(path.join(dir, 'recording.json'), 'utf8'))
+  assert.equal(saved.status, 'stopped')
+  assert.equal(saved.devices.telemetry.events, 1)
+  assert.equal(JSON.parse(await readFile(path.join(dir, 'devices/telemetry/events.jsonl'), 'utf8')).origin, 'snap')
+  await assert.rejects(snap(), failure)
+  await rm(bad, { recursive: true })
+  await start()
+  await runtime.recording.stop()
+  assert.equal(await owned(), before)
+})
+
 test('a recording gives each operation its rate and format, and records the clock and TF once', async t => {
   const { runtime, directory } = await fixture(t, { host, enableRecording: true })
   await recordingDevices(runtime, directory)
