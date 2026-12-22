@@ -101,7 +101,7 @@ class Stream:
     def latest(self):
         return self.messages.pop(0) if len(self.messages) > 1 else self.messages[0]
 
-    async def next(self, *, timeout_s=None):
+    async def next(self, *, timeout_s=None, retained=False):
         if not self.messages:
             raise TimeoutError
         return self.latest

@@ -1,5 +1,6 @@
 """Lib programs use protocol operations through the ambient scope; numerical payloads stay in Python."""
 import asyncio
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace as NS, ModuleType
@@ -372,6 +373,38 @@ class StubWorld:
 
 
 class WorldTime(unittest.IsolatedAsyncioTestCase):
+    async def test_wait_timeout_resumes_only_its_own_cancellation_with_progress(self):
+        """A refusal may already be on its way when the driver calls stop."""
+        from kinex.errors import OperationError
+        convert = ModuleType("rosidl_runtime_py.convert")
+        convert.message_to_ordereddict = vars
+        self.enterContext(patch.dict(sys.modules, {"rosidl_runtime_py.convert": convert}))
+        for message, reached in (("cancelled", .3), ("cancelled", 0.), ("refused joint target", .3)):
+            stub, stopped = StubWorld(), asyncio.Event()
+            stub.io.catalog["world.wait"] = {**WORLD["world.wait"], "timeout_s": .02}
+
+            async def slow(reference, spec, fields, timeout_s=None):
+                if reference == "world.stop":
+                    stopped.set()
+                if reference == "world.wait" and not stopped.is_set():
+                    await asyncio.wait_for(stopped.wait(), 1)
+                    stub.time = reached
+                    raise OperationError(reference, spec["type"], NS(success=False, message=message, time_s=reached, ended=[]))
+                return await stub.request(reference, spec, fields)
+
+            stub.io._request = slow
+            with self.subTest(message=message, reached=reached):
+                if message != "cancelled":
+                    with self.assertRaisesRegex(OperationError, message):
+                        await stub.io.world.wait(1)
+                elif not reached:
+                    with self.assertRaisesRegex(TimeoutError, "world.wait advanced no world time in 0.02 s"):
+                        await stub.io.world.wait(1)
+                else:
+                    self.assertEqual(await stub.io.world.wait(1), 1.)
+                    self.assertEqual(stub.asked, [(1., 0)])
+            await stub.io.world.close()
+
     async def test_now_is_the_worlds_time_and_budget(self):
         stub = StubWorld()
         self.assertEqual(await stub.io.world.now(), (0., None, None))
@@ -496,46 +529,100 @@ class WorldTime(unittest.IsolatedAsyncioTestCase):
 
 
 class Dialog(unittest.IsolatedAsyncioTestCase):
-    async def test_a_topic_reads_its_stream_and_reopens_it(self):
-        from kinex.device import Device
+    def topics(self, retained=True):
+        """A Scope whose arm publishes a state, retained or not; send(message) publishes one, and opened counts subscriptions."""
+        node = NS(opened=0, kept=None, listeners=[])
 
-        class Stream:
-            def __init__(self):
-                self.buffer, self.latest, self.closed, self.timeouts = [], None, False, []
+        def create_subscription(cls, endpoint, receive, qos):
+            node.opened += 1
+            node.listeners.append(receive)
+            if retained and node.kept is not None:
+                receive(node.kept)
+            return receive
 
-            async def next(self, timeout_s=None):
-                self.timeouts.append(timeout_s)
-                self.latest = "message"
-                return self.latest
+        def send(message):
+            node.kept = message
+            for receive in tuple(node.listeners):
+                receive(message)
 
-            def close(self):
-                self.closed = True
-                self.latest = None
+        node.create_subscription, node.destroy_subscription, node.send = create_subscription, node.listeners.remove, send
+        utilities = ModuleType("rosidl_runtime_py.utilities")
+        utilities.get_message = lambda name: name
+        self.enterContext(patch.dict(sys.modules, {"rosidl_runtime_py": ModuleType("rosidl_runtime_py"), "rosidl_runtime_py.utilities": utilities}))
+        self.enterContext(patch("kinex.communication.qos", lambda spec, depth=None: NS(depth=depth or 1)))
+        state = {"transport": "topic", "direction": "output", "type": "x/msg/State", "endpoint": "/state",
+                 **({"qos": {"durability": "transient_local"}} if retained else {})}
+        catalog = {"arm.state": state, "arm.target": {"transport": "topic", "direction": "input", "type": "x/msg/State", "endpoint": "/target"},
+                   "camera.image": {**state, "endpoint": "/image"}}
+        return scope(catalog, node=node).open(), node
 
-        spec = {"transport": "topic", "direction": "output", "timeout_s": 3, "qos": {"durability": "transient_local"}}
-        catalog, opened = {"arm.state": spec, "arm.target": {"transport": "topic", "direction": "input"}}, []
-        io = NS(catalog=catalog, topics={}, operation=lambda reference, transport=None: catalog[reference],
-                subscribe=lambda spec, depth: opened.append(Stream()) or opened[-1], publish=AsyncMock())
-        state = Device(io, "arm").topic("state")
-        self.assertFalse(opened)  # naming a topic subscribes to nothing
+    async def test_a_topic_reads_its_stream_and_the_message_it_retains(self):
+        io, node = self.topics()
+        state = io.device("arm").topic("state")
+        self.assertEqual(node.opened, 0)  # naming a topic subscribes to nothing
         self.assertIsNone(state.latest)
-        self.assertEqual((await state.next(), opened[0].timeouts, state.latest), ("message", [3], "message"))
+        node.send("first")
+        self.assertEqual((await state.next(), state.latest, node.opened), ("first", "first", 1))
         # A topic that retains its last message is subscribed to again when none is unread: it is sent that message.
-        await state.next(timeout_s=1)
-        self.assertEqual((len(opened), opened[0].closed, opened[1].timeouts, state.latest), (2, True, [1], "message"))
-        opened[1].buffer.append("unread")
-        await state.next()
-        self.assertEqual(len(opened), 2)
+        self.assertEqual((await state.next(timeout_s=1), node.opened, len(node.listeners)), ("first", 2, 1))
+        node.send("unread")
+        await asyncio.sleep(0)
+        self.assertEqual((await state.next(), node.opened), ("unread", 2))
         state.close()
-        self.assertTrue(opened[1].closed)
+        self.assertFalse(node.listeners)
         async for message in state:  # following it opens it again
             break
-        self.assertEqual((len(opened), opened[2].timeouts), (3, [None]))
-        target = Device(io, "arm").topic("target")
-        await target.publish({"data": 1})
-        io.publish.assert_awaited_once_with("arm.target", {"data": 1})
+        self.assertEqual((message, node.opened), ("unread", 3))
         with self.assertRaisesRegex(TypeError, "not a device output"):
-            target.latest
+            io.device("arm").topic("target").latest
+
+    async def test_tasks_that_wait_for_one_topic_all_get_its_next_message(self):
+        """One coroutine per arm reads the same device: in a paused world, and as it publishes."""
+        for retained in (True, False):
+            with self.subTest(retained=retained):
+                io, node = self.topics(retained)
+                state = io.device("arm").topic("state")
+                both = asyncio.gather(state.next(timeout_s=1), state.next(timeout_s=1))
+                await asyncio.sleep(0)
+                node.send("one")
+                self.assertEqual(await both, ["one", "one"])
+                if retained:
+                    self.assertEqual(await asyncio.gather(state.next(timeout_s=1), state.next(timeout_s=1)), ["one", "one"])
+                gone = asyncio.ensure_future(state.next())
+                await asyncio.sleep(0)
+                gone.cancel()  # a task that stopped waiting takes no message
+                node.send("two")
+                self.assertEqual(await state.next(timeout_s=1), "two")
+
+    async def test_a_camera_read_leaves_other_readers_their_subscriptions(self):
+        from kinex.common.camera import frame
+        io, node = self.topics(retained=False)
+        camera = io.device("camera")
+        followed = asyncio.ensure_future(camera.topic("image", depth=1).next(timeout_s=1))
+        early, late = asyncio.ensure_future(frame(camera, timeout_s=1)), asyncio.ensure_future(frame(camera, timeout_s=1))
+        await asyncio.sleep(0)
+        node.listeners[1]("early")  # reaches the first read alone, which then closes its own subscription
+        self.assertEqual(await early, ("early", None))
+        node.send("late")
+        self.assertEqual((await late, await followed), (("late", None), "late"))
+
+    async def test_a_json_service_takes_what_a_json_action_does(self):
+        io = scope({"sam.segment": {**SERVICE, "type": "custom_interfaces/srv/Json", "endpoint": "/segment"}})
+        io._request = AsyncMock(return_value=NS(response="{}"))
+        await io.device("sam").service("segment")(point=np.array([1, 2]), file=Path("a.png"))
+        self.assertEqual(json.loads(io._request.await_args.args[2]["request"]), {"point": [1, 2], "file": "a.png"})
+
+    def test_a_recording_keeps_its_rate_as_samples_jitter(self):
+        import random
+        from kinex.host.recording import Recording
+        jitter = random.Random(0)
+        for source, rate in ((30, 30), (60, 30), (30, 15), (10, 2)):
+            recording = Recording(NS(), ".", {"camera.image": {"rate": rate}})
+            stamps = [round((1 + i / source + jitter.uniform(-.001, .001)) * 1e9) for i in range(source * 10)]
+            kept = [stamp for stamp in stamps if recording.scheduled("camera.image", 0, stamp)]
+            self.assertAlmostEqual(len(kept), rate * 10, delta=1, msg=(source, rate))
+        self.assertFalse(recording.scheduled("camera.image", 0, stamps[-1]))  # a paused world repeats no sample
+        self.assertTrue(recording.scheduled("camera.image", 1, 0))  # a clock that starts again starts the schedule
 
     def test_plain_converts_messages_poses_arrays_records_and_non_finite_numbers(self):
         from dataclasses import dataclass

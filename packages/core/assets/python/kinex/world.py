@@ -180,8 +180,45 @@ class World:
                 return
         call.cancel()
 
+    async def _wait_once(self, wait, want, start):
+        """Keep the request alive through stop so its reply still reports refusals and completed goals."""
+        limit = wait[1].get("timeout_s", 10)
+        seconds = max(0., want[0] - start)  # infinite when waiting for goals alone
+        call = asyncio.create_task(self.scope._request(*wait, {"seconds": seconds}, math.inf))
+        call.add_done_callback(lambda _: self.kick.set())
+        stopped = False
+        try:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(limit) as timer:
+                    while not call.done() and self._wanted() == want:
+                        self.kick.clear()
+                        await self.kick.wait()
+            stopped = not call.done()
+            if stopped:
+                await self._halt(call)
+            if not call.done() or call.cancelled():
+                raise TimeoutError("the world did not end its wait when stopped")
+            reply = call.result()
+        except OperationError as error:
+            # A refusal can cross our stop in transit. Only the stop's own reply is expected.
+            if not stopped or error.response.message != "cancelled":
+                raise
+            reply = error.response
+        except BaseException as error:
+            # An abandoned request might still be advancing a stepped world.
+            try:
+                if not stopped or not call.done():
+                    await self._halt(call)
+                if call.done() and not call.cancelled():
+                    call.exception()  # consume a late reply when the driver itself was cancelled
+            except Exception as cleanup:
+                error.add_note(f"wait cleanup failed: {cleanup}")
+            raise
+        if timer.expired() and not reply.ended and reply.time_s <= start:
+            raise TimeoutError(f"{wait[0]} advanced no world time in {limit:g} s")
+        return reply, stopped
+
     async def _drive(self):
-        call, asked = None, False  # asked: a wait the world may still be running
         try:
             now, wait = self._operation("now"), self._operation("wait")
             self.scope._enroll(wait[0])
@@ -201,27 +238,7 @@ class World:
                 if want is None:
                     continue
                 until, goals, _ = want
-                # Without a time to wait for, only goals: the wait has no end but a goal's.
-                call, asked, stopped = asyncio.ensure_future(
-                    self.scope._request(*wait, {"seconds": max(0., until - time_s)})), True, False
-                while not call.done():
-                    changed = asyncio.ensure_future(self.kick.wait())
-                    await asyncio.wait({call, changed}, return_when=asyncio.FIRST_COMPLETED)
-                    changed.cancel()
-                    self.kick.clear()
-                    if not call.done() and self._wanted() != want:
-                        # What the wait was for changed: it ends where the world is, and says where.
-                        stopped = True
-                        await self._halt(call)
-                try:
-                    reply = call.result()
-                except OperationError as error:
-                    reply = error.response
-                    if not stopped:
-                        self._fail(error)
-                except asyncio.CancelledError:
-                    raise TimeoutError("the world did not end its wait when stopped") from None
-                asked = False
+                reply, stopped = await self._wait_once(wait, want, time_s)
                 self._advance(reply.time_s)
                 ended = {bytes(goal.uuid) for goal in reply.ended}
                 landed = [goal.task for goal in goals if bytes(goal.handle.goal_id.uuid) in ended]
@@ -231,17 +248,11 @@ class World:
                 elif not ended and not stopped and reply.time_s < min(until, time_s + 1e-9):
                     # The world waited for nothing: it executes none of the goals awaited, whose ends come from
                     # elsewhere. It is asked again once one has, or shortly.
-                    changed = asyncio.ensure_future(self.kick.wait())
-                    await asyncio.wait({changed, *(goal.task for goal in goals)}, timeout=.2, return_when=asyncio.FIRST_COMPLETED)
-                    changed.cancel()
-        except BaseException as error:
-            if asked:  # an abandoned wait would keep advancing a stepped world
-                try:
-                    await self._halt(call)
-                except Exception as cleanup:
-                    error.add_note(f"wait cleanup failed: {cleanup}")
-            if not isinstance(error, Exception):
-                raise
+                    if self._wanted() == want:
+                        self.kick.clear()
+                        with contextlib.suppress(TimeoutError):
+                            await asyncio.wait_for(self.kick.wait(), .2)
+        except Exception as error:
             self._fail(error)
         finally:
             self.driver = None

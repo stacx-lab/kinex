@@ -106,7 +106,18 @@ class QuaternionTests(unittest.TestCase):
                 posture(profile, pose)
 
 
-class MotionTests(unittest.TestCase):
+class RateChecks(unittest.TestCase):
+    def assert_rates(self, plan, start, velocities, accelerations):
+        dt = plan.duration_s / len(plan.actions)
+        for i, (velocity, acceleration) in enumerate(zip(velocities, accelerations)):
+            values = [start[i]] + [p[i] for p in plan.actions]
+            speeds = [(b-a) / dt for a, b in zip(values, values[1:])]
+            changes = [(b-a) / dt for a, b in zip([0]+speeds, speeds+[0])]
+            self.assertLessEqual(max(map(abs, speeds)), velocity + 1e-8)
+            self.assertLessEqual(max(map(abs, changes)), acceleration + 1e-8)
+
+
+class MotionTests(RateChecks):
     def test_joint_home_recovery(self):
         from kinex.common.joints import command, home_start_tolerance
         profile = copy.deepcopy(PROFILE)
@@ -165,15 +176,6 @@ class MotionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one million"):
             trajectory(joints, [0, 0], [2, 1], .01, .0001)
 
-    def assert_rates(self, plan, start, velocities, accelerations):
-        dt = plan.duration_s / len(plan.actions)
-        for i, (velocity, acceleration) in enumerate(zip(velocities, accelerations)):
-            values = [start[i]] + [p[i] for p in plan.actions]
-            speeds = [(b-a) / dt for a, b in zip(values, values[1:])]
-            changes = [(b-a) / dt for a, b in zip([0]+speeds, speeds+[0])]
-            self.assertLessEqual(max(map(abs, speeds)), velocity + 1e-8)
-            self.assertLessEqual(max(map(abs, changes)), acceleration + 1e-8)
-
     def test_nonintegral_duration_and_mixed_joint_rate_overrides(self):
         joints = [
             {"type": "revolute", "limits": {"min": -2, "max": 2}, "max_velocity": .5},
@@ -227,7 +229,7 @@ class MotionTests(unittest.TestCase):
             self.assert_rates(slow, [0], [velocity*.5], [acceleration*.5])
 
 
-class CartesianTests(unittest.TestCase):
+class CartesianTests(RateChecks):
     def setUp(self):
         from pathlib import Path
         from kinex.common.joints import JointModel
@@ -248,11 +250,28 @@ class CartesianTests(unittest.TestCase):
             along = sum((p - a) * d for p, a, d in zip(point, here, direction))
             self.assertLess(math.dist(point, [a + along * d for a, d in zip(here, direction)]), 1e-3)
         self.assertLess(math.dist(self.arm.fk(list(plan.actions[-1]))[:3], goal), 1e-4)
-        rows, step = [self.start, *plan.actions.tolist()], plan.duration_s / len(plan.actions)
-        speed = max(abs(b - a) / step for p, q in zip(rows, rows[1:]) for a, b in zip(p, q))
-        self.assertLessEqual(speed, planning_limits(self.arm.joints)[0].min() * 1.01)
+        self.assert_rates(plan, self.start, *planning_limits(self.arm.joints))
         slow = cartesian(self.arm, self.start, self.goal, period_s=.01, fraction=.5)
         self.assertGreater(slow.duration_s, plan.duration_s)
+
+    def test_a_path_with_a_corner_keeps_the_acceleration_limit(self):
+        from kinex.lib.motion import cartesian
+        up = self.arm.fk(self.start)
+        up[2] += .08
+        across = list(up)
+        across[1] += .12
+        for period in (.01, .002, .001):
+            plan = cartesian(self.arm, self.start, [up, up, across], period_s=period)
+            self.assert_rates(plan, self.start, *planning_limits(self.arm.joints))
+            self.assertAlmostEqual(plan.duration_s / len(plan.actions), period)
+            self.assertLess(min(math.dist(self.arm.fk(list(q))[:3], up[:3]) for q in plan.actions), 1e-3)
+        # Retrace the same path through a reversal with per-joint limits and a speed fraction.
+        limits = planning_limits(self.arm.joints, [.4, .2, .5, .3, .5, .4, .6], 1.5)
+        reverse = cartesian(self.arm, self.start, [up, self.arm.fk(self.start)], period_s=.01,
+                            fraction=.6, max_velocity=limits[0], max_acceleration=limits[1])
+        self.assert_rates(reverse, self.start, *(.6 * limits))
+        still = cartesian(self.arm, self.start, self.arm.fk(self.start), period_s=.01)
+        self.assertEqual(len(still.actions), 1)
 
     def test_a_branch_change_or_an_unreachable_waypoint_stops_the_plan(self):
         from kinex.common.kinematics import IKError

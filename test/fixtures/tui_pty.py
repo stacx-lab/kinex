@@ -24,7 +24,7 @@ next_key = None
 started = False
 try:
     while time.monotonic() < deadline:
-        readable, _, _ = select.select([master], [], [], 0.1)
+        readable, _, _ = select.select([master], [], [], 0.1 if status is None else 0)
         if readable:
             try:
                 chunk = os.read(master, 65536)
@@ -37,6 +37,12 @@ try:
             sys.stdout.buffer.write(chunk)
             sys.stdout.buffer.flush()
             received += chunk
+        # The child may exit before we read its final reply. Drain buffered output
+        # without waiting for any descendants that still hold the terminal open.
+        if status is not None:
+            if not readable:
+                break
+            continue
         if not started and trigger in received:
             started = True
             received = b""
@@ -56,7 +62,6 @@ try:
         found, value = os.waitpid(pid, os.WNOHANG)
         if found:
             status = value
-            break
     while status is None and time.monotonic() < deadline:
         found, value = os.waitpid(pid, os.WNOHANG)
         if found:

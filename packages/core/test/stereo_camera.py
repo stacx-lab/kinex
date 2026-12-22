@@ -23,7 +23,7 @@ class Stream:
     def __init__(self, messages):
         self.messages, self.closed = list(messages), False
 
-    async def next(self, timeout_s=None):
+    async def next(self, timeout_s=None, retained=False):
         if not self.messages:
             await asyncio.sleep(3600)
         return self.messages.pop(0)

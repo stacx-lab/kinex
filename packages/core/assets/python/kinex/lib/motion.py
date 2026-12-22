@@ -4,14 +4,13 @@ A program submits a plan through the device's declared command operation, waits 
 the world clock and verifies measured arrival.
 """
 
-import bisect
 import math
 from dataclasses import dataclass
 from numbers import Real
 
 from kinex.common.geometry import number, slerp, vector
 from kinex.common.joints import recovery_targets
-from kinex.common.kinematics import IKError
+from kinex.common.kinematics import IKError, budget_options
 from kinex.common.timing import joint_rate, rest_to_rest_s, travel
 from kinex.common.urdf import joint_target
 
@@ -39,6 +38,10 @@ def planning_limits(joints, max_velocity=None, max_acceleration=None):
         result.append([joint_rate(joint, key, value) for joint, value in zip(joints, values)])
     import numpy as np
     return np.array(result, dtype=float)
+
+
+def _quintic(t):
+    return t**3 * (10 + t * (-15 + 6*t))
 
 
 def trajectory(joints, start, target, period_s, fraction=1.0, max_velocity=None, max_acceleration=None, *, check_limits=True, start_tolerance=0):
@@ -71,8 +74,7 @@ def trajectory(joints, start, target, period_s, fraction=1.0, max_velocity=None,
         raise ValueError("trajectory exceeds one million references")
     result = []
     for tick in range(1, count + 1):
-        t = tick / count
-        scale = t ** 3 * (10 + t * (-15 + 6 * t))
+        scale = _quintic(tick / count)
         result.append([a + d * scale for a, d in zip(start, delta)])
     result[-1] = [q if j["type"] == "continuous" else goal
                   for q, goal, j in zip(result[-1], target, joints)]
@@ -92,8 +94,8 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
     the previous one; ik_options (free_axis, position_only, tolerances, budget) pass through. A
     waypoint with no nearby solution raises the IK's IKError with its index as details["waypoint"];
     one that moves any joint more than max_joint_step_rad, a branch change, raises IKError with
-    reason "discontinuity". Returns Trajectory(actions, duration_s) as trajectory() does, timed by
-    the same limits along the joint path.
+    reason "discontinuity". Returns Trajectory(actions, duration_s) as trajectory() does, each
+    straight segment timed from rest to rest by the same limits: the tool stops at every pose.
 
     Example: plan = lib.motion.cartesian(arm, start, arm.fk(start) * lift, period_s=0.01)
     """
@@ -109,7 +111,7 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
     path = [joint_target(start, joints, check_limits=False)]
     goals = np.atleast_2d(components(poses)).tolist()
     here = components(model.fk(path[0], link), single=True).tolist()
-    waypoints = []
+    waypoints, ends = [], [0]  # ends: how many waypoints each segment ends at
     for goal in goals:
         span = math.dist(here[:3], goal[:3])
         dot = min(1.0, abs(sum(a*b for a, b in zip(here[3:], goal[3:]))))
@@ -118,14 +120,22 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
             s = i / count
             waypoints.append([a + s * (b - a) for a, b in zip(here[:3], goal[:3])] + slerp(here[3:], goal[3:], s))
         here = goal
+        ends.append(len(waypoints))
+    # One attempt from the previous waypoint nearly always solves the next; the whole budget is for when it does not.
+    quick = {**ik_options, "budget": {**budget_options(ik_options), "max_attempts": 1, "global_attempts": 1, "global_time_s": .001}}
     for index, waypoint in enumerate(waypoints):
-        previous = path[-1]
-        try:
-            q = [float(v) for v in model.ik(waypoint, previous, link, **ik_options)]
-        except IKError as error:
-            raise IKError(f"cartesian waypoint {index + 1} of {len(waypoints)}: {error}",
-                          {**error.details, "waypoint": index + 1, "waypoints": len(waypoints)}) from None
-        jump = max(abs(a - b) for a, b in zip(q, previous))
+        previous, jump = path[-1], math.inf
+        for options in (quick, ik_options):
+            try:
+                q = [float(v) for v in model.ik(waypoint, previous, link, **options)]
+            except IKError as error:
+                if options is quick:
+                    continue
+                raise IKError(f"cartesian waypoint {index + 1} of {len(waypoints)}: {error}",
+                              {**error.details, "waypoint": index + 1, "waypoints": len(waypoints)}) from None
+            jump = max(abs(a - b) for a, b in zip(q, previous))
+            if jump <= max_joint_step_rad:
+                break
         if jump > max_joint_step_rad:
             names = [joint["name"] for joint in joints]
             raise IKError(f"cartesian waypoint {index + 1} of {len(waypoints)} needs a {jump:.3f} rad joint step, "
@@ -133,25 +143,40 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
                           {"reason": "discontinuity", "waypoint": index + 1, "waypoints": len(waypoints),
                            "joints": dict(zip(names, q)), "travel_rad": {n: a - b for n, a, b in zip(names, q, previous)}})
         path.append(q)
-    velocities, accelerations = planning_limits(joints, max_velocity, max_acceleration)
-    # Each step's share of the move: its slowest joint at the velocity (and acceleration) limit.
-    steps = [max(abs(b - a) / (v * fraction) for a, b, v in zip(p, q, velocities)) for p, q in zip(path, path[1:])]
-    pulls = [max(abs(b - a) / (c * fraction) for a, b, c in zip(p, q, accelerations)) for p, q in zip(path, path[1:])]
-    # Exact extrema of 10s^3 - 15s^4 + 6s^5, as trajectory() bounds a straight joint move.
-    duration = max(period_s, 1.875 * sum(steps), math.sqrt(10 / math.sqrt(3) * sum(pulls)))
-    count = math.ceil(duration / period_s)
-    if count > 1_000_000:
-        raise ValueError("trajectory exceeds one million references")
-    total, cumulative = sum(steps), [0.0]
-    for step in steps:
-        cumulative.append(cumulative[-1] + step)
-    result = []
-    for tick in range(1, count + 1):
-        t = tick / count
-        reach = t ** 3 * (10 + t * (-15 + 6 * t)) * total
-        k = min(len(path) - 1, max(1, bisect.bisect_left(cumulative, reach)))
-        width = cumulative[k] - cumulative[k - 1]
-        s = (reach - cumulative[k - 1]) / width if width > 0 else 1.0
-        result.append([a + s * (b - a) for a, b in zip(path[k - 1], path[k])])
-    result[-1] = list(path[-1])
-    return Trajectory(actions=np.array(result, dtype=float), duration_s=duration)
+    velocity, acceleration = fraction * planning_limits(joints, max_velocity, max_acceleration)
+    path = np.asarray(path)
+    segments, count = [], 0
+    for first, last in zip(ends, ends[1:]):
+        rows = _segment(path[first:last + 1], period_s, velocity, acceleration, 1_000_000 - count)
+        if len(rows):
+            segments.append(rows)
+            count += len(rows)
+    if not segments:
+        return Trajectory(path[-1:], period_s)
+    return Trajectory(np.concatenate(segments), count * period_s)
+
+
+def _segment(path, period, velocity, acceleration, remaining):
+    """Sample one straight tool segment. Interpolate through the IK solutions without joint overshoot."""
+    import numpy as np
+    from scipy.interpolate import PchipInterpolator
+
+    distance = np.abs(np.diff(path, axis=0)).sum(axis=0)
+    duration = max(rest_to_rest_s(d, v, a) for d, v, a in zip(distance, velocity, acceleration))
+    if not duration:
+        return path[:0]
+    curve = PchipInterpolator(np.linspace(0, 1, len(path)), path)
+    # The straight-joint estimate can be short on a curved path. Check the actual samples
+    # and stretch just this segment (speed scales as 1/time, acceleration as 1/time²).
+    count = math.ceil(duration / period)
+    while count <= remaining:
+        rows = curve(_quintic(np.linspace(0, 1, count + 1)))
+        rows[0], rows[-1] = path[0], path[-1]
+        speed = np.diff(rows, axis=0) / period
+        # Each side of a corner gets half the allowed velocity change, even on a reversal.
+        change = np.diff(speed, axis=0, prepend=-speed[:1], append=-speed[-1:])
+        scale = max(np.max(np.abs(speed) / velocity), np.sqrt(np.max(np.abs(change) / (period * acceleration))))
+        if scale <= 1 + 1e-10:
+            return rows[1:]
+        count = math.ceil(count * scale)
+    raise ValueError("trajectory exceeds one million references")

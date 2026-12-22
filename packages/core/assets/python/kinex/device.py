@@ -29,13 +29,10 @@ class Topic:
 
     def next(self, *, timeout_s=None):
         """The next message; timeout_s defaults to the operation's. A topic that retains its last message gives
-        that one when none is unread, so a paused world can be read. Reading never advances world time."""
-        stream = self._stream()
-        if self.spec.get("qos", {}).get("durability") == "transient_local" and not stream.buffer and stream.latest is not None:
-            kept = stream.latest
-            stream.close()  # a new subscription is sent the retained message
-            self._stream().latest = kept
-        return self._stream().next(timeout_s=self.spec.get("timeout_s", 10) if timeout_s is None else timeout_s)
+        that one when none is unread, so a paused world can be read. Tasks that wait at once get the same message.
+        Reading never advances world time."""
+        return self._stream().next(timeout_s=self.spec.get("timeout_s", 10) if timeout_s is None else timeout_s,
+                                   retained=self.spec.get("qos", {}).get("durability") == "transient_local")
 
     @property
     def latest(self):
