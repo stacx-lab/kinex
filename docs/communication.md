@@ -116,7 +116,8 @@ ROS is the communication layer; a program's control flow runs on asyncio. Kinex 
 Python runtime for each ROS domain of a workspace, started on first use and kept between
 programs. It holds what is slow to make: the interpreter with its imported libraries, the
 ROS node whose discovery of the graph is complete, the clients and publishers of the
-loaded devices' operations, the world's clock, and the tf2 history. The host
+loaded devices' operations, with their action servers discovered as a device loads, the
+world's clock, and the tf2 history. The host
 tells it when a device's nodes come up or go away, so its catalog is always the loaded
 devices.
 
@@ -191,9 +192,9 @@ A `custom_interfaces/srv/Json` operation encodes keyword arguments as one JSON o
 returns the decoded response object; owned nodes serve it with
 `kinex.node.json_service(node, operation, handler)`.
 
-Calling an action sends its goal, a message or field mapping or its fields by name, and
-returns the `Goal` at once; sending advances no world time. Awaiting the goal waits on
-the world until it has ended and gives its result; one the device rejects, aborts or
+Calling an action sends its goal, a message or field mapping or its fields by name, before
+the call returns the `Goal`, or raises if the action has no server; sending advances no
+world time. Awaiting the goal waits on the world until it has ended and gives its result; one the device rejects, aborts or
 cancels raises `RPCError`, with the result in its details. `goal.status` is `sending`,
 `executing`, then `succeeded`, `canceled`, `aborted` or `rejected`; `goal.feedback` is the
 latest the device sent and `goal.result` the action's result once it has ended. A
@@ -377,7 +378,8 @@ is opt-in. This API is not a sandbox for arbitrary Python.
 Before its first command to a device, a publish, a service request or a goal, a
 program reports the device to the host. Successful completion leaves motion
 running; before its scope is released, it waits for reliable subscribers to acknowledge
-its commands, and an unacknowledged command fails it. Failure, cancellation or
+its commands and for devices to accept its goals, and a command unacknowledged or a goal
+rejected or unanswered then fails it. Failure, cancellation or
 timeout stops every device the program commanded, from its scope and again from the
 host once the program has ended; a wait abandoned inside a scope stops its world.
 Releasing a scope ends the program's subscriptions and the processes it left running,
