@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { mkdtemp, mkdir, readFile, writeFile, readlink, realpath, rm, stat, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { lock } from 'proper-lockfile'
@@ -48,6 +50,26 @@ test('credential bridge preserves conflicting files and links', async t => {
   await assert.rejects(prepareAuthPath(agent, state), { name: 'AuthPathConflict' })
   assert.equal(await readlink(auth), 'elsewhere.json')
   assert.equal(await readFile(target, 'utf8'), '{"data":"untouched"}')
+})
+
+test('campaign help leaves the original credentials in place', async t => {
+  const { agent, state, target } = await storage(t)
+  await writeFile(target, '{}')
+  const env = { ...process.env, KINEX_CONFIG_DIR: path.dirname(agent), KINEX_DATA_DIR: path.dirname(state) }
+  const cli = fileURLToPath(new URL('../bin/kinex.mjs', import.meta.url))
+  execFileSync(process.execPath, [cli, 'code-as-skill', 'run', '--help'], { env })
+  await assert.rejects(readlink(target), { code: 'EINVAL' })
+})
+
+test('a surviving auth link works after the data directory or credentials are cleared', async t => {
+  const { agent, state, target } = await storage(t)
+  await prepareAuthPath(agent, state)
+  await rm(state, { recursive: true })
+  await writeFile(await prepareAuthPath(agent, state), '{}')
+  await prepareAuthPath(agent, state, true)
+  await rm(path.join(state, 'credentials'), { recursive: true })
+  await prepareAuthPath(agent, state, true)
+  assert.equal(await readFile(target, 'utf8'), '{}')
 })
 
 test('campaigns keep the original credentials and share their refresh lock with regular sessions', async t => {

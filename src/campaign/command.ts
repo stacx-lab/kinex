@@ -23,12 +23,13 @@ export async function runCampaignCommand(args: string[]): Promise<boolean> {
     await preparePython(path.resolve(workspace))
     return true
   }
-  const python = await which("python3")
-  if (!python) throw new Error(`kinex ${command} runs on Python 3: install python3`)
-  if (action === "run" && workspace && args.length === 3) {
+  if (action === "prepare-auth" && args.length === 2) {
     const { agent, state } = paths()
     await prepareAuthPath(agent, state, true)
+    return true
   }
+  const python = await which("python3")
+  if (!python) throw new Error(`kinex ${command} runs on Python 3: install python3`)
   return process.execve!(python, [python, CAMPAIGN, ...args], { ...process.env, KINEX_NODE: process.execPath })
 }
 

@@ -20,22 +20,25 @@ async function linkAuth(agent: string, state: string, move: boolean): Promise<st
   if (auth === target) return auth
   const linked = () => lstatSync(auth, { throwIfNoEntry: false })?.isSymbolicLink()
     && path.resolve(path.dirname(auth), readlinkSync(auth)) === target
-  // An existing bridge needs no mutation or wait for another session's refresh.
-  if (linked()) return auth
   mkdirSync(path.dirname(auth), { recursive: true, mode: 0o700 })
   mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 })
   if (move && !lstatSync(state).isDirectory()) throw new NamedError("AuthPathConflict", `Expected a credential directory at ${state}`)
+  // Recreate missing data directories even if the configuration link survived.
+  if (linked() && (!move || lstatSync(target, { throwIfNoEntry: false }))) return auth
   const unlock = await lock(auth, { realpath: false, retries: { retries: 10, minTimeout: 20, maxTimeout: 100 } })
   try {
-    if (linked()) return auth
+    if (linked()) {
+      if (move && !lstatSync(target, { throwIfNoEntry: false })) writeFileSync(target, "{}", { flag: "wx", mode: 0o600 })
+      return auth
+    }
     const existing = lstatSync(auth, { throwIfNoEntry: false })
     if (move) {
       const saved = lstatSync(target, { throwIfNoEntry: false })
       if ((existing && !existing.isFile()) || (saved && (!existing || existing.ino !== saved.ino || existing.dev !== saved.dev))) {
         throw new NamedError("AuthPathConflict", `Cannot move ${auth} into ${state} without replacing a different entry.`)
       }
-      if (!existing) writeFileSync(target, "{}", { flag: "wx", mode: 0o600 })
-      else if (!saved) linkSync(auth, target)
+      if (!existing) writeFileSync(auth, "{}", { flag: "wx", mode: 0o600 })
+      if (!saved) linkSync(auth, target)
     } else if (existing) {
       // A child SDK session may already have created an empty auth file.
       if (!existing.isFile() || !/^\s*\{\s*\}\s*$/.test(readFileSync(auth, "utf8"))) {

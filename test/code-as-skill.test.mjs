@@ -81,7 +81,6 @@ const driver = (dir, ...args) => {
 }
 // Exercise the real driver with short delays, without a test switch in the CLI.
 async function fastRun(dir) {
-  await prepareAuthPath(process.env.PI_CODING_AGENT_DIR, path.join(process.env.KINEX_DATA_DIR, 'agent'), true)
   const folder = fileURLToPath(new URL('../src/campaign', import.meta.url))
   const script = "import driver, main; driver.RETRY_S = 0.5; main.main(['code-as-skill', 'run', 'campaign.json'])"
   return (await exec('python3', ['-c', script], { cwd: dir, env: { ...process.env, PYTHONPATH: folder, KINEX_NODE: process.execPath } })).stdout
