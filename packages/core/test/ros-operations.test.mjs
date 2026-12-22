@@ -6,6 +6,9 @@ import path from "node:path"
 import { createKinexRuntime } from "../dist/index.js"
 import { Operation, RosRuntime } from "../dist/device/profile/operations.js"
 import { Device } from "../dist/device/profile/schema.js"
+import { ProfileStore } from "../dist/device/profile/store.js"
+import { rosCatalog } from "../dist/device/ros.js"
+import { protocolDevice } from "./fixtures/protocol.mjs"
 
 const output = {
   description: "Arbitrary scalar stream", transport: "topic", direction: "output",
@@ -70,6 +73,37 @@ test("operation discovery is inert and loaded runtime edits require unload", asy
     frames: { base: {parent: null, translation_m: null, rotation_xyzw: null} } }), /reserved host/)
 })
 
+test("the ROS catalog checks the ready hosts and all clocks against current profiles", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "kinex-catalog-"))
+  const runtime = createKinexRuntime({ directory })
+  t.after(async () => { await runtime.dispose(); await rm(directory, { recursive: true, force: true }) })
+  const catalog = () => runtime.operation(() => rosCatalog(directory))
+  const world = name => runtime.profiles.writeDevice({ name, type: "world", description: "", loaded: false,
+    frames: { base: { parent: null, translation_m: null, rotation_xyzw: null } } })
+  await protocolDevice(runtime, directory, "arm.left", { loaded: true })
+  await world("sim")
+  const workspace = t.mock.method(ProfileStore, "workspaceDir")
+  const first = await catalog()
+  assert.ok(workspace.mock.callCount() <= 2, "at most one enumeration and one ready host lookup")
+  workspace.mock.restore()
+  assert.equal(first.clock.endpoint, "/clock")
+  assert.deepEqual(Object.keys(first.catalog).sort(), ["arm.left.read", "arm.left.stop", "arm.left.write"])
+  await runtime.profiles.writeDevice({ name: "arm.left", description: "changed" })
+  assert.deepEqual((await catalog()).catalog, {})
+  await runtime.profiles.writeDevice({ name: "arm.left", description: "" })
+  await protocolDevice(runtime, directory, "remote")
+  await runtime.profiles.writeDevice({ name: "remote", runtime: { domain_id: 2 } })
+  await (await runtime.devices.load("remote")).ready
+  await assert.rejects(catalog(), /shared ROS domain/)
+  await runtime.devices.unload("arm.left")
+  const remote = await catalog()
+  assert.equal(remote.domain_id, 2)
+  assert.equal(remote.clock, undefined)
+  await runtime.devices.unload("remote")
+  await world("another")
+  await assert.rejects(catalog(), /one world is required/)
+})
+
 test("corrupt profiles fail loudly and are never overwritten", async t => {
   const directory = await mkdtemp(path.join(tmpdir(), "kinex-ros-corrupt-"))
   const runtime = createKinexRuntime({ directory })
@@ -78,6 +112,7 @@ test("corrupt profiles fail loudly and are never overwritten", async t => {
   await mkdir(path.dirname(file), { recursive: true })
   await writeFile(file, "name: [broken\n")
   await assert.rejects(runtime.devices.list(), /ProfileFileError|profile\.yaml/)
+  await assert.rejects(runtime.devices.operations(), /ProfileFileError|profile\.yaml/)
   await assert.rejects(runtime.profiles.writeDevice({ name: "broken", description: "" }), /profile\.yaml/)
   assert.equal(await readFile(file, "utf8"), "name: [broken\n")
 })

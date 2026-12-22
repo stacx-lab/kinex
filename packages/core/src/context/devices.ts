@@ -47,7 +47,7 @@ const fields = (value: Fields) => `{${Object.entries(value).map(([name, type]) =
 /** Every device of the workspace with its operations, their descriptions and, but for free-form ones, interfaces. */
 export async function devicesContext(cwd: string) {
   // An invalid profile is the devices' problem to state, not the context's to fail on.
-  const listed = await ProfileStore.listDevices(cwd).then(devices => ({ devices }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }))
+  const listed = await ProfileStore.listDevices(cwd, "describe").then(devices => ({ devices }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }))
   if ("error" in listed) return `devices unavailable: ${listed.error}`
   const { devices } = listed
   if (!devices.length) return ""

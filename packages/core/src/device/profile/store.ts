@@ -53,6 +53,20 @@ function definition({ type, runtime, operations }: Device) {
 const writeYaml = (file: string, value: unknown) =>
   writeText(file, stringify(value, { lineWidth: 0, aliasDuplicateObjects: false, compat: "yaml-1.1" }))
 
+// Discovery needs only the profile. Warmup needs models only for devices it will activate.
+type ProfileUse = ModelUse | "describe" | "warm"
+
+async function readDeviceAt(directory: string, name: string, use: ProfileUse): Promise<Device | undefined> {
+  const raw = await readYaml(path.join(directory, "profile.yaml"))
+  if (!raw) return undefined
+  const parsed = Device.safeParse(raw)
+  if (!parsed.success) {
+    throw new NamedError("DeviceProfileError", `${name}: invalid profile; use top-level facts and frames.base with explicit device:frame parents (null for roots). ${parsed.error.message}`)
+  }
+  if (use === "describe" || (use === "warm" && !parsed.data.loaded)) return parsed.data
+  return resolveDeviceModel(parsed.data, directory, use === "warm" ? "read" : use)
+}
+
 export const ProfileStore = {
   async workspaceDir(cwd: string): Promise<string> {
     return ConfigPaths.projectDir(cwd)
@@ -110,22 +124,16 @@ export const ProfileStore = {
   },
 
   async readDevice(cwd: string, name: string, use: ModelUse = "read"): Promise<Device | undefined> {
-    const raw = await readYaml(await ProfileStore.deviceFile(cwd, name))
-    if (!raw) return undefined
-    const parsed = Device.safeParse(raw)
-    if (!parsed.success) {
-      throw new NamedError("DeviceProfileError", `${name}: invalid profile; use top-level facts and frames.base with explicit device:frame parents (null for roots). ${parsed.error.message}`)
-    }
-    return resolveDeviceModel(parsed.data, await ProfileStore.deviceDir(cwd, name), use)
+    return readDeviceAt(await ProfileStore.deviceDir(cwd, name), name, use)
   },
 
-  async listDevices(cwd: string, use?: ModelUse): Promise<Device[]> {
+  async listDevices(cwd: string, use: ProfileUse = "read"): Promise<Device[]> {
     const dir = path.join(await ProfileStore.workspaceDir(cwd), "devices")
     if (!(await exists(dir))) return []
     const devices: Device[] = []
     for (const entry of (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isDirectory()) continue
-      const device = await ProfileStore.readDevice(cwd, entry.name, use)
+      const device = await readDeviceAt(path.join(dir, entry.name), entry.name, use)
       if (device) devices.push(device)
     }
     return devices

@@ -1,3 +1,4 @@
+import { ProfileStore } from "./device/profile/store.ts"
 import type { KinexRuntime } from "./runtime.ts"
 import type { Attachment } from "./tool/tool.ts"
 import { parseSpecs } from "./record/spec.ts"
@@ -55,7 +56,8 @@ export async function executeRoboticsCommand(runtime: KinexRuntime, name: Roboti
   }
   if (name === "devices") {
     if (tokens.length) throw new Error("Usage: /devices")
-    return output((await runtime.devices.list()).map(device => `${device.name}: ${device.type}, ${device.loaded ? "loaded" : "unloaded"}`).join("\n") || "No devices configured.")
+    const devices = await runtime.operation(() => ProfileStore.listDevices(runtime.directory, "describe"))
+    return output(devices.map(device => `${device.name}: ${device.type}, ${device.loaded ? "loaded" : "unloaded"}`).join("\n") || "No devices configured.")
   }
   if (name === "stop") {
     if (tokens.length > 1) throw new Error("Usage: /stop [device]")
@@ -91,7 +93,7 @@ export async function executeRoboticsCommand(runtime: KinexRuntime, name: Roboti
   const device = tokens[0]
   if (!device || tokens.length !== 1) throw new Error(`Usage: /${name} <device|all>`)
   const names = device === "all"
-    ? (await runtime.devices.list()).filter(item => name === "load" ? !item.loaded : item.loaded).map(item => item.name)
+    ? (await runtime.devices.operations()).filter(item => name === "load" ? !item.loaded : item.loaded).map(item => item.name)
     : [device]
   const run = async (target: string) => {
     if (name === "unload") { await runtime.devices.unload(target); return `${target} unloaded` }
@@ -157,12 +159,12 @@ async function record(runtime: KinexRuntime, tokens: string[], sessionID: string
     return json({ active, recent: (await runtime.recording.recent(5)).filter(entry => entry.id !== active?.id).map(recordingSummary) })
   }
   if (verb === "start") {
-    const { specs, instruction } = parseSpecs(rest, (await runtime.devices.list()).map(device => device.name))
+    const { specs, instruction } = parseSpecs(rest, (await runtime.devices.operations()).map(device => device.name))
     if (!Object.keys(specs).length) throw new Error("Usage: /record start <device=Hz | device.operation=Hz[:video|:bag] ...> [instruction]")
     return json(await runtime.recording.start({ specs, instruction, sessionID }))
   }
   if (verb === "snap") {
-    const known = new Set((await runtime.devices.list()).map(device => device.name))
+    const known = new Set((await runtime.devices.operations()).map(device => device.name))
     const firstText = rest.findIndex(token => !known.has(token))
     const devices = firstText < 0 ? rest : rest.slice(0, firstText)
     if (!devices.length) throw new Error("Usage: /record snap <devices ...> [instruction]")

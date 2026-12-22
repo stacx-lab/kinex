@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs, promisify } from "node:util"
 import { ModelRuntime, resolveCliModel } from "@earendil-works/pi-coding-agent"
 import { createKinexRuntime, type KinexRuntime } from "@kinex/core"
+import { ProfileStore } from "@kinex/core/device/profile/store"
 import { ConfigPaths } from "@kinex/core/config/paths"
 import { exists } from "@kinex/core/util/filesystem"
 import { which } from "@kinex/core/util/process"
@@ -62,7 +63,8 @@ async function python(runtime: KinexRuntime): Promise<Check[]> {
 }
 
 async function devices(runtime: KinexRuntime): Promise<Check> {
-  return ok("devices", (await runtime.devices.list()).map(device => `${device.name} (${device.type}${device.loaded ? ", loaded" : ""})`).join(", ") || "none registered")
+  const profiles = await runtime.operation(() => ProfileStore.listDevices(runtime.directory, "describe"))
+  return ok("devices", profiles.map(device => `${device.name} (${device.type}${device.loaded ? ", loaded" : ""})`).join(", ") || "none registered")
 }
 
 async function models(cwd: string): Promise<Check[]> {
