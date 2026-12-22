@@ -8,6 +8,7 @@ and the world is the sole source of workflow timing.
 """
 import asyncio
 from collections import deque
+from concurrent.futures import Future
 import contextlib
 import contextvars
 import importlib
@@ -15,6 +16,7 @@ import json
 from numbers import Real
 import threading
 import uuid
+import weakref
 from kinex.common.geometry import vector
 from kinex.common.plain import TIMES, ros_type
 from kinex.errors import RPCError, OperationError
@@ -198,7 +200,7 @@ class Goal:
         if client is None or not client.server_is_ready():
             raise RPCError(f"{reference} has no action server: its device no longer serves it", code="operation_unavailable", details={"operation": reference})
         scope._enroll(reference)
-        answer = client.send_goal_async(goal, feedback_callback=self._feedback)
+        answer = self._send(client, goal)
         self.accepted = asyncio.ensure_future(self._accept(answer, spec.get("timeout_s", 10)))
         self.task = asyncio.ensure_future(self._finish())
         for task in (self.accepted, self.task):  # a failure nobody awaits is the goal's status, not a warning
@@ -210,21 +212,38 @@ class Goal:
         return RPCError(f"{self.reference} {text}" + (f": {reason}" if reason else ""), code=f"goal_{self.status}", details={
             "operation": self.reference, "type": self.type, **({} if self.result is None else {"result": plain(self.result)})})
 
+    def _send(self, client, goal):
+        # The ROS client outlives the program. Request the result even if its loop has already
+        # ended: rclpy releases the feedback callback when it receives the result.
+        owner, answer = weakref.ref(self), Future()
+
+        def feedback(message):
+            if (current := owner()) is not None:
+                current.feedback = json.loads(message.feedback.feedback) if current.json else message.feedback
+
+        def received(done):
+            try:
+                handle = done.result()
+                result = handle.get_result_async() if handle.accepted else None
+            except Exception as error:
+                answer.set_exception(error)
+            else:
+                answer.set_result((handle, result))
+
+        client.send_goal_async(goal, feedback_callback=feedback).add_done_callback(received)
+        return answer
+
     async def _accept(self, answer, timeout_s):
         with self.scope.world.hold():
-            self.handle = await self.scope._future(answer, timeout_s, withdraw=False)
+            self.handle, result = await self.scope._future(answer, timeout_s, withdraw=False)
         self.status = "executing" if self.handle.accepted else "rejected"
         if not self.handle.accepted:
             raise self._failure("rejected the goal")
-
-    def _feedback(self, message):
-        self.feedback = json.loads(message.feedback.feedback) if self.json else message.feedback
+        return result
 
     async def _finish(self):
-        await self.accepted
-        # The request for the result stays with its client when the program ends first: the result still comes,
-        # once the goal is stopped, and a client that had withdrawn the request would warn of another server.
-        reply = await self.scope._future(self.handle.get_result_async(), None, withdraw=False)
+        result = await self.accepted
+        reply = await self.scope._future(result, None, withdraw=False)
         self.status, result = STATUS.get(reply.status, "aborted"), reply.result
         self.result = json.loads(result.response or "null") if self.json else result
         if self.status != "succeeded":
@@ -286,20 +305,21 @@ class Bridge:
             for reference in [reference for reference in clients if reference.split(".")[0] == device]:
                 destroy(clients.pop(reference))
 
-    async def action(self, reference, spec):
-        """Make the action's client and discover its server."""
+    def action(self, reference, spec):
+        """The bridge's shared client for an action."""
         from rclpy.action import ActionClient
         from rosidl_runtime_py.utilities import get_action
         if reference not in self.actions:
             self.actions[reference] = ActionClient(self.node, get_action(spec["type"]), spec["endpoint"])
-        while not self.actions[reference].server_is_ready():
-            await asyncio.sleep(.01)  # Transport discovery, never world scheduling.
+        return self.actions[reference]
 
     async def find_actions(self, operations):
-        """Discover the servers of the actions among operations, so that a goal leaves in its call. One that is
-        missing is its goal's to report."""
-        await asyncio.gather(*(asyncio.wait_for(self.action(reference, spec), 10) for reference, spec in operations.items()
-                               if spec.get("transport") == "action"), return_exceptions=True)
+        """Create all clients up front. A server still missing after discovery is reported by its goal."""
+        clients = [self.action(ref, spec) for ref, spec in operations.items() if spec.get("transport") == "action"]
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 10
+        while loop.time() < deadline and not all(client.server_is_ready() for client in clients):
+            await asyncio.sleep(.01)
 
     def _clock(self, message):
         stamp = message.clock.sec * 1_000_000_000 + message.clock.nanosec
@@ -355,7 +375,7 @@ class Scope:
         # Without a bridge the scope makes its own on first use, and closes it.
         self.given, self.owned, self.cold = bridge, None, (catalog or {}, domain_id)
         self.enroll = enroll  # reports a device to the host before its first command, and returns once it has it
-        self.subscriptions, self.topics = [], {}
+        self.subscriptions, self.topics, self.unacknowledged = [], {}, set()
         self.enrolled, self.pending = set(), set()
         self.clock_scheduled = self.opened = self.closed = False
         self.world = World(self)
@@ -386,7 +406,11 @@ class Scope:
     async def __aenter__(self):
         self.open()
         if self.owned:
-            await self.owned.find_actions(self.catalog)
+            try:
+                await self.owned.find_actions(self.catalog)
+            except BaseException:
+                await self.close()
+                raise
         self.token = _active.set(self)
         return self
 
@@ -544,6 +568,19 @@ class Scope:
                 while publisher.get_subscription_count() == 0:
                     await asyncio.sleep(.01)
             publisher.publish(value)
+            self.unacknowledged.add(reference)
+
+    async def _flush(self):
+        """Wait until reliable subscribers acknowledge the commands sent since the last flush: a stepped world
+        advances only past commands its devices hold, and teardown would drop one still on its way."""
+        if not self.unacknowledged:
+            return
+        from rclpy.duration import Duration
+        sent, self.unacknowledged = sorted(self.unacknowledged), set()
+        lost = [reference for reference in sent
+                if not await asyncio.to_thread(self.bridge.publishers[reference].wait_for_all_acked, Duration(seconds=2))]
+        if lost:
+            raise TimeoutError(f"commands were not acknowledged: {', '.join(lost)}")
 
     async def _stop(self, devices):
         """Call each device's declared stop service once; devices without one are skipped."""
@@ -560,7 +597,7 @@ class Scope:
             raise ExceptionGroup("device stop failed", failures)
 
     async def close(self, error=None):
-        """Release the scope: success leaves motion running, failure stops every commanded device."""
+        """Release the scope: success flushes topic commands, failure stops every commanded device."""
         if self.closed or self.given is None:
             return
         # exec closes its scope after the program's own loop has ended.
@@ -569,6 +606,12 @@ class Scope:
         failure = self.bridge.spin_error if succeeded else error
         try:
             await self.world.close()
+            if failure is None:
+                try:
+                    await self._flush()
+                except Exception as unsent:
+                    failure = unsent
+            # Failure stops every device this scope commanded; success leaves motion running.
             if failure is not None:
                 try:
                     await self._stop(sorted(self.enrolled))

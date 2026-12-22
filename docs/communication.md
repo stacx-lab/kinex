@@ -321,7 +321,8 @@ its own. The world also rests while a command, a request or a goal is on its way
 device, and while a tick's body runs. If the task running the body directly awaits
 world time or a goal, it lets the world advance during that wait. When it resumes,
 the world rests again until the next such wait, the next tick or loop exit.
-A message or a reply never advances time.
+Before each request the driver waits until the commands sent so far are
+acknowledged. A message or a reply never advances time.
 
 `wait` is `custom_interfaces/srv/Wait`: `seconds` of world time, and a reply with
 `time_s` and `ended`, the ids of the goals that have ended since the world's previous
@@ -376,11 +377,12 @@ is opt-in. This API is not a sandbox for arbitrary Python.
 
 Before its first command to a device, a publish, a service request or a goal, a
 program reports the device to the host. Successful completion leaves motion
-running: `finish` returns its result whatever has become of the commands and goals sent.
-Await a goal first to know how it ended, and read a device's state after a topic command.
-Failure, cancellation or timeout stops every device the program commanded, from its
-scope and again from the host once the program has ended; a wait abandoned inside a
-scope stops its world.
+running. Before releasing the scope, Kinex waits for reliable subscribers to acknowledge
+its topic commands. A missing acknowledgement fails the program. `finish` returns
+without waiting for goals. Await a goal first to know how it ended.
+Failure, cancellation or timeout stops every device the program commanded, from
+its scope and again from the host once the program has ended. A wait abandoned
+inside a scope stops its world.
 Releasing a scope ends the program's subscriptions and the processes it left running,
 and leaves the runtime's clients as they were. A program that does not end within a
 second of its cancellation is ended with its runtime, and the host stops its devices.
