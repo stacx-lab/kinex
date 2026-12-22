@@ -11,7 +11,7 @@ from numbers import Real
 
 from kinex.common.geometry import number, slerp, vector
 from kinex.common.joints import recovery_targets
-from kinex.common.kinematics import IKError
+from kinex.common.kinematics import IKError, budget_options
 from kinex.common.timing import joint_rate, rest_to_rest_s, travel
 from kinex.common.urdf import joint_target
 
@@ -92,8 +92,8 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
     the previous one; ik_options (free_axis, position_only, tolerances, budget) pass through. A
     waypoint with no nearby solution raises the IK's IKError with its index as details["waypoint"];
     one that moves any joint more than max_joint_step_rad, a branch change, raises IKError with
-    reason "discontinuity". Returns Trajectory(actions, duration_s) as trajectory() does, timed by
-    the same limits along the joint path.
+    reason "discontinuity". Returns Trajectory(actions, duration_s) as trajectory() does, each
+    straight segment timed from rest to rest by the same limits: the tool stops at every pose.
 
     Example: plan = lib.motion.cartesian(arm, start, arm.fk(start) * lift, period_s=0.01)
     """
@@ -109,7 +109,7 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
     path = [joint_target(start, joints, check_limits=False)]
     goals = np.atleast_2d(components(poses)).tolist()
     here = components(model.fk(path[0], link), single=True).tolist()
-    waypoints = []
+    waypoints, ends = [], [0]  # ends: how many waypoints each segment ends at
     for goal in goals:
         span = math.dist(here[:3], goal[:3])
         dot = min(1.0, abs(sum(a*b for a, b in zip(here[3:], goal[3:]))))
@@ -118,14 +118,22 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
             s = i / count
             waypoints.append([a + s * (b - a) for a, b in zip(here[:3], goal[:3])] + slerp(here[3:], goal[3:], s))
         here = goal
+        ends.append(len(waypoints))
+    # One attempt from the previous waypoint nearly always solves the next; the whole budget is for when it does not.
+    quick = {**ik_options, "budget": {**budget_options(ik_options), "max_attempts": 1, "global_attempts": 1, "global_time_s": .001}}
     for index, waypoint in enumerate(waypoints):
-        previous = path[-1]
-        try:
-            q = [float(v) for v in model.ik(waypoint, previous, link, **ik_options)]
-        except IKError as error:
-            raise IKError(f"cartesian waypoint {index + 1} of {len(waypoints)}: {error}",
-                          {**error.details, "waypoint": index + 1, "waypoints": len(waypoints)}) from None
-        jump = max(abs(a - b) for a, b in zip(q, previous))
+        previous, jump = path[-1], math.inf
+        for options in (quick, ik_options):
+            try:
+                q = [float(v) for v in model.ik(waypoint, previous, link, **options)]
+            except IKError as error:
+                if options is quick:
+                    continue
+                raise IKError(f"cartesian waypoint {index + 1} of {len(waypoints)}: {error}",
+                              {**error.details, "waypoint": index + 1, "waypoints": len(waypoints)}) from None
+            jump = max(abs(a - b) for a, b in zip(q, previous))
+            if jump <= max_joint_step_rad:
+                break
         if jump > max_joint_step_rad:
             names = [joint["name"] for joint in joints]
             raise IKError(f"cartesian waypoint {index + 1} of {len(waypoints)} needs a {jump:.3f} rad joint step, "
@@ -137,18 +145,23 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
     # Each step's share of the move: its slowest joint at the velocity (and acceleration) limit.
     steps = [max(abs(b - a) / (v * fraction) for a, b, v in zip(p, q, velocities)) for p, q in zip(path, path[1:])]
     pulls = [max(abs(b - a) / (c * fraction) for a, b, c in zip(p, q, accelerations)) for p, q in zip(path, path[1:])]
-    # Exact extrema of 10s^3 - 15s^4 + 6s^5, as trajectory() bounds a straight joint move.
-    duration = max(period_s, 1.875 * sum(steps), math.sqrt(10 / math.sqrt(3) * sum(pulls)))
+    # When each segment ends, by the exact extrema of 10s^3 - 15s^4 + 6s^5, as trajectory() bounds a straight joint move.
+    clock = [0.0]
+    for first, last in zip(ends, ends[1:]):
+        clock.append(clock[-1] + max(1.875 * sum(steps[first:last]), math.sqrt(10 / math.sqrt(3) * sum(pulls[first:last]))))
+    duration = max(period_s, clock[-1])
     count = math.ceil(duration / period_s)
     if count > 1_000_000:
         raise ValueError("trajectory exceeds one million references")
-    total, cumulative = sum(steps), [0.0]
+    cumulative = [0.0]
     for step in steps:
         cumulative.append(cumulative[-1] + step)
     result = []
     for tick in range(1, count + 1):
-        t = tick / count
-        reach = t ** 3 * (10 + t * (-15 + 6 * t)) * total
+        now = tick / count * clock[-1]
+        i = max(1, bisect.bisect_left(clock, now))
+        t = (now - clock[i - 1]) / (clock[i] - clock[i - 1]) if now else 1.0
+        reach = cumulative[ends[i - 1]] + t ** 3 * (10 + t * (-15 + 6 * t)) * (cumulative[ends[i]] - cumulative[ends[i - 1]])
         k = min(len(path) - 1, max(1, bisect.bisect_left(cumulative, reach)))
         width = cumulative[k] - cumulative[k - 1]
         s = (reach - cumulative[k - 1]) / width if width > 0 else 1.0

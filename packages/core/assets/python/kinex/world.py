@@ -201,15 +201,19 @@ class World:
                     continue
                 until, goals, _ = want
                 # Without a time to wait for, only goals: the wait has no end but a goal's.
-                call, asked, stopped = asyncio.ensure_future(
-                    self.scope._request(*wait, {"seconds": max(0., until - time_s)})), True, False
+                call, asked, stopped, late = asyncio.ensure_future(
+                    self.scope._request(*wait, {"seconds": max(0., until - time_s)}, math.inf)), True, False, False
+                limit = wait[1].get("timeout_s", 10)
+                bound = self.scope.loop.time() + limit
                 while not call.done():
                     changed = asyncio.ensure_future(self.kick.wait())
-                    await asyncio.wait({call, changed}, return_when=asyncio.FIRST_COMPLETED)
+                    await asyncio.wait({call, changed}, timeout=max(0, bound - self.scope.loop.time()), return_when=asyncio.FIRST_COMPLETED)
                     changed.cancel()
                     self.kick.clear()
-                    if not call.done() and self._wanted() != want:
-                        # What the wait was for changed: it ends where the world is, and says where.
+                    late = not call.done() and self.scope.loop.time() >= bound
+                    if late or not call.done() and self._wanted() != want:
+                        # Its time is up, or what the wait was for changed: it ends where the world is, and says
+                        # where. The next wait goes on from there.
                         stopped = True
                         await self._halt(call)
                 try:
@@ -221,6 +225,8 @@ class World:
                 except asyncio.CancelledError:
                     raise TimeoutError("the world did not end its wait when stopped") from None
                 asked = False
+                if late and reply.time_s <= time_s:
+                    raise TimeoutError(f"{wait[0]} advanced no world time in {limit:g} s")
                 self._advance(reply.time_s)
                 ended = {bytes(goal.uuid) for goal in reply.ended}
                 landed = [goal.task for goal in goals if bytes(goal.handle.goal_id.uuid) in ended]

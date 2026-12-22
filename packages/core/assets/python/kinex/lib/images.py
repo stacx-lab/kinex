@@ -63,19 +63,17 @@ class CameraGeometry:
         descriptor = self.streams[stream]
         size = 2 if action == "unproject" else 3
         values = np.asarray(values, dtype=float).reshape(-1, size)
+        if not self.remote:
+            return rays(descriptor, *values.T) if action == "unproject" else np.column_stack(project(descriptor, values.T))
         width = 3 if action == "unproject" else 2
         output = []
         for start in range(0, len(values), 8192):
             batch = values[start:start + 8192]
             if not np.isfinite(batch).all():
                 raise ValueError("geometry inputs must be finite")
-            if self.remote:
-                result = await device(self.camera).service(action)(stream=stream,
-                    calibration_id=descriptor["calibration_id"], **{"pixels" if action == "unproject" else "points": batch.tolist()})
-                result = result["rays" if action == "unproject" else "pixels"]
-            else:
-                result = (rays(descriptor, *batch.T) if action == "unproject"
-                          else np.column_stack(project(descriptor, batch.T))).tolist()
+            result = await device(self.camera).service(action)(stream=stream,
+                calibration_id=descriptor["calibration_id"], **{"pixels" if action == "unproject" else "points": batch.tolist()})
+            result = result["rays" if action == "unproject" else "pixels"]
             if not isinstance(result, list) or len(result) != len(batch):
                 raise ValueError("geometry response cardinality differs from request")
             for value in result:

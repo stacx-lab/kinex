@@ -54,6 +54,19 @@ class Geometry(unittest.IsolatedAsyncioTestCase):
             geometry=await camera_geometry("camera")
         self.assertEqual(set(geometry.streams),{"color","depth"})
 
+    async def test_a_pinhole_profile_converts_without_a_node(self):
+        color={"width":640,"height":480,"projection":{"model":"pinhole","fx":500.,"fy":510.,"cx":320.,"cy":240.,"skew":0},
+               "distortion":{"model":"none"}}
+        self.enterContext(ambient(scope(None,operations=())))
+        with profiled({"color":color}):
+            geometry=await camera_geometry("camera")
+        pixels=np.array([[0,0],[320,240],[639,479]],dtype=float)
+        rays=await geometry.unproject(pixels)
+        np.testing.assert_allclose(rays[1],[0,0,1])
+        np.testing.assert_allclose(await geometry.project(rays*2),pixels)
+        with self.assertRaisesRegex(ValueError,"finite"):
+            await geometry.unproject([[float("nan"),0]])
+
     async def test_no_fallback_and_errors(self):
         with self.assertRaises(ValueError):
             rays(STREAM,0,0)

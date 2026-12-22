@@ -282,10 +282,14 @@ simulator may have one.
 
 Waits combine as asyncio's awaitables do. `asyncio.gather(left_goal, right_goal)`
 waits for both arms; tasks that each await their own goals in turn run two sequences
-side by side; `asyncio.wait(..., return_when=FIRST_COMPLETED)` over a goal and
-`world.wait(2)` takes whichever is first, after which the program cancels the wait
-that lost, or the world would run on for it. asyncio's own timeouts and `asyncio.sleep`
-count wall time, which a stepped world does not follow: wait on the world.
+side by side. asyncio's own timeouts and `asyncio.sleep` count wall time, which a stepped
+world does not follow: wait on the world. `asyncio.wait` takes whichever is first of
+several tasks; cancel the one that lost, or the world would run on for it:
+
+```python
+moved, late = asyncio.ensure_future(goal), asyncio.ensure_future(world.wait(2))
+await asyncio.wait({moved, late}, return_when=asyncio.FIRST_COMPLETED)
+```
 
 `async for now in world.rate(hz)` ticks immediately, then on absolute deadlines.
 A late tick runs once at the time reached. The next deadline is the first one
@@ -322,6 +326,8 @@ device, and while a tick's body runs. If the task running the body directly awai
 world time or a goal, it lets the world advance during that wait. When it resumes,
 the world rests again until the next such wait, the next tick or loop exit.
 A message or a reply never advances time.
+A wait that reaches the `wait` operation's `timeout_s` of wall time is ended and asked
+again from where the world is, and fails only if world time did not advance.
 
 `wait` is `custom_interfaces/srv/Wait`: `seconds` of world time, and a reply with
 `time_s` and `ended`, the ids of the goals that have ended since the world's previous
@@ -433,8 +439,8 @@ cannot move there without the agent deciding to. `free_axis` leaves rotation abo
 gripper's approach axis, and `position_only` ignores rotation.
 `lib.motion.cartesian(model, start, poses, period_s)` plans straight tool paths for
 approaching, retracting and lifting: local IK solves each waypoint from the previous one,
-a jump between waypoints raises `IKError` with reason `discontinuity`, and the plan is
-timed by the same limits as `lib.motion.trajectory`.
+a jump between waypoints raises `IKError` with reason `discontinuity`, and each straight
+segment is timed from rest to rest by the same limits as `lib.motion.trajectory`.
 
 The runtime of each ROS domain keeps the domain's tf2 history. Use
 `await lib.frames.lookup_transform(target, source, stamp=None, timeout_s=5)`,

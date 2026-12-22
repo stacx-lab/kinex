@@ -118,7 +118,7 @@ class Subscription:
         from rosidl_runtime_py.utilities import get_message
         self.scope, self.spec = scope, spec
         self.buffer = deque(maxlen=qos(spec, depth).depth)
-        self.event = asyncio.Event()
+        self.waiters = set()  # futures of the next message, one for each task waiting for it
         self.latest = None
         self.closed = False
         self.dropped = 0
@@ -127,8 +127,9 @@ class Subscription:
         self.inbox = deque(maxlen=self.buffer.maxlen)
         self.lock = threading.Lock()
         self.scheduled = False
-        self.handle = scope.bridge.node.create_subscription(
+        self.subscribe = lambda: scope.bridge.node.create_subscription(
             get_message(spec["type"]), spec["endpoint"], self._receive, qos(spec, depth))
+        self.handle, self.fresh = self.subscribe(), True  # fresh until its first message
 
     def _receive(self, message):
         with self.lock:
@@ -151,8 +152,12 @@ class Subscription:
             if len(self.buffer) == self.buffer.maxlen:
                 self.dropped += 1
             self.buffer.append(value)
-            self.latest = value
-        self.event.set()
+            self.latest, self.fresh = value, False
+        waiting = [waiter for waiter in self.waiters if not waiter.done()]
+        if waiting and self.buffer:
+            message = self.buffer.popleft()
+            for waiter in waiting:
+                waiter.set_result(message)
 
     def clear(self):
         with self.lock:
@@ -160,16 +165,30 @@ class Subscription:
         self.buffer.clear()
         self.latest = None
 
-    async def next(self, *, timeout_s=None):
-        async with asyncio.timeout(timeout_s):
-            while not self.buffer:
-                if self.closed:
-                    raise RuntimeError("subscription closed")
-                if self.scope.bridge.spin_error:
-                    raise self.scope.bridge.spin_error
-                self.event.clear()
-                await self.event.wait()
+    async def next(self, *, timeout_s=None, retained=False):
+        """The oldest unread message, or the next to come, which every task waiting for it gets. With retained, a
+        topic that keeps its last message is subscribed to again when none is unread: it sends that one."""
+        if self.buffer:
             return self.buffer.popleft()
+        if self.closed:
+            raise RuntimeError("subscription closed")
+        if self.scope.bridge.spin_error:
+            raise self.scope.bridge.spin_error
+        if retained and not self.fresh and self.latest is not None:
+            self.scope.bridge.node.destroy_subscription(self.handle)
+            self.handle, self.fresh = self.subscribe(), True
+        waiter = self.scope.loop.create_future()
+        self.waiters.add(waiter)
+        try:
+            async with asyncio.timeout(timeout_s):
+                return await waiter
+        finally:
+            self.waiters.discard(waiter)
+
+    def fail(self, error):
+        for waiter in self.waiters:
+            if not waiter.done():
+                waiter.set_exception(error)
 
     def close(self):
         with self.lock:
@@ -177,7 +196,7 @@ class Subscription:
                 return
             self.closed = True
         self.clear()
-        self.event.set()
+        self.fail(RuntimeError("subscription closed"))
         self.scope.bridge.node.destroy_subscription(self.handle)
         self.scope.subscriptions.remove(self)
 
@@ -419,7 +438,7 @@ class Scope:
         if self.closed:
             return
         for stream in self.subscriptions:
-            stream.event.set()
+            stream.fail(error)
         for future in tuple(self.pending):
             if not future.done():
                 future.set_exception(error)
@@ -518,12 +537,13 @@ class Scope:
 
     async def request(self, reference, *, timeout_s=None, **fields):
         """Call a service with its request's fields; the response, or for a Json operation its decoded object."""
+        from kinex.common.plain import plain
         spec = self.operation(reference, "service", "input")
         with self.world.hold():
             self._enroll(reference)
             if spec["type"] != JSON:
                 return await self._request(reference, spec, fields, timeout_s)
-            result = await self._request(reference, spec, {"request": json.dumps(fields, allow_nan=False)}, timeout_s)
+            result = await self._request(reference, spec, {"request": json.dumps(plain(fields), allow_nan=False)}, timeout_s)
             return json.loads(result.response)
 
     async def publish(self, reference, message):

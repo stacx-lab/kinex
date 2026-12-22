@@ -68,6 +68,12 @@ def save(message):
     return file.name
 
 
+def _open(camera, names, timeout_s):
+    """Subscriptions of a read's own to a camera's images, apart from any other task's, and the read's time limit."""
+    specs = [camera.scope.operation(f"{camera.name}.{name}", "topic") for name in names]
+    return [camera.scope.subscribe(spec, 1) for spec in specs], specs[0].get("timeout_s", 10) if timeout_s is None else timeout_s
+
+
 async def frame(camera, *, timeout_s=None, eye=None):
     """The next image of camera, a Device, and for an rgbd camera its depth from the same acquisition.
 
@@ -77,9 +83,7 @@ async def frame(camera, *, timeout_s=None, eye=None):
     defaults to the image operation's timeout_s.
     """
     names = [f"{eye}_image"] if eye else ["image"] + (["depth"] if f"{camera.name}.depth" in camera.scope.catalog else [])
-    # A stream of its own, opened here: it does not take a frame from one the program follows.
-    streams = [camera.topic(name, depth=1) for name in names]
-    limit = timeout_s if timeout_s is not None else streams[0].spec.get("timeout_s", 10)
+    streams, limit = _open(camera, names, timeout_s)
 
     def stamp(message):
         return message.header.stamp.sec, message.header.stamp.nanosec
@@ -101,8 +105,7 @@ async def stereo_frame(camera, *, timeout_s=None):
     Each image keeps its own stamp and optical frame. Reading a pair does not imply
     hardware synchronization, so compare the stamps when the task depends on it.
     """
-    streams = [camera.topic(f"{eye}_image", depth=1) for eye in ("left", "right")]
-    limit = timeout_s if timeout_s is not None else streams[0].spec.get("timeout_s", 10)
+    streams, limit = _open(camera, ("left_image", "right_image"), timeout_s)
     try:
         async with asyncio.timeout(limit):
             return tuple(await asyncio.gather(*(stream.next(timeout_s=limit) for stream in streams)))

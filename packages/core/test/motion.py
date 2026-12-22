@@ -254,6 +254,23 @@ class CartesianTests(unittest.TestCase):
         slow = cartesian(self.arm, self.start, self.goal, period_s=.01, fraction=.5)
         self.assertGreater(slow.duration_s, plan.duration_s)
 
+    def test_a_path_with_a_corner_keeps_the_acceleration_limit(self):
+        from kinex.lib.motion import cartesian
+        up = self.arm.fk(self.start)
+        up[2] += .08
+        across = list(up)
+        across[1] += .12
+        limit = planning_limits(self.arm.joints)[1].min()
+        for period in (.01, .002):
+            plan = cartesian(self.arm, self.start, [up, up, across], period_s=period)
+            step = plan.duration_s / len(plan.actions)
+            rows = [self.start, self.start, *plan.actions.tolist(), plan.actions[-1].tolist()]
+            pull = max(abs(a - 2 * b + c) / step ** 2 for p, q, r in zip(rows, rows[1:], rows[2:]) for a, b, c in zip(p, q, r))
+            self.assertLess(pull, 2 * limit)  # the joint path bends a little from waypoint to waypoint
+            self.assertLess(min(math.dist(self.arm.fk(list(q))[:3], up[:3]) for q in plan.actions), 1e-3)
+        still = cartesian(self.arm, self.start, self.arm.fk(self.start), period_s=.01)
+        self.assertEqual(len(still.actions), 1)
+
     def test_a_branch_change_or_an_unreachable_waypoint_stops_the_plan(self):
         from kinex.common.kinematics import IKError
         from kinex.lib.motion import cartesian
