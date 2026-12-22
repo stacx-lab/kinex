@@ -190,8 +190,15 @@ for(const mode of ['success','failure','cancel']) test(`a commanded device is st
  const approvals=[]
  const {runtime,directory}=await fixture(t,{host:{ask:async p=>approvals.push(p.permission)}})
  const dir=await protocolDevice(runtime,directory,'sensor',{loaded:true})
- const tail=mode==='failure'?"raise RuntimeError('task failed')":mode==='cancel'?'import time;time.sleep(10)':"from kinex import finish;finish({'ok':True})"
- const result=await exec(runtime,`from kinex import _rpc\n${enroll}\n${tail}`,mode==='cancel'?{signal:AbortSignal.timeout(500)}:{})
+ const marker=path.join(directory,'enrolled')
+ const cancel=new AbortController()
+ const tail=mode==='failure'?"raise RuntimeError('task failed')":mode==='cancel'?`open(${JSON.stringify(marker)},'w').close();import time;time.sleep(30)`:"from kinex import finish;finish({'ok':True})"
+ const running=exec(runtime,`from kinex import _rpc\n${enroll}\n${tail}`,{signal:cancel.signal})
+ if(mode==='cancel') {
+   while(!await access(marker).then(()=>true,()=>false)) await delay(20)
+   cancel.abort()
+ }
+ const result=await running
  assert.equal(!!result.isError,mode!=='success',result.output)
  assert.deepEqual(approvals,['python_tool'])
  assert.equal(await stops(dir),mode==='success'?0:1)
