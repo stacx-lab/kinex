@@ -23,8 +23,9 @@ declared command operation, wait on the world clock and verify measured arrival.
 Record the named attachment frame, without applying TCP offset.
 At each pose, `run.sample` the arm with `frame`, then the camera; a retake
 replaces the previous capture. Sequential captures are not claimed to be
-synchronized. Use at least 5 diverse poses; 10–15 are typical. Prefer rotations
-separated by roughly 20 degrees.
+synchronized. Use at least 5 poses; 10–15 are typical. Turn the camera about at least
+two axes, by roughly 20 degrees or more each: turning about one axis alone leaves the
+mount's translation along it unknown, and the solver refuses it.
 
 `lib.calibration.camera.observations` turns the run's captures into board views with
 the measured square size; keep its rejections and geometry calibration IDs in

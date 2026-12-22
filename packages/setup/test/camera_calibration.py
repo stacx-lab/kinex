@@ -221,5 +221,54 @@ class Stereo(Workspace):
         self.assertEqual(camera.eye_to_eye(eyes, views["to_hand"], nominal_baseline_m=.08)["quality"], "failed")
 
 
+class HandEye(unittest.TestCase):
+    """The mono and stereo solvers over noisy views of a known mount."""
+
+    def views(self, turns):
+        from kinex.common.geometry import mat_to_quat
+        from scipy.spatial.transform import Rotation
+        rng = np.random.default_rng(0)
+
+        def matrix(rotation, translation):
+            result = np.eye(4)
+            result[:3, :3], result[:3, 3] = rotation.as_matrix(), translation
+            return result
+        mount = matrix(Rotation.from_euler("xyz", [10, -20, 30], degrees=True), [.03, -.06, .05])
+        board = matrix(Rotation.identity(), [.5, 0, 0])
+        other = matrix(Rotation.identity(), [-.06, 0, 0])
+        corners = np.array([[x * .03, y * .03, 0] for x in range(5) for y in range(4)])
+        views = []
+        for yaw, tilt in turns:
+            link = matrix(Rotation.from_euler("zyx", [yaw, tilt, 180], degrees=True), [.5, 0, .4] + rng.normal(0, .04, 3))
+            seen = np.linalg.inv(link @ mount) @ board
+            noise = matrix(Rotation.from_rotvec(rng.normal(0, .002, 3)), rng.normal(0, .0005, 3))
+            row = {"frame_pose": [*link[:3, 3], *mat_to_quat(link[:3, :3].tolist())]}
+            noisy = noise @ seen
+            row["rvec"], row["tvec"] = Rotation.from_matrix(noisy[:3, :3]).as_rotvec().tolist(), noisy[:3, 3].tolist()
+            for eye, pose in (("left", seen), ("right", other @ seen)):
+                points = corners @ pose[:3, :3].T + pose[:3, 3]
+                rays = points / points[:, 2:]
+                rays[:, :2] += rng.normal(0, .0003, (len(rays), 2))
+                row[eye] = {"object_points": corners.tolist(), "rays": rays.tolist()}
+            views.append(row)
+        return views
+
+    def solve(self, turns):
+        from kinex.lib.calibration import _hand_eye
+        views = self.views(turns)
+        return [lambda: _hand_eye.tsai(views, "eye_in_hand"), lambda: _hand_eye.stereo(views, "eye_in_hand", "left")]
+
+    def test_turning_about_one_axis_is_refused(self):
+        for solve in self.solve([(yaw, 0) for yaw in (-40, 0, 40, -20, 20, -30, 30)]):
+            with self.assertRaisesRegex(calibration.CalibrationError, "nearly one axis"):
+                solve()
+
+    def test_a_ring_of_close_views_solves_in_any_order(self):
+        ring = [(25 * np.cos(a), 25 * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 12, endpoint=False)]
+        for turns in (ring, ring[::2] + ring[1::2]):
+            for solve in self.solve(turns):
+                np.testing.assert_allclose(solve()["translation_m"], [.03, -.06, .05], atol=.004)
+
+
 if __name__ == "__main__":
     unittest.main()

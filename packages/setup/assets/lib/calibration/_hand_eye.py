@@ -1,4 +1,6 @@
 """Hand-eye calibration (Tsai-Lenz, NumPy only) and the joint stereo solve over board views."""
+import itertools
+
 import numpy as np
 
 from kinex.common.geometry import mat_to_quat, quat_to_mat
@@ -17,11 +19,14 @@ def _rodrigues(v):
     return np.eye(3) + np.sin(theta) * K + (1 - np.cos(theta)) * (K @ K)
 
 
-def _log(R):
-    theta = np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))
-    if theta < 1e-12:
-        return np.zeros(3)
-    return theta / (2 * np.sin(theta)) * np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
+def _axis(R):
+    """2 sin(angle / 2) along the rotation's axis."""
+    q = np.array(mat_to_quat(R))
+    return 2 * np.copysign(1, q[3]) * q[:3]
+
+
+def _angle(R):
+    return float(np.degrees(2 * np.arcsin(min(1., np.linalg.norm(_axis(R)) / 2))))
 
 
 def _matrix(R, t):
@@ -36,6 +41,22 @@ def _link(pose, mode):
     return np.linalg.inv(T) if mode == "eye_to_hand" else T
 
 
+def _motions(links, boards):
+    """The relative motions A X = X B between all pairs of views, refused unless they determine X."""
+    pairs = [(np.linalg.inv(links[j]) @ links[i], boards[j] @ np.linalg.inv(boards[i]))
+             for i, j in itertools.combinations(range(len(links)), 2)]
+    spread = max(_angle(a[:3, :3]) for a, _ in pairs)
+    if spread < 15:
+        raise CalibrationError(f"insufficient rotation diversity (max relative rotation {spread:.1f} deg; need > 15, ideally > 20)")
+    # The mount's translation along a direction shows only in how far the rotations move that direction. Below a tenth
+    # of a unit, as when the arm turned about one axis, ordinary noise moves it by centimetres while the residual stays small.
+    seen = np.linalg.svd(np.vstack([a[:3, :3] - np.eye(3) for a, _ in pairs]), compute_uv=False)[-1] / np.sqrt(len(pairs))
+    if seen < .1:
+        raise CalibrationError(f"the views turn about nearly one axis ({seen:.3f}; need >= 0.1), which leaves the mount's "
+                               "translation along it unknown: add views tilted 20 deg or more about another axis")
+    return [(a, b) for a, b in pairs if _angle(a[:3, :3]) < 170]  # near a half turn the axis has no sure sign
+
+
 def tsai(views, mode, min_pairs=5):
     """The camera in the link (eye_in_hand) or in the arm base (eye_to_hand) from
     [{frame_pose, rvec, tvec}] views of a board fixed in the other frame."""
@@ -43,28 +64,19 @@ def tsai(views, mode, min_pairs=5):
         raise CalibrationError(f"only {len(views)} pose pairs (need >= {min_pairs})")
     links = [_link(view["frame_pose"], mode) for view in views]
     boards = [_matrix(_rodrigues(view["rvec"]), view["tvec"]) for view in views]
-    # Relative motions A_ij X = X B_ij between consecutive views.
-    A = [np.linalg.inv(links[i + 1]) @ links[i] for i in range(len(views) - 1)]
-    B = [boards[i + 1] @ np.linalg.inv(boards[i]) for i in range(len(views) - 1)]
-    spread = max(float(np.degrees(np.linalg.norm(_log(a[:3, :3])))) for a in A)
-    if spread < 15:
-        raise CalibrationError(f"insufficient rotation diversity (max relative rotation {spread:.1f} deg; need > 15, ideally > 20)")
-
-    def axis(R):
-        p = _log(R)
-        norm = np.linalg.norm(p)
-        return 2 * np.sin(norm / 2) * p / norm if norm > 1e-12 else np.zeros(3)
-    rows = [(_skew(axis(a[:3, :3]) + axis(b[:3, :3])), axis(b[:3, :3]) - axis(a[:3, :3])) for a, b in zip(A, B)]
+    motions = _motions(links, boards)
+    axes = [(_axis(a[:3, :3]), _axis(b[:3, :3])) for a, b in motions]
+    rows = [(_skew(a + b), b - a) for a, b in axes]
     P_prime, *_ = np.linalg.lstsq(np.vstack([row for row, _ in rows]), np.concatenate([rhs for _, rhs in rows]), rcond=None)
     P = 2 * P_prime / np.sqrt(1 + P_prime @ P_prime)
     n2 = P @ P
     R = (1 - n2 / 2) * np.eye(3) + .5 * (np.outer(P, P) + np.sqrt(max(0., 4 - n2)) * _skew(P))
-    t, *_ = np.linalg.lstsq(np.vstack([a[:3, :3] - np.eye(3) for a in A]), np.concatenate([R @ b[:3, 3] - a[:3, 3] for a, b in zip(A, B)]), rcond=None)
+    t, *_ = np.linalg.lstsq(np.vstack([a[:3, :3] - np.eye(3) for a, _ in motions]), np.concatenate([R @ b[:3, 3] - a[:3, 3] for a, b in motions]), rcond=None)
     X = _matrix(R, t)
     # The board in the fixed frame should be the same in every view.
     fixed = [link @ X @ board for link, board in zip(links, boards)]
     translations = np.array([T[:3, 3] for T in fixed])
-    angles = [float(np.degrees(np.linalg.norm(_log(fixed[0][:3, :3].T @ T[:3, :3])))) for T in fixed[1:]]
+    angles = [_angle(fixed[0][:3, :3].T @ T[:3, :3]) for T in fixed[1:]]
     return {"translation_m": t.tolist(), "rotation_xyzw": mat_to_quat(R.tolist()), "method": "Tsai",
             "residual_rot_deg": round(float(np.mean(angles)) if angles else 0., 3),
             "residual_trans_mm": round(float(np.mean(np.linalg.norm(translations - translations.mean(axis=0), axis=1)) * 1000), 2),
@@ -125,11 +137,8 @@ def stereo(views, mode, reference, between=None, min_pairs=5):
     other = fixed if fixed is not None else mean([ref @ np.linalg.inv(o) for ref, o in zip(boards[reference], boards[partner])])
     if robot:
         # Initialize AX=XB from rotation axes, then the board in the fixed frame.
-        motions = [(np.linalg.inv(links[i + 1]) @ links[i], boards[reference][i + 1] @ np.linalg.inv(boards[reference][i])) for i in range(len(seen) - 1)]
-        axes = np.array([Rotation.from_matrix(a[:3, :3]).as_rotvec() for a, _ in motions])
-        if np.degrees(np.linalg.norm(axes, axis=1).max()) < 15:
-            raise CalibrationError("insufficient rotation diversity (need a relative rotation > 15 deg, ideally > 20)")
-        rotation, _ = Rotation.align_vectors(axes, [Rotation.from_matrix(b[:3, :3]).as_rotvec() for _, b in motions])
+        motions = _motions(links, boards[reference])
+        rotation, _ = Rotation.align_vectors(*zip(*((_axis(a[:3, :3]), _axis(b[:3, :3])) for a, b in motions)))
         translation, *_ = np.linalg.lstsq(np.vstack([a[:3, :3] - np.eye(3) for a, _ in motions]),
                                           np.concatenate([rotation.as_matrix() @ b[:3, 3] - a[:3, 3] for a, b in motions]), rcond=None)
         mount = T(rotation, translation)
