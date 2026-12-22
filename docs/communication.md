@@ -378,8 +378,9 @@ is opt-in. This API is not a sandbox for arbitrary Python.
 Before its first command to a device, a publish, a service request or a goal, a
 program reports the device to the host. Successful completion leaves motion
 running; before its scope is released, it waits for reliable subscribers to acknowledge
-its commands and for devices to accept its goals, and a command unacknowledged or a goal
-rejected or unanswered then fails it. Failure, cancellation or
+its topic commands, and an unacknowledged one fails it. `finish` returns its result
+whatever state the program's goals are in: await a goal first to know how it ended.
+Failure, cancellation or
 timeout stops every device the program commanded, from its scope and again from the
 host once the program has ended; a wait abandoned inside a scope stops its world.
 Releasing a scope ends the program's subscriptions and the processes it left running,

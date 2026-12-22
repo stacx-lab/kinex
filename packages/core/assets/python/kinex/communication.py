@@ -193,14 +193,13 @@ class Goal:
         self.scope, self.reference, self.type = scope, reference, spec["type"]
         self.json = self.type == JSON_ACTION
         self.feedback = self.result = self.handle = None
-        self.status, self.timeout_s = "sending", spec.get("timeout_s", 10)
+        self.status = "sending"
         client = scope.open().bridge.actions.get(reference)
         if client is None or not client.server_is_ready():
             raise RPCError(f"{reference} has no action server: its device no longer serves it", code="operation_unavailable", details={"operation": reference})
         scope._enroll(reference)
-        self.answer = client.send_goal_async(goal, feedback_callback=self._feedback)
-        scope.unanswered.add(self)
-        self.accepted = asyncio.ensure_future(self._accept())
+        answer = client.send_goal_async(goal, feedback_callback=self._feedback)
+        self.accepted = asyncio.ensure_future(self._accept(answer, spec.get("timeout_s", 10)))
         self.task = asyncio.ensure_future(self._finish())
         for task in (self.accepted, self.task):  # a failure nobody awaits is the goal's status, not a warning
             task.add_done_callback(lambda done: done.cancelled() or done.exception())
@@ -211,14 +210,9 @@ class Goal:
         return RPCError(f"{self.reference} {text}" + (f": {reason}" if reason else ""), code=f"goal_{self.status}", details={
             "operation": self.reference, "type": self.type, **({} if self.result is None else {"result": plain(self.result)})})
 
-    async def _accept(self):
-        """The device's answer to the goal, which is on its way whether or not the program waits."""
+    async def _accept(self, answer, timeout_s):
         with self.scope.world.hold():
-            try:
-                self.handle = await self.scope._future(self.answer, self.timeout_s, withdraw=False)
-            except TimeoutError:
-                raise self._failure(f"was not answered in {self.timeout_s:g} s") from None
-        self.scope.unanswered.discard(self)
+            self.handle = await self.scope._future(answer, timeout_s, withdraw=False)
         self.status = "executing" if self.handle.accepted else "rejected"
         if not self.handle.accepted:
             raise self._failure("rejected the goal")
@@ -362,7 +356,7 @@ class Scope:
         self.given, self.owned, self.cold = bridge, None, (catalog or {}, domain_id)
         self.enroll = enroll  # reports a device to the host before its first command, and returns once it has it
         self.subscriptions, self.topics, self.unacknowledged = [], {}, set()
-        self.enrolled, self.pending, self.unanswered = set(), set(), set()
+        self.enrolled, self.pending = set(), set()
         self.clock_scheduled = self.opened = self.closed = False
         self.world = World(self)
 
@@ -564,11 +558,6 @@ class Scope:
         if lost:
             raise TimeoutError(f"commands were not acknowledged: {', '.join(lost)}")
 
-    async def _answered(self):
-        """Wait until the devices have accepted the goals sent. A program's loop may have ended before they answered."""
-        for goal in tuple(self.unanswered):
-            await (goal.accepted if goal.accepted.get_loop() is self.loop else goal._accept())
-
     async def _stop(self, devices):
         """Call each device's declared stop service once; devices without one are skipped."""
         failures = []
@@ -584,7 +573,7 @@ class Scope:
             raise ExceptionGroup("device stop failed", failures)
 
     async def close(self, error=None):
-        """Release the scope: success waits for its commands to arrive, failure stops every commanded device."""
+        """Release the scope: success flushes topic commands, failure stops every commanded device."""
         if self.closed or self.given is None:
             return
         # exec closes its scope after the program's own loop has ended.
@@ -596,9 +585,8 @@ class Scope:
             if failure is None:
                 try:
                     await self._flush()
-                    await self._answered()
-                except Exception as undelivered:
-                    failure = undelivered
+                except Exception as unsent:
+                    failure = unsent
             # Failure stops every device this scope commanded; success leaves motion running.
             if failure is not None:
                 try:

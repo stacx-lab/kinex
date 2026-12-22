@@ -284,65 +284,38 @@ class ProgramLoop(unittest.TestCase):
 
 
 class Goals(unittest.TestCase):
-    """Calling an action sends its goal; the device's answer and its end come after."""
+    """Calling an action sends its goal, and finishing leaves it to its device."""
 
-    def run_program(self, program, answers=True):
-        """Run a program as exec does, its loop ended before its scope closes: what it sent, enrolled and stopped."""
+    def run_program(self, ready):
+        """Send a goal and finish, as exec does with the program's loop ended before its scope closes."""
         from concurrent.futures import Future
-        log, late = [], []
+        log = []
+        client = NS(server_is_ready=lambda: ready, send_goal_async=lambda goal, feedback_callback: log.append("sent") or Future())
+        io = scope({"arm.move": {"transport": "action", "direction": "input", "type": "x/action/Move"}}, actions={"arm.move": client})
+        io.enroll, io._stop = lambda device: log.append(f"enrolled {device}"), AsyncMock()
 
-        def send_goal_async(goal, feedback_callback):
-            log.append("sent")
-            answer = Future()
-            late.append(lambda: answer.set_result(NS(accepted=answers, get_result_async=Future)))
-            return answer
+        async def program():
+            io.act("arm.move", x=1)
+            log.append("returned")
+            raise SystemExit(0)
 
-        io = scope({"arm.move": {"transport": "action", "direction": "input", "type": "x/action/Move", "timeout_s": .2}},
-                   actions={"arm.move": NS(server_is_ready=lambda: True, send_goal_async=send_goal_async)})
-        io.enroll = lambda device: log.append(f"enrolled {device}")
-
-        async def stop(devices):
-            log.append(f"stopped {devices}")
-
-        async def close():
-            if answers is not None:
-                asyncio.get_running_loop().call_later(.02, lambda: [answer() for answer in late])
-            await io.close()
-
-        io._stop = stop
         utilities = ModuleType("rosidl_runtime_py.utilities")
         utilities.get_action = lambda type: NS(Goal=dict)
         with patch.dict(sys.modules, {"rosidl_runtime_py": ModuleType("rosidl_runtime_py"), "rosidl_runtime_py.utilities": utilities}), \
                 patch("kinex.communication.message_value", lambda cls, fields: fields):
-            with self.assertRaises(SystemExit):
-                asyncio.run(program(io, log))
             try:
-                asyncio.run(close())
-            except Exception as error:
-                log.append(str(error))
+                asyncio.run(program())
+            except SystemExit as finished:
+                asyncio.run(io.close(finished))
+        io._stop.assert_not_called()
         return log
 
-    async def finish_at_once(self, io, log):
-        io.act("arm.move", x=1)
-        log.append("returned")
-        raise SystemExit(0)
-
-    def test_a_goal_leaves_in_its_call_and_finish_waits_for_the_answer(self):
-        self.assertEqual(self.run_program(self.finish_at_once), ["enrolled arm", "sent", "returned"])
-
-    def test_a_goal_refused_or_unanswered_after_finish_fails_the_program(self):
-        for answers, why in ((False, "arm.move rejected the goal"), (None, "arm.move was not answered in 0.2 s")):
-            with self.subTest(why):
-                self.assertEqual(self.run_program(self.finish_at_once, answers),
-                                 ["enrolled arm", "sent", "returned", "stopped ['arm']", why])
+    def test_a_goal_leaves_in_its_call_and_finish_does_not_wait_for_its_answer(self):
+        self.assertEqual(self.run_program(ready=True), ["enrolled arm", "sent", "returned"])
 
     def test_a_goal_without_a_server_raises_in_its_call(self):
-        async def program(io, log):
-            io.bridge.actions.clear()
-            with self.assertRaisesRegex(RPCError, "no action server"):
-                io.act("arm.move", x=1)
-            raise SystemExit(0)
-        self.assertEqual(self.run_program(program), [])
+        with self.assertRaisesRegex(RPCError, "no action server"):
+            self.run_program(ready=False)
 
 
 class StubWorld:
