@@ -81,6 +81,21 @@ test('reject cycles, missing dependencies, wrong task targets and stale revision
   assert.deepEqual((await setup.plan.inspect()).next, [])
 })
 
+test('next follows plan order and prerequisites even when receipt notes look like blockers', async t => {
+  const { setup, directory, save, evidence, done } = await fixture(t)
+  const file = await evidence()
+  await save([node('child', { dependsOn: ['parent'] }), node('other'), node('parent')], ['other', 'child'])
+  await done('parent', await evidence('parent.txt'))
+  for (const [id, status, note] of [['child', 'partial', 'missing photos'], ['other', 'failed', 'requires review']])
+    await setup.plan.record(id, { status, note, evidence: [file] }, (await setup.plan.inspect()).revision)
+  const view = await setup.plan.inspect()
+  assert.deepEqual(view.next, ['child', 'other'])
+  assert.deepEqual(view.nodes.map(n => n.id), ['child', 'other', 'parent'])
+  assert.deepEqual(view.nodes[0].reasons, ['missing photos'])
+  await rm(path.join(directory, '.kinex/evidence/parent.txt'))
+  assert.deepEqual((await setup.plan.inspect()).next, ['other', 'parent'])
+})
+
 test('inspection ignores content changes but missing facts and dependencies still invalidate affected branches', async t => {
   const { directory, runtime, setup, save, evidence, done } = await fixture(t)
   await runtime.profiles.writeDevice({ description: '',
@@ -143,6 +158,7 @@ test('inspection checks file presence and explicit profile values without compar
   await rm(path.join(directory, '.kinex', input))
   const view = await setup.plan.inspect()
   assert.equal(view.nodes[0].status, 'stale')
+  assert.deepEqual(view.next, [])
   assert.deepEqual(view.missing, [fileFact(input)])
   assert.equal(view.taskSatisfied, false)
 })

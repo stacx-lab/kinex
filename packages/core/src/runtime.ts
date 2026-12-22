@@ -122,7 +122,7 @@ export function createKinexRuntime(options: RuntimeOptions) {
       load: (name: string) => operation(() => loadSkill(directory, name)),
     },
     devices: {
-      operations: () => operation(async () => (await ProfileStore.listDevices(directory)).map(device => ({
+      operations: () => operation(async () => (await ProfileStore.listDevices(directory, "describe")).map(device => ({
         name: device.name, loaded: device.loaded, operations: device.operations,
       }))),
       warmLoaded: () => run(() => state.warm ??= operation(async () => {

@@ -169,6 +169,38 @@ WORLD = {"world.now": {**SERVICE, "type": "custom_interfaces/srv/Now", "endpoint
          "world.stop": {**SERVICE, "type": "std_srvs/srv/Trigger", "endpoint": "/world/stop"}}
 
 
+class DeviceRouting(unittest.IsolatedAsyncioTestCase):
+    async def test_dotted_device_names_stay_whole_for_commands_stop_and_world_time(self):
+        io = scope({"arm.left.move": {**SERVICE, "type": "std_srvs/srv/Trigger"},
+                    "arm.stop": WORLD["world.stop"], "arm.left.stop": WORLD["world.stop"],
+                    "sim.one.now": WORLD["world.now"]})
+        io.enroll = Mock()
+        io._request = AsyncMock()
+        with self.assertRaises(asyncio.CancelledError):
+            async with io:
+                await io.device("arm.left").service("move")()
+                raise asyncio.CancelledError()
+        io.enroll.assert_called_once_with("arm.left")
+        self.assertEqual([call.args[0] for call in io._request.await_args_list], ["arm.left.move", "arm.left.stop"])
+        self.assertEqual(io.world._operation("now")[0], "sim.one.now")
+
+    def test_unload_destroys_only_the_named_devices_clients(self):
+        from kinex.communication import Bridge
+        from kinex.host.runtime import Runtime
+        for first, second in (("arm", "arm.left"), ("arm.left", "arm")):
+            runtime = Runtime({})
+            bridge = runtime.bridge = Bridge.__new__(Bridge)
+            bridge.node, bridge.tf = Mock(), Mock()
+            for name in ("publishers", "clients", "actions"):
+                setattr(bridge, name, {f"{first}.move": Mock(), f"{second}.move": Mock()})
+            runtime.catalog.update(bridge.clients)
+            runtime.unload(first)
+            for table in (runtime.catalog, bridge.publishers, bridge.clients, bridge.actions):
+                self.assertEqual(list(table), [f"{second}.move"])
+            runtime.unload(second)
+            self.assertFalse(runtime.catalog)
+
+
 class Errors(unittest.IsolatedAsyncioTestCase):
     async def test_service_rejection_retains_response_without_replaying_or_stopping(self):
         from kinex.errors import OperationError
@@ -274,6 +306,15 @@ class Errors(unittest.IsolatedAsyncioTestCase):
 class ProgramLoop(unittest.TestCase):
     """exec releases its scope after the program's own event loop has ended."""
 
+    def test_goal_completed_on_the_program_loop_can_be_closed_on_a_fresh_loop(self):
+        async def program():
+            stub = StubWorld()
+            await stub.io.act("arm.move", 1.)
+            return stub.io
+
+        io = asyncio.run(program())
+        asyncio.run(io.close())
+
     def test_naming_a_device_binds_no_loop_and_starts_no_ros(self):
         """A program may name its devices before its loop runs; ROS starts with what it awaits."""
         from kinex.communication import Scope
@@ -373,6 +414,40 @@ class StubWorld:
 
 
 class WorldTime(unittest.IsolatedAsyncioTestCase):
+    async def test_scope_close_releases_waiters_without_cancelling_a_shared_goal(self):
+        stub = StubWorld()
+        io, goal = stub.io, stub.io.act("arm.move")
+        admitted, stopped = asyncio.Event(), asyncio.Event()
+
+        async def request(reference, spec, fields, timeout_s=None):
+            if reference == "world.wait":
+                admitted.set()
+                await stopped.wait()
+            if reference == "world.stop":
+                stopped.set()
+            return NS(time_s=0., ended=[])
+
+        async def watch():
+            await goal
+
+        io._request = request
+        before = asyncio.all_tasks()
+        first, second = asyncio.create_task(watch()), asyncio.create_task(watch())
+        deadline = asyncio.create_task(io.world.wait(30))
+        async with asyncio.timeout(2):
+            await admitted.wait()
+            first.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            self.assertFalse(second.done())
+            await io.close()
+            self.assertTrue(stopped.is_set())
+            await asyncio.wait({second, deadline})
+        self.assertTrue(second.cancelled() and deadline.cancelled())
+        self.assertFalse(goal.task.done())
+        self.assertIsNone(io.world.driver)
+        self.assertFalse(asyncio.all_tasks() - before)
+
     async def test_wait_timeout_resumes_only_its_own_cancellation_with_progress(self):
         """A refusal may already be on its way when the driver calls stop."""
         from kinex.errors import OperationError

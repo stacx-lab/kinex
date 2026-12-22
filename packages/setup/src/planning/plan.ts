@@ -95,15 +95,13 @@ async function inspectValidPlan(cwd: string) {
   if (!plan) return { revision: 0, task: null, taskSatisfied: null, nodes: [], next: [],
     procedures: catalog, message: "No setup plan. Existing operations remain available; use /onboarding to prepare only what the task needs." }
   const active = closure(plan, plan.task?.targets ?? [])
-  const states = new Map<string, NodeStatus>()
-  const views = new Map<string, { status: NodeStatus; reasons: string[] }>()
+  const views = new Map<string, { status: NodeStatus; reasons: string[]; runnable: boolean }>()
   for (const node of ordered(plan)) {
-    const deps = node.dependsOn.filter(id => states.get(id) !== "done")
+    const deps = node.dependsOn.filter(id => views.get(id)?.status !== "done")
     let facts: Fact[]
     try { facts = await requirements(cwd, node, catalog) } catch (error) {
       if (!(error instanceof NamedError)) throw error
-      states.set(node.id, "needs-input")
-      views.set(node.id, { status: "needs-input", reasons: [error.message] })
+      views.set(node.id, { status: "needs-input", reasons: [error.message], runnable: false })
       continue
     }
     const inputs = await missingFacts(cwd, facts)
@@ -111,23 +109,28 @@ async function inspectValidPlan(cwd: string) {
     const missing = receipt?.status === "done" ? await missingFacts(cwd, [
       ...node.outputs, ...receipt.evidence.map(path => ({ kind: "file" as const, path })),
     ]) : []
-    const stale = receipt?.status === "done" && (inputs.length > 0 || missing.length > 0 || deps.length > 0)
+    const blocked = deps.length > 0 || inputs.length > 0
+    const stale = receipt?.status === "done" && (blocked || missing.length > 0)
     const status: NodeStatus = stale ? "stale" : deps.length ? "blocked" : inputs.length ? "needs-input" :
       receipt?.status ?? "ready"
-    states.set(node.id, status)
-    views.set(node.id, { status, reasons: [
+    const runnable = !blocked && status !== "done" && status !== "needs-input"
+    views.set(node.id, { status, runnable, reasons: [
       ...deps.map(id => `requires ${id}`), ...inputs.map(fact => `missing ${JSON.stringify(fact)}`),
       ...(stale ? ["Required facts, outputs, evidence or completed dependencies are missing; reassess the affected facts"] : []),
       ...(receipt?.note ? [receipt.note] : []),
     ] })
   }
-  const nodes = plan.nodes.map(node => ({ ...node, ...views.get(node.id)!,
-    relevance: active.has(node.id) ? "required-now" : node.optional ? "optional" : "deferred" }))
+  const next: string[] = []
+  const nodes = plan.nodes.map(node => {
+    const { runnable, ...view } = views.get(node.id)!
+    const required = active.has(node.id)
+    if (required && runnable) next.push(node.id)
+    return { ...node, ...view, relevance: required ? "required-now" : node.optional ? "optional" : "deferred" }
+  })
   const missing = plan.task ? await missingFacts(cwd, plan.task.facts) : []
   return { revision: plan.revision, task: plan.task, taskSatisfied: plan.task ?
-    [...active].every(id => states.get(id) === "done") && !missing.length : null,
-  missing, nodes, next: nodes.filter(node => active.has(node.id) && ["ready", "partial", "failed", "stale"].includes(node.status) &&
-    !node.reasons.some(reason => reason.startsWith("requires ") || reason.startsWith("missing "))).map(node => node.id), procedures: catalog }
+    [...active].every(id => views.get(id)?.status === "done") && !missing.length : null,
+  missing, nodes, next, procedures: catalog }
 }
 export async function inspectPlan(cwd: string) {
   try { return await inspectValidPlan(cwd) } catch (error) {

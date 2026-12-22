@@ -34,7 +34,6 @@ export interface Program {
 interface Runtime extends Host {
   devices: Map<string, string>
   program?: Program
-  clock?: unknown
   executable: string
 }
 interface DeviceHost extends Host { device: Device }
@@ -139,8 +138,9 @@ export function hostedDevices() {
 async function readyDevices(cwd: string, devices: Device[]) {
   const ready: Array<{ device: Device; definition: string }> = []
   for (const device of devices) {
-    const host = device.loaded && device.runtime ? hosts().get(await ProfileStore.deviceDir(cwd, device.name)) : undefined
-    if (host && await rosReady(cwd, device)) ready.push({ device, definition: host.definition })
+    if (!device.loaded || !device.runtime) continue
+    const host = await readyHost(cwd, device)
+    if (host) ready.push({ device, definition: host.definition })
   }
   return ready
 }
@@ -165,7 +165,7 @@ async function runtimeLane(cwd: string) {
 async function runtime(cwd: string, signal?: AbortSignal, only?: number, start = true) {
   const lane = await runtimeLane(cwd)
   return serialize(transitions(), lane, async () => {
-    const devices = await ProfileStore.listDevices(cwd)
+    const devices = await ProfileStore.listDevices(cwd, "describe")
     const up = await readyDevices(cwd, devices)
     const domain = only ?? sharedDomain(up)
     const key = `${lane}:${domain}`
@@ -183,7 +183,7 @@ async function runtime(cwd: string, signal?: AbortSignal, only?: number, start =
       signal?.throwIfAborted()
       const proc = spawnProcess([...launch.command, "-u", "-m", "kinex.host.runtime"], { cwd, env: launch.env, group: true })
       const created: Runtime = { ...serveProcess(proc, text => created.program?.output?.(text)), definition: fingerprint, ready: true,
-        pending: new Map(), devices: new Map(), clock, executable: launch.executable }
+        pending: new Map(), devices: new Map(), executable: launch.executable }
       host = created
       // A program may leave children holding output pipes open after its runtime exits.
       void proc.exit.then(() => proc.kill("SIGKILL")).catch(() => {})
@@ -265,10 +265,14 @@ export async function rosExec(cwd: string, program: Message, serve: Program, sig
   return run
 }
 
-export async function rosReady(cwd: string, device: Device) {
+async function readyHost(cwd: string, device: Device) {
   const directory = await ProfileStore.deviceDir(cwd, device.name)
   const host = hosts().get(directory)
-  return !!host?.ready && host.proc.exitCode === null && host.definition === await definition(directory, device)
+  if (host?.ready && host.proc.exitCode === null && host.definition === await definition(directory, device)) return host
+}
+
+export async function rosReady(cwd: string, device: Device) {
+  return !!await readyHost(cwd, device)
 }
 
 export async function rosDispatch(cwd: string, device: Device, action: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DeviceReading> {
@@ -309,7 +313,7 @@ async function dispatch(cwd: string, device: Device, action: string, args: Recor
       hosts().set(directory, host)
       void receive(host)
     }
-    const clock = worldClock(await ProfileStore.listDevices(cwd), domain)
+    const clock = worldClock(await ProfileStore.listDevices(cwd, "describe"), domain)
     try {
       if (host.proc.pid === undefined) await host.proc.exited // Rejects with why it did not start.
       await request(host, "load", { profile: { ...device, operations: resolvedOperations(device) }, clock }, signal, (device.runtime?.ready_timeout_s ?? 30) * 1000)
@@ -335,7 +339,7 @@ async function dispatch(cwd: string, device: Device, action: string, args: Recor
 }
 
 export async function rosCatalog(cwd: string) {
-  const devices = await ProfileStore.listDevices(cwd)
+  const devices = await ProfileStore.listDevices(cwd, "describe")
   const ready = await readyDevices(cwd, devices)
   const domain_id = sharedDomain(ready)
   return { domain_id, clock: worldClock(devices, domain_id),

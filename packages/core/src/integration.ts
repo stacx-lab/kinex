@@ -43,7 +43,7 @@ export function coreContribution(runtime: KinexRuntime): KinexContribution {
     commands: roboticsCommands.map(command => ({
       ...command, interrupt: command.name === "stop",
       choices: ["load", "unload", "ping", "stop", "unregister"].includes(command.name)
-        ? async () => [...(await runtime.devices.list()).map(device => device.name), ...(["stop", "unregister"].includes(command.name) ? [] : ["all"])] : undefined,
+        ? async () => [...(await runtime.devices.operations()).map(device => device.name), ...(["stop", "unregister"].includes(command.name) ? [] : ["all"])] : undefined,
       execute: (args, context) => executeRoboticsCommand(runtime, command.name, args, context),
     })),
     async context() {

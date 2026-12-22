@@ -41,7 +41,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     const status = async (ctx: ExtensionContext) => {
       if (!active) return
       const generation = ++statusGeneration
-      const list = await runtime.devices.list()
+      const list = await runtime.devices.operations()
       if (generation !== statusGeneration) return
       ui(ctx)?.setStatus("kinex", `Kinex · ${list.filter(device => device.loaded).length}/${list.length} devices · ${owner.interaction.mode}`)
     }
