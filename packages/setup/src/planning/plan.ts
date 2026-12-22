@@ -3,7 +3,8 @@ import { NamedError } from "@kinex/core/util/error"
 import { serialize } from "@kinex/core/util/serialize"
 import { z } from "zod"
 import { Plan, StoredPlan, Outcome, Task, Fact, ID, Pointer, type PlanNode } from "./schema.ts"
-import { atomicJSON, fail, inspectFacts, location, missingFacts, optionalText } from "./facts.ts"
+import { writeJson } from "@kinex/core/util/filesystem"
+import { fail, inspectFacts, location, missingFacts, optionalText } from "./facts.ts"
 import { procedures, requirements } from "./procedures.ts"
 
 const writes = new Map<string, Promise<void>>()
@@ -70,7 +71,7 @@ export async function savePlan(cwd: string, input: Plan, revision: number) {
     const receipts = Object.fromEntries(Object.entries(previous?.receipts ?? {}).filter(([id]) => plan.nodes.some(node => node.id === id)))
     const saved = { ...plan, receipts, revision: revision + 1 }
     currentSignal()?.throwIfAborted()
-    await atomicJSON(file, saved)
+    await writeJson(file, saved)
     return saved
   })
 }
@@ -83,7 +84,7 @@ export async function selectTask(cwd: string, task: typeof Task._output | null, 
     // Switching objectives must not demand repair of an unrelated procedure.
     ordered(saved)
     currentSignal()?.throwIfAborted()
-    await atomicJSON(file, saved)
+    await writeJson(file, saved)
     return saved
   })
 }
@@ -168,7 +169,7 @@ export async function recordOutcome(cwd: string, id: string, input: Outcome, rev
     }
     const receipt = { ...outcome, at: new Date().toISOString() }
     currentSignal()?.throwIfAborted()
-    await atomicJSON(file, { ...plan, revision: revision + 1, receipts: { ...plan.receipts, [id]: receipt } })
+    await writeJson(file, { ...plan, revision: revision + 1, receipts: { ...plan.receipts, [id]: receipt } })
     return inspectPlan(cwd)
   })
 }

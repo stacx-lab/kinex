@@ -2,7 +2,7 @@ import { test, after } from 'node:test'
 import { useUv } from './fixtures/python.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, stat, copyFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,6 +12,7 @@ process.env.KINEX_CONFIG_DIR = path.join(home, 'config')
 after(() => rm(home, { recursive: true, force: true }))
 const { createKinexRuntime } = await import('../dist/index.js')
 const { pythonRuntime } = await import('../dist/python/environment.js')
+const { modelErrors } = await import('../dist/device/profile/urdf.js')
 const { rosReceipt } = await import('../dist/python/ros-environment.js')
 const python = execFileSync(process.env.PYTHON ?? 'python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim()
 
@@ -111,6 +112,26 @@ test('exec discovery is inert and default execution lazily prepares and reuses K
     assert.equal(JSON.parse(result.output).output.trim(), f.status.executable)
     assert.equal((await f.calls()).length, 1)
   }
+})
+
+test('reading a device with a URDF never prepares Kinex Python; loading it does, and a failure is not tried again', async t => {
+  const f = await fixture(t)
+  await f.configure({ fail: true })
+  const device = path.join(f.directory, '.kinex/devices/gripper')
+  await mkdir(device, { recursive: true })
+  await copyFile(new URL('../assets/builtin/device/templates/gripper/gripper.urdf', import.meta.url), path.join(device, 'gripper.urdf'))
+  await writeFile(path.join(device, 'profile.yaml'), JSON.stringify({ name: 'gripper', type: 'gripper', description: '', loaded: false,
+    model: { format: 'urdf', path: 'gripper.urdf', base_link: 'base_link' }, stop: '???', grip: '???', runtime: { nodes: [] },
+    operations: { stop: { description: '', transport: 'service', direction: 'input', endpoint: '/stop', type: 'std_srvs/srv/Trigger' } },
+    frames: { base: { parent: null, translation_m: null, rotation_xyzw: null } }, meta: { created_at: '', updated_at: '' } }))
+  const read = async () => modelErrors.get((await f.runtime.devices.list())[0])
+  assert.equal(await read(), 'Kinex Python is not prepared')
+  assert.deepEqual(await f.calls(), [])
+  await assert.rejects((await f.runtime.devices.load('gripper')).ready, /test synchronization failed/)
+  const attempts = (await f.calls()).length
+  assert.ok(attempts > 0)
+  assert.equal(await read(), 'Kinex Python is not prepared')
+  assert.equal((await f.calls()).length, attempts)
 })
 
 test('concurrent first use across runtimes waits for complete preparation, then reuses and recreates the environment', async t => {

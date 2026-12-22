@@ -1,5 +1,6 @@
 import path from "node:path"
 import fs from "node:fs/promises"
+import { shortID } from "./id.ts"
 
 export async function exists(target: string): Promise<boolean> {
   return fs
@@ -30,7 +31,12 @@ export async function readJson<T>(file: string): Promise<T | undefined> {
   return JSON.parse(text) as T
 }
 
-export async function writeJson(file: string, value: unknown): Promise<void> {
+/** Replaces the file whole: its readers see the old text or the new. */
+export async function writeText(file: string, text: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true })
-  await fs.writeFile(file, JSON.stringify(value, null, 2) + "\n")
+  const temporary = `${file}.${shortID()}.tmp`
+  await fs.writeFile(temporary, text)
+  await fs.rename(temporary, file)
 }
+
+export const writeJson = (file: string, value: unknown) => writeText(file, JSON.stringify(value, null, 2) + "\n")

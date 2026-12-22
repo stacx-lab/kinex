@@ -64,6 +64,21 @@ test('core profile writes preserve validation and loaded intent', async t => {
   assert.equal((await write({ kind: 'device', data: { name: 'sensor', loaded: false } })).isError, true)
 })
 
+test('profiles read back as they were written, whole at any moment', async t => {
+  const { runtime, directory } = await fixture(t)
+  await seed(runtime)
+  for (const description of ['ends in a newline\n', 'two\n\n  lines', 'tab\t"quoted" \\ # : ', 'yes', '1.0', '???', 'long '.repeat(60)]) {
+    await runtime.profiles.writeDevice({ name: 'sensor', description })
+    assert.equal((await runtime.devices.list())[0].description, description)
+  }
+  const writes = (async () => { for (let i = 0; i < 100; i++) await runtime.profiles.writeDevice({ name: 'sensor', description: `${i}` }) })()
+  let done = false
+  void writes.finally(() => { done = true })
+  while (!done) assert.equal((await runtime.devices.list()).length, 1)
+  await writes
+  assert.deepEqual((await readdir(path.join(directory, '.kinex/devices/sensor'))).filter(name => name.endsWith('.tmp')), [])
+})
+
 test('profile writing respects invocation permissions, configured denial and cancellation', async t => {
   const { runtime, capabilities, directory } = await fixture(t)
   await seed(runtime)

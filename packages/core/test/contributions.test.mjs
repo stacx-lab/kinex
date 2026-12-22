@@ -9,7 +9,7 @@ test('contributions combine independently owned tools, commands, skills and cont
     id,
     tools: {
       list: async () => ({ tools: enabled ? [{ name: id, description: id, inputSchema: { type: 'object' } }] : [], problems: [] }),
-      call: async (name, input, context) => { await context.ask({ permission: id, description: id }); calls.push(name); return { title: id, output: JSON.stringify(input) } },
+      call: async (name, input, context) => { if (!enabled || name !== id) return; await context.ask({ permission: id, description: id }); calls.push(name); return { title: id, output: JSON.stringify(input) } },
     },
     commands: [{ name: id, arguments: '', description: id, kind: 'workflow', execute: async args => ({ kind: 'workflow', prompt: `${id}:${args}` }) }],
     skills: { list: async () => [{ name: id, description: id, file: id, directory: id }], load: async name => name === id ? { info: { name: id }, content: id } : undefined },

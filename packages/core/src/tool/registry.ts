@@ -42,6 +42,8 @@ async function customTools(cwd: string): Promise<{ tools: Def[]; problems: strin
   return { tools, problems: problems.sort() }
 }
 
+const BUILTINS: readonly Def[] = [SkillTool, ...DeviceTools, RecordTool, ProfileWriteTool, ExecTool, LibTool]
+
 export interface Loaded {
   tools: Map<string, Def>
   problems: string[]
@@ -52,12 +54,11 @@ export interface Loaded {
 // cache) unless the set actually changed.
 export interface ToolOptions { enableRecording?: boolean; reservedToolNames?: readonly string[] }
 export async function loadTools(cwd: string, options: ToolOptions = {}): Promise<Loaded> {
-  const builtins: Def[] = [SkillTool, ...DeviceTools, RecordTool, ProfileWriteTool, ExecTool, LibTool]
   const custom = await customTools(cwd)
   const discovered = custom.tools.sort((a, b) => a.id.localeCompare(b.id))
   const tools = new Map<string, Def>()
   const problems = [...custom.problems]
-  for (const tool of [...builtins, ...discovered]) {
+  for (const tool of [...BUILTINS, ...discovered]) {
     if (tools.has(tool.id) || options.reservedToolNames?.includes(tool.id)) {
       problems.push(`duplicate tool id "${tool.id}" — keeping the first`)
       continue
@@ -66,6 +67,13 @@ export async function loadTools(cwd: string, options: ToolOptions = {}): Promise
   }
   if (!options.enableRecording) tools.delete("record")
   return { tools, problems: problems.sort() }
+}
+
+/** The named tool. Custom tools are evaluated only for a name that is not builtin, so none can hold back a stop. */
+export async function findTool(cwd: string, name: string, options: ToolOptions = {}): Promise<Def | undefined> {
+  const builtin = BUILTINS.find(tool => tool.id === name)
+  if (builtin) return builtin !== RecordTool || options.enableRecording ? builtin : undefined
+  return (await loadTools(cwd, options)).tools.get(name)
 }
 
 export function toModelSchema(def: Def): { name: string; description: string; inputSchema: Record<string, unknown> } {

@@ -1,8 +1,7 @@
 import { stopDevices } from "../../device/stop.ts"
 import { z } from "zod"
 import { define } from "../tool.ts"
-import { noRobot } from "./shared.ts"
-import { ProfileStore } from "../../device/profile/store.ts"
+import { hostedDevices } from "../../device/ros.ts"
 import { known } from "../../device/profile/schema.ts"
 import DESCRIPTION from "./device_stop.txt"
 
@@ -15,18 +14,14 @@ export const DeviceStopTool = define("device_stop", {
     reason: z.string().optional().describe("why the stop was triggered"),
   }),
   execute: async (args, ctx) => {
-    const robot = await ProfileStore.readManifest(ctx.directory)
-    if (!robot) return noRobot()
-    const devices = await ProfileStore.listDevices(ctx.directory)
-    const targets = devices.filter((device) =>
-      args.deviceID
-        ? device.name === args.deviceID
-        : device.loaded && !!device.operations.stop,
+    // The running devices, not the profiles: an unreadable file never holds back a stop.
+    const targets = hostedDevices().filter((device) =>
+      args.deviceID ? device.name === args.deviceID : !!device.operations.stop,
     )
     if (targets.length === 0)
       return {
         title: "nothing to stop",
-        output: args.deviceID ? `no device "${args.deviceID}"` : "no loaded devices with a stop operation",
+        output: args.deviceID ? `no loaded device "${args.deviceID}"` : "no loaded devices with a stop operation",
         isError: args.deviceID !== undefined,
       }
     const outcomes = await stopDevices(ctx.directory, targets)

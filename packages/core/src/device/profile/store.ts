@@ -1,13 +1,12 @@
-import { parse as parseYaml } from "yaml"
+import { parse as parseYaml, stringify } from "yaml"
 import { NamedError } from "../../util/error.ts"
 import { z } from "zod"
-import { resolveDeviceModel } from "../device-model.ts"
+import { resolveDeviceModel, type ModelUse } from "../device-model.ts"
 import path from "node:path"
 import fs from "node:fs/promises"
 import { isDeepStrictEqual } from "node:util"
 import { ConfigPaths } from "../../config/paths.ts"
-import { exists } from "../../util/filesystem.ts"
-import { toYaml } from "../../util/yaml.ts"
+import { exists, writeText } from "../../util/filesystem.ts"
 import { deepMerge } from "../../util/json.ts"
 import { deviceFrames, frameErrors } from "./frames.ts"
 import { RobotManifest, Device } from "./schema.ts"
@@ -50,10 +49,9 @@ function definition({ type, runtime, operations }: Device) {
   return { type, runtime, operations }
 }
 
-async function writeYaml(file: string, value: unknown): Promise<void> {
-  await fs.mkdir(path.dirname(file), { recursive: true })
-  await fs.writeFile(file, toYaml(value))
-}
+// Read by YAML 1.1 parsers too, such as PyYAML, to which a bare yes is a boolean.
+const writeYaml = (file: string, value: unknown) =>
+  writeText(file, stringify(value, { lineWidth: 0, aliasDuplicateObjects: false, compat: "yaml-1.1" }))
 
 export const ProfileStore = {
   async workspaceDir(cwd: string): Promise<string> {
@@ -106,35 +104,35 @@ export const ProfileStore = {
     const parsed = Device.parse(merged)
     if (existing.loaded && existing.runtime && !isDeepStrictEqual(definition(Device.parse(existing)), definition(parsed)))
       throw new Error("unload before changing the device type, runtime or operations")
-    const device = await resolveDeviceModel(parsed, path.dirname(file), retyped || ["model", "grip", "home", "frames"].some(key => key in patch))
+    const device = await resolveDeviceModel(parsed, path.dirname(file), retyped || ["model", "grip", "home", "frames"].some(key => key in patch) ? "write" : "read")
     await writeYaml(file, device)
     return device
   },
 
-  async readDevice(cwd: string, name: string): Promise<Device | undefined> {
+  async readDevice(cwd: string, name: string, use: ModelUse = "read"): Promise<Device | undefined> {
     const raw = await readYaml(await ProfileStore.deviceFile(cwd, name))
     if (!raw) return undefined
     const parsed = Device.safeParse(raw)
     if (!parsed.success) {
       throw new NamedError("DeviceProfileError", `${name}: invalid profile; use top-level facts and frames.base with explicit device:frame parents (null for roots). ${parsed.error.message}`)
     }
-    return resolveDeviceModel(parsed.data, await ProfileStore.deviceDir(cwd, name))
+    return resolveDeviceModel(parsed.data, await ProfileStore.deviceDir(cwd, name), use)
   },
 
-  async listDevices(cwd: string): Promise<Device[]> {
+  async listDevices(cwd: string, use?: ModelUse): Promise<Device[]> {
     const dir = path.join(await ProfileStore.workspaceDir(cwd), "devices")
     if (!(await exists(dir))) return []
     const devices: Device[] = []
     for (const entry of (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isDirectory()) continue
-      const device = await ProfileStore.readDevice(cwd, entry.name)
+      const device = await ProfileStore.readDevice(cwd, entry.name, use)
       if (device) devices.push(device)
     }
     return devices
   },
 
   async validateFrames(cwd: string, name: string): Promise<void> {
-    const devices = await ProfileStore.listDevices(cwd)
+    const devices = await ProfileStore.listDevices(cwd, "load")
     const required = new Set([name])
     for (const current of required) {
       const device = devices.find(device => device.name === current)
