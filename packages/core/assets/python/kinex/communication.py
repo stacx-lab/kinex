@@ -355,7 +355,7 @@ class Scope:
         # Without a bridge the scope makes its own on first use, and closes it.
         self.given, self.owned, self.cold = bridge, None, (catalog or {}, domain_id)
         self.enroll = enroll  # reports a device to the host before its first command, and returns once it has it
-        self.subscriptions, self.topics, self.unacknowledged = [], {}, set()
+        self.subscriptions, self.topics = [], {}
         self.enrolled, self.pending = set(), set()
         self.clock_scheduled = self.opened = self.closed = False
         self.world = World(self)
@@ -544,19 +544,6 @@ class Scope:
                 while publisher.get_subscription_count() == 0:
                     await asyncio.sleep(.01)
             publisher.publish(value)
-            self.unacknowledged.add(reference)
-
-    async def _flush(self):
-        """Wait until reliable subscribers acknowledge the commands sent since the last flush: a stepped world
-        advances only past commands its devices hold, and teardown would drop one still on its way."""
-        if not self.unacknowledged:
-            return
-        from rclpy.duration import Duration
-        sent, self.unacknowledged = sorted(self.unacknowledged), set()
-        lost = [reference for reference in sent
-                if not await asyncio.to_thread(self.bridge.publishers[reference].wait_for_all_acked, Duration(seconds=2))]
-        if lost:
-            raise TimeoutError(f"commands were not acknowledged: {', '.join(lost)}")
 
     async def _stop(self, devices):
         """Call each device's declared stop service once; devices without one are skipped."""
@@ -573,7 +560,7 @@ class Scope:
             raise ExceptionGroup("device stop failed", failures)
 
     async def close(self, error=None):
-        """Release the scope: success flushes topic commands, failure stops every commanded device."""
+        """Release the scope: success leaves motion running, failure stops every commanded device."""
         if self.closed or self.given is None:
             return
         # exec closes its scope after the program's own loop has ended.
@@ -582,12 +569,6 @@ class Scope:
         failure = self.bridge.spin_error if succeeded else error
         try:
             await self.world.close()
-            if failure is None:
-                try:
-                    await self._flush()
-                except Exception as unsent:
-                    failure = unsent
-            # Failure stops every device this scope commanded; success leaves motion running.
             if failure is not None:
                 try:
                     await self._stop(sorted(self.enrolled))

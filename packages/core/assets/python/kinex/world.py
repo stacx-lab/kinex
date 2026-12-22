@@ -186,7 +186,6 @@ class World:
             now, wait = self._operation("now"), self._operation("wait")
             self.scope._enroll(wait[0])
             while self.waits:
-                await self.scope._flush()  # the commands sent so far have reached their devices
                 self.kick.clear()
                 if self._wanted() is None:
                     await self.kick.wait()

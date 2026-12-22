@@ -231,23 +231,6 @@ class Errors(unittest.IsolatedAsyncioTestCase):
             await io.close(error)
             self.assertEqual(calls, [["arm", "world"]] if stopped else [])
 
-    async def test_unacknowledged_commands_fail_the_scope_and_stop_devices(self):
-        rclpy, duration = ModuleType("rclpy"), ModuleType("rclpy.duration")
-        duration.Duration = lambda **_: None
-        io, calls = scope({}, publishers={"arm.joint_target": NS(wait_for_all_acked=lambda timeout: False)}), []
-        io.enrolled.add("arm")
-        io.unacknowledged.add("arm.joint_target")
-
-        async def stop(devices):
-            calls.append(devices)
-
-        io._stop = stop
-        with patch.dict(sys.modules, {"rclpy": rclpy, "rclpy.duration": duration}), \
-                self.assertRaisesRegex(TimeoutError, "arm.joint_target"):
-            await io.close()
-        self.assertEqual(calls, [["arm"]])
-        self.assertEqual(io.bridge.publishers.keys(), {"arm.joint_target"})  # the bridge keeps what it made
-
     async def test_stop_calls_each_declared_stop_service(self):
         io, endpoints = scope({**WORLD, "detector.detect": {"type": "custom_interfaces/srv/Json", "endpoint": "/detect"}}), []
 
