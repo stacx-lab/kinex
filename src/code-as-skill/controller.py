@@ -27,17 +27,8 @@ def failed(job):
     return job.state == "abandoned" or (job.state == "finished" and not job.result.get("version") and not job.result.get("problems"))
 
 
-def principal_jobs(layout):
-    """A principal may die after publishing its library but before writing its result. The manifest settles that job."""
-    principals = jobs_in(layout.principals)
-    for job in principals:
-        if job.state != "abandoned":
-            continue
-        version = f"V{int(job.input['base'][1:]) + 1}"
-        manifest = read_json(layout.libraries / version / "manifest.json")
-        if manifest and manifest["origin"] == job.id:
-            job.state, job.result = "finished", {"version": version}
-    return principals
+def published(principals):
+    return [job for job in principals if job.result and job.result.get("version")]
 
 
 def studied(trials):
@@ -88,7 +79,7 @@ class Controller(Driver):
     def __init__(self, campaign, layout, state, *more):
         super().__init__(campaign, layout, state or {"opened": [], "batch": 0}, *more)
 
-    def admit(self, library, plan, principals, quiet, failure):
+    def admit(self, manifest, plan, last, quiet, gave_up):
         """Open each batch once. Warm-up belongs to the first principal, independently of the publication that opens
         the next batch. On restart both can be due together."""
         state, policy = self.state, self.campaign.policy
@@ -99,17 +90,17 @@ class Controller(Driver):
         remaining = [task for task in self.campaign.tasks if task not in state["opened"]]
         if not remaining:
             return
-        version = library.name
+        version = manifest["version"]
         if asynchronous:
             # Track the publication and a possible exhausted session separately. Another session can start on the
             # same version, and a restart can observe a publication before any older trials have ended.
-            advance = version != state.get("batchVersion") or (failure and failure.id != state.get("batchFailure"))
+            advance = version != state.get("batchVersion") or (gave_up and last.id != state.get("batchFailure"))
         else:
             if not quiet:
                 return
             since = state.get("batchOpenedAt")
-            advance = not since or read_json(library / "manifest.json")["createdAt"] > since
-            advance = advance or (failure and (failure.result or {}).get("endedAt", "") > since)
+            advance = not since or manifest["createdAt"] > since
+            advance = advance or (gave_up and (last.result or {}).get("endedAt", "") > since)
         ordered = [task for task in plan["next"] if task in remaining] + [task for task in remaining if task not in plan["next"]]
 
         def open_group(size, name, **changes):
@@ -119,12 +110,12 @@ class Controller(Driver):
             write_json(self.layout.state, state)
             self.log(f"{name} opened with {version}: {', '.join(opening)}")
 
-        if asynchronous and asynchronous.warmup and principals and state["batch"] == 1 and not state.get("warmup"):
+        if asynchronous and asynchronous.warmup and last and state["batch"] == 1 and not state.get("warmup"):
             open_group(asynchronous.warmup, "warm-up", warmup=True)
         if ordered and advance:
             index = state["batch"]
             size = batches[index] if index < len(batches) else len(ordered)
-            changes = {"batchVersion": version, "batchFailure": failure.id if failure else None} if asynchronous else {}
+            changes = {"batchVersion": version, "batchFailure": last.id if gave_up else None} if asynchronous else {}
             open_group(size, f"batch {index + 1}", batch=index + 1, batchOpenedAt=now(), **changes)
 
     def cycle(self):
@@ -132,20 +123,31 @@ class Controller(Driver):
         campaign, layout, state = self.campaign, self.layout, self.state
         policy = campaign.policy
         asynchronous = policy.asynchronous
-        trials, principals = jobs_in(layout.trials), principal_jobs(layout)
+        trials, principals = jobs_in(layout.trials), jobs_in(layout.principals)
         self.report(trials + principals)
         self.waiting = False
-        version = versions(layout.libraries)[-1]
+        libraries = versions(layout.libraries)
+        version = libraries[-1]
         library = layout.libraries / version
+        manifest = read_json(library / "manifest.json")
         plan = schedule(library)
         practised = [trial for trial in trials if practice(trial)]
         evidence = studied(trials)
         found = standing(trials, policy.backtest)
-        published = [job for job in principals if job.result and job.result.get("version")]
-        incorporated = {id for job in published for id in job.input["trials"]}
-        fresh = [trial for trial in evidence if scored(trial) and trial.id not in incorporated]
-        # A publication may have missed a late trial, even if its version is newer. Both a practice failure and a
-        # practice success wait for inclusion. A failed backtest reopens practice immediately.
+
+        # Each async snapshot includes the full history. The published library identifies its snapshot even
+        # between publication and the principal writing its result.
+        if asynchronous:
+            shipped = [job for job in principals if job.id == manifest["origin"]]
+            distilled = len(libraries) - 1
+        else:
+            shipped = published(principals)
+            distilled = len(shipped)
+        distilled_from = {id for job in shipped for id in job.input["trials"]}
+        fresh = [trial for trial in evidence if scored(trial) and trial.id not in distilled_from]
+
+        # A newer version can miss a late practice result. Its retry or backtest waits for inclusion.
+        # A failed backtest reopens practice immediately.
         blocked = {trial.input["task"] for trial in fresh if practice(trial)} if asynchronous else set()
         busy = {trial.input["task"] for trial in trials if running(trial)} if asynchronous else set()
         awaiting = {task: label for task, (stood, label) in found.items() if stood == "due"}
@@ -158,17 +160,19 @@ class Controller(Driver):
         budget = late or (policy.maxEpisodes is not None and episodes(trials) >= policy.maxEpisodes)
         last = principals[-1] if principals else None
         distilling = bool(last) and running(last)
+        # Never retry a fixed snapshot that already published.
+        failure = bool(last) and failed(last) and last not in shipped
         retried = next((index for index, job in enumerate(reversed(principals)) if not failed(job) or not job.input.get("retryOf")), len(principals))
         # The principal gave up on this version: the gate refused its library, or its session failed every retry.
-        gave_up = bool(last) and not running(last) and (bool(last.result and last.result.get("problems")) or (failed(last) and retried >= RETRIES))
+        gave_up = bool(last) and not running(last) and (bool(last.result and last.result.get("problems")) or (failure and retried >= RETRIES))
 
         quiet = not distilling and not any(map(running, practised))
-        self.admit(library, plan, principals, quiet, last if gave_up else None)
+        self.admit(manifest, plan, last, quiet, gave_up)
         open_tasks = [task for task in unsolved if task in state["opened"] and task not in awaiting]
         unheld = [task for task in open_tasks if task not in plan["hold"]]
-        # Held tasks come back with the next version, or when nothing else is left.
+        unopened = len(state["opened"]) < len(campaign.tasks)
         paused = budget or (distilling and not asynchronous)
-        eligible = unheld if unheld or len(state["opened"]) < len(campaign.tasks) else open_tasks
+        eligible = unheld if asynchronous or unheld or unopened else open_tasks
         if paused:
             eligible = []
 
@@ -182,19 +186,23 @@ class Controller(Driver):
         taken = lambda task: [trial for trial in evidence if trial.input["task"] == task and (running(trial) or scored(trial))]
         start_of = lambda before: sum(len(trial.result["episodes"]) if scored(trial) else len(trial.input["seeds"]) for trial in before)
 
-        wants = []
-        for task in eligible:
-            if task in busy or task in blocked:
-                continue
-            mine = own(task, version)
-            counted = len([trial for trial in mine if running(trial) or scored(trial)])
-            if any(map(success, mine)) or counted >= policy.maxAttempts or not due(task, version):
-                continue
-            before = taken(task)
-            attempts = 1 if asynchronous else policy.maxAttempts - counted
-            wants += [{"kind": "trial", "task": task, "label": version, "attempt": len(before) + k + 1,
-                       "seeds": seeds_for(campaign, task, start_of(before) + k * campaign.episodes.perTrial),
-                       "timeoutS": campaign.worker.timeoutS} for k in range(attempts)]
+        def practice_trials(tasks):
+            wants = []
+            for task in tasks:
+                if task in busy or task in blocked:
+                    continue
+                mine = own(task, version)
+                counted = len([trial for trial in mine if running(trial) or scored(trial)])
+                if any(map(success, mine)) or counted >= policy.maxAttempts or not due(task, version):
+                    continue
+                before = taken(task)
+                limit = counted + 1 if asynchronous else policy.maxAttempts
+                wants += [{"kind": "trial", "task": task, "label": version, "attempt": len(before) + k - counted + 1,
+                           "seeds": seeds_for(campaign, task, start_of(before) + (k - counted) * campaign.episodes.perTrial),
+                           "timeoutS": campaign.worker.timeoutS} for k in range(counted, limit)]
+            return wants
+
+        wants = practice_trials(eligible)
         # A backtest: one episode with the global payload alone, on the task's next starting state.
         for task in [] if paused else testing:
             if task in busy or any(running(trial) or scored(trial) for trial in own(task, back)) or not due(task, back):
@@ -202,32 +210,38 @@ class Controller(Driver):
             before = taken(task)
             wants.append({"kind": "trial", "task": task, "label": back, "attempt": len(before) + 1,
                           "seeds": seeds_for(campaign, task, start_of(before))[:1], "timeoutS": campaign.worker.timeoutS})
+
+        # Decide whether to distill before releasing any held tasks.
+        maxed = policy.maxVersions is not None and distilled >= policy.maxVersions
+        retry = failure and retried < RETRIES
+        reason = None
+        active = any(map(running, trials)) or bool(wants) or self.waiting
+        # If only eligible backtests remain, wait for their verdicts before spending another version.
+        needs_version = not asynchronous or bool(set(unsolved).difference(testing))
+        if not distilling and not maxed and not budget and needs_version:
+            if retry:
+                reason = f"retry after {last.id} failed"
+            elif asynchronous:
+                reason = async_trigger(asynchronous, last, fresh, active)
+            elif fresh:
+                practising = (any(running(trial) and (practice(trial) or backtest(trial)) for trial in trials)
+                              or any(want["label"] in (version, back) for want in wants))
+                reported = lambda task, label=version: any(map(scored, own(task, label))) or len(unscored(task, label)) > RETRIES
+                pending = bool(eligible) or unopened or bool(awaiting)
+                news = not last or bool((last.result or {}).get("version")) or any(
+                    trial.result["endedAt"] > (last.claim or {}).get("startedAt", "") for trial in fresh)
+                if pending and news and not practising and all(map(reported, eligible)) and all(reported(task, back) for task in testing):
+                    reason = "every open task has reported"
+
+        # A blocked task can remain unheld at the version limit. Try held tasks only if we would otherwise stop.
+        if asynchronous and not (budget or unopened or active or distilling or reason):
+            wants = practice_trials(task for task in open_tasks if task in plan["hold"])
+
         wants.sort(key=lambda want: want["attempt"])
         soon = self.open(wants, trials, lambda input: (layout.trials, "t"),
                          lambda input: f"{input['task']} with {input['label']}, attempt {input['attempt']}")
-
-        # A failed async session retries its fixed input. Late trials belong to a later principal.
-        started = False
-        maxed = policy.maxVersions is not None and len(published) >= policy.maxVersions
-        # When every remaining task already has a backtest to run, only a failure can call for another version.
-        needs_version = bool(set(unsolved).difference(testing))
-        if not (distilling or maxed or budget) and (not asynchronous or needs_version):
-            if last and failed(last) and retried < RETRIES:
-                original = last.input if asynchronous else self.snapshot(version, evidence, fresh, trials)
-                started = self.distill({**original, "retryOf": last.id}, f"retry after {last.id} failed")
-            elif fresh:
-                practising = any(map(running, trials)) or bool(wants)
-                if asynchronous:
-                    reason = async_trigger(asynchronous, last, fresh, practising or self.waiting)
-                else:
-                    reported = lambda task, label=version: any(map(scored, own(task, label))) or len(unscored(task, label)) > RETRIES
-                    pending = eligible or len(state["opened"]) < len(campaign.tasks) or awaiting
-                    news = not last or (last.result or {}).get("version") or any(
-                        trial.result["endedAt"] > (last.claim or {}).get("startedAt", "") for trial in fresh)
-                    ready = pending and news and not practising and all(map(reported, eligible)) and all(reported(task, back) for task in testing)
-                    reason = "every open task has reported" if ready else None
-                if reason:
-                    started = self.distill(self.snapshot(version, evidence, fresh, trials), reason)
+        if reason:
+            self.distill(version, trials, evidence, fresh, reason, last if retry else None)
 
         # curve.jsonl gains a point whenever the episodes or the tasks solved change.
         curve = {"episodes": episodes(evidence), "solved": len(solved)}
@@ -235,22 +249,25 @@ class Controller(Driver):
         if {key: point.get(key) for key in curve} != curve:
             with open(layout.dir / "curve.jsonl", "a") as file:
                 file.write(json.dumps({"at": now(), "version": version, **curve}) + "\n")
-        if any(map(running, trials)) or distilling or started or wants or self.waiting:
+        if any(map(running, trials)) or distilling or reason or wants or self.waiting:
             return None, soon
         why = (("every task passed its backtest" if policy.backtest else "every task solved") if not unsolved else "deadline reached" if late
                else "episode budget reached" if budget else "version budget reached" if maxed
                else f"stalled: nothing left to try for {', '.join(unsolved)} under {version}")
-        return f"{why}: {len(solved)}/{len(campaign.tasks)} tasks after {curve['episodes']} episodes, {len(published)} distilled versions", None
+        return f"{why}: {len(solved)}/{len(campaign.tasks)} tasks after {curve['episodes']} episodes, {distilled} distilled versions", None
 
-    def snapshot(self, version, evidence, fresh, trials):
-        input = {"kind": "principal", "base": version, "trials": [trial.id for trial in evidence if scored(trial)],
-                 "fresh": [trial.id for trial in fresh]}
-        if self.campaign.policy.asynchronous:
-            input["opened"] = self.state["opened"]
-            input["running"] = {trial.input["task"]: trial.input["label"] for trial in trials if running(trial)}
-        return input
-
-    def distill(self, input, reason):
+    def distill(self, version, trials, evidence, fresh, reason, retry):
+        """An async retry keeps its original snapshot. Late trials belong to a later principal."""
+        asynchronous = self.campaign.policy.asynchronous
+        if asynchronous and retry:
+            input = dict(retry.input)
+        else:
+            input = {"kind": "principal", "base": version, "trials": [trial.id for trial in evidence if scored(trial)],
+                     "fresh": [trial.id for trial in fresh]}
+            if asynchronous:
+                input["opened"] = self.state["opened"]
+                input["running"] = {trial.input["task"]: trial.input["label"] for trial in trials if running(trial)}
+        if retry:
+            input["retryOf"] = retry.id
         dir = start_job(self.layout, self.layout.principals, "p", input)
         self.log(f"{dir.name}: principal on {len(input['trials'])} trials ({len(input['fresh'])} new) from {input['base']}: {reason}")
-        return True

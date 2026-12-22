@@ -34,8 +34,9 @@ CAMPAIGN = {
     "capacity": CAPACITY,  # trials at once
     "policy": ({
         "maxAttempts": (COUNT, 1),
-        # After a practice success, test a version distilled from it on the next seed with the global payload alone.
-        # A failed backtest reopens practice. Without backtests the practice success alone solves the task.
+        # A backtest: a task a practice trial solved passes only once the next version, with its global payload alone (no
+        # task part), succeeds in one episode on a starting state no trial of it has seen; a failed backtest reopens it.
+        # Without it, a task is solved once a practice trial succeeded.
         "backtest": (BOOL, True),
         "batches": (("a list of positive integers", listed(COUNT[1])), None),  # first batches of tasks
         "asynchronous": (ASYNCHRONOUS, None),

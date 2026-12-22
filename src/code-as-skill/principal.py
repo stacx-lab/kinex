@@ -23,7 +23,8 @@ FRAME, NOTICE, PROTOCOL, REFERENCE, REPAIR, RULES = (Path(__file__).with_name(f"
 # What the protocol and the rules say under a backtest policy, and the protocol without one.
 SOLVED, SOLVED_BACKTEST, RULES_BACKTEST = (Path(__file__).with_name(f"{name}.txt").read_text().strip()
                                            for name in ("protocol-solved", "protocol-solved-backtest", "rules-backtest"))
-ROUNDS, ASYNCHRONOUS = (Path(__file__).with_name(f"{name}.txt").read_text().strip() for name in ("rounds", "asynchronous"))
+ROUNDS, REPAIR_WAIT, ASYNCHRONOUS, ASYNC_BACKTEST = (Path(__file__).with_name(f"{name}.txt").read_text().strip()
+                                                     for name in ("rounds", "repair-rounds", "asynchronous", "asynchronous-backtest"))
 REPAIRS, REPAIR_S = 2, 30 * 60
 # The session is told its deadline and ends itself; it is ended this much later.
 GRACE_S = 10 * 60
@@ -78,9 +79,10 @@ def write_runs(campaign, runs, trials, input):
     (runs / "TASKS.md").write_text("\n".join(lines))
     seeds = campaign.episodes.seeds
     single = all(len(own) == 1 for own in (seeds.values() if isinstance(seeds, dict) else [seeds]))
+    backtest = ASYNC_BACKTEST if campaign.policy.asynchronous else SOLVED_BACKTEST
     (runs / "PROTOCOL.md").write_text(fill(PROTOCOL, {
         "EPISODES": str(campaign.episodes.perTrial), "STARTS": "the same" if single else "a different",
-        "SOLVED": SOLVED_BACKTEST if checked else SOLVED, "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS)}))
+        "SOLVED": backtest if checked else SOLVED, "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS)}))
 
 
 def _part(campaign, task):
@@ -137,12 +139,14 @@ def _run(campaign, layout, dir, input):
     deadline = time.time() + campaign.principal.hours * 3600
     turn = lambda prompt, resume: run_session(campaign.principal, workspace, dir / "record", prompt, deadline + GRACE_S,
                                               sandbox, layout.python, resume, dir / "subagent")
+    asynchronous = campaign.policy.asynchronous
+    backtest = ASYNC_BACKTEST if asynchronous else RULES_BACKTEST
     ended = turn(fill(f"{FRAME.strip()}\n\n{RULES.strip()}", {
         "WORKER": agent_name(campaign.worker), "TIMEOUT": str(campaign.worker.timeoutS), "HELPERS": str(campaign.principal.helpers),
         # Named with its base too: a library inherited from another campaign may hold rows of a principal of the same id.
         "SESSION": f"{dir.name}-{input['base']}", "DEADLINE": now(deadline), "HOURS": f"{campaign.principal.hours:.1f}",
-        "LOOP": ASYNCHRONOUS if campaign.policy.asynchronous else ROUNDS,
-        "BACKTEST": f"\n{RULES_BACKTEST}\n" if campaign.policy.backtest else "",
+        "LOOP": ASYNCHRONOUS if asynchronous else ROUNDS,
+        "BACKTEST": f"\n{backtest}\n" if campaign.policy.backtest else "",
         "TASKS": "\n".join(f"- {task}{_part(campaign, task)}: {goal(trials, task)}" for task in campaign.tasks)}), False)
     gate = lambda: check(workspace / "library", python=layout.python, tasks={task: campaign.definitions[task] for task in campaign.tasks})
     problems = gate() if ended.status == "done" else []
@@ -150,7 +154,8 @@ def _run(campaign, layout, dir, input):
         if ended.status != "done" or not problems:
             break
         deadline = time.time() + REPAIR_S
-        ended = turn(fill(REPAIR.strip(), {"PROBLEMS": "\n".join(problems), "DEADLINE": now(deadline)}), True)
+        ended = turn(fill(REPAIR.strip(), {
+            "WAIT": "" if asynchronous else REPAIR_WAIT, "PROBLEMS": "\n".join(problems), "DEADLINE": now(deadline)}), True)
         if ended.status == "done":
             problems = gate()
     # Only a session that ended normally publishes: one cut short may leave a half-written library.
