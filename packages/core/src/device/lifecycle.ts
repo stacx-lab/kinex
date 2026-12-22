@@ -13,7 +13,7 @@ async function activation(cwd: string, device: Device, signal?: AbortSignal): Pr
   return { device, ...await queueActivation(cwd, device, signal) }
 }
 export async function warmLoadedDevices(cwd: string, signal?: AbortSignal): Promise<Activation[]> {
-  const devices = await ProfileStore.listDevices(cwd)
+  const devices = await ProfileStore.listDevices(cwd, "warm")
   signal?.throwIfAborted()
   return Promise.all(devices.filter(device => device.loaded).map(device => activation(cwd, device, signal)))
 }

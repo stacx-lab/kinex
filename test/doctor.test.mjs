@@ -2,7 +2,7 @@ import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isolate, fakeProvider, workspace } from './helpers.mjs'
@@ -11,6 +11,8 @@ const isolation = await isolate()
 after(isolation.cleanup)
 // Core reads KINEX_CONFIG_DIR when it is imported.
 const { doctor } = await import('../dist/doctor.js')
+const { createKinexRuntime } = await import('@kinex/core')
+const { coreContribution } = await import('@kinex/core/integration')
 const { rosReceipt } = await import('@kinex/core/python/ros-environment')
 // Stand-ins for uv and pixi: `uv sync --check` exits with FAKE_UV_EXIT.
 const bin = path.join(isolation.root, 'bin')
@@ -19,6 +21,22 @@ for (const tool of ['uv', 'pixi']) await writeFile(path.join(bin, tool), '#!/bin
 process.env.PATH = [bin, process.env.PATH].join(path.delimiter)
 
 const byName = checks => Object.fromEntries(checks.map(check => [check.name, check]))
+
+test('doctor tries the sandbox, falls back to Docker and reports startup failures', async t => {
+  for (const tool of ['kinex-sim', 'bwrap', 'docker']) {
+    const file = path.join(bin, tool)
+    await writeFile(file, '#!/bin/sh\necho "permission denied" >&2\nexit 1\n', { mode: 0o755 })
+    t.after(() => rm(file))
+  }
+  const cwd = await workspace(t)
+  const failed = byName(await doctor(cwd)).sandbox
+  assert.equal(failed.status, 'warn')
+  assert.match(failed.detail, /bwrap: permission denied; docker: permission denied/)
+  await writeFile(path.join(bin, 'docker'), '#!/bin/sh\nexit 0\n')
+  assert.deepEqual(byName(await doctor(cwd)).sandbox, { name: 'sandbox', status: 'ok', detail: 'docker' })
+  assert.deepEqual(await readdir(cwd), [])
+})
+
 async function kinexWorkspace(t, python, venv) {
   const cwd = await workspace(t)
   await mkdir(path.join(cwd, '.kinex'), { recursive: true })
@@ -40,6 +58,36 @@ test('an empty workspace has no .kinex and no Python yet, and nothing is created
   assert.match(checks.python.detail, /^uv, .*: not built$/)
   assert.deepEqual([checks.devices.status, checks.devices.detail], ['ok', 'none registered'])
   assert.deepEqual(await readdir(cwd), [])
+})
+
+test('discovery from a subdirectory skips model parsing even with Python installed', async t => {
+  const cwd = await kinexWorkspace(t, { provider: 'uv' })
+  const nested = path.join(cwd, 'src')
+  const root = path.join(cwd, '.kinex')
+  const arm = path.join(root, 'devices/arm')
+  const python = path.join(root, 'python/.venv/bin/python3')
+  await mkdir(path.dirname(python), { recursive: true })
+  await writeFile(python, `#!/bin/sh\necho "$@" >> "${cwd}/called"\nexit 1\n`, { mode: 0o755 })
+  await mkdir(nested)
+  await mkdir(arm, { recursive: true })
+  await writeFile(path.join(arm, 'profile.yaml'), JSON.stringify({
+    name: 'arm', type: 'joint', description: 'Test joint', loaded: false,
+    meta: { created_at: 'today', updated_at: 'today' },
+    frames: { base: { parent: null, translation_m: null, rotation_xyzw: null } },
+    model: { format: 'urdf', path: 'arm.urdf', base_link: 'base', tip_links: [] },
+  }))
+  await writeFile(path.join(arm, 'arm.urdf'), '<robot name="arm"><link name="base"/></robot>')
+  assert.equal(byName(await doctor(nested)).devices.detail, 'arm (joint)')
+  const runtime = createKinexRuntime({ directory: nested })
+  t.after(() => runtime.dispose())
+  assert.match((await runtime.context()).devices, /arm: Test joint/)
+  assert.deepEqual((await runtime.devices.operations()).map(d => d.name), ['arm'])
+  const { commands } = coreContribution(runtime)
+  assert.deepEqual(await commands.find(c => c.name === 'load').choices(), ['arm', 'all'])
+  assert.equal((await commands.find(c => c.name === 'devices').execute('', {})).text, 'arm: joint, unloaded')
+  assert.deepEqual(await runtime.devices.warmLoaded(), [])
+  assert.deepEqual((await readdir(cwd)).sort(), ['.kinex', 'src'])
+  assert.deepEqual(await readdir(nested), [])
 })
 
 test('a uv workspace is ready, out of sync, or missing uv', async t => {

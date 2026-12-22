@@ -28,12 +28,9 @@ def backtest(trial):
     return trial.input["label"].startswith(BACKTEST)
 
 
-def failed(job):
-    return job.state == "abandoned" or (job.state == "finished" and not job.result.get("version") and not job.result.get("problems"))
-
-
-def published(principals):
-    return [job for job in principals if job.result and job.result.get("version")]
+def decided(job):
+    """A publication or a gate refusal settles a principal's work on this evidence."""
+    return job.result and (job.result.get("version") or job.result.get("problems"))
 
 
 def studied(trials):
@@ -98,15 +95,17 @@ class Controller(Driver):
         budget = late or (policy.maxEpisodes is not None and episodes(trials) >= policy.maxEpisodes)
         last = principals[-1] if principals else None
         distilling = bool(last) and running(last)
-        retried = next((index for index, job in enumerate(reversed(principals)) if not failed(job) or not job.input.get("retryOf")), len(principals))
-        # The principal gave up on this version: the gate refused its library, or its session failed every retry.
-        gave_up = bool(last) and not running(last) and (bool(last.result and last.result.get("problems")) or (failed(last) and retried >= RETRIES))
+        outcome = (last and last.result) or {}
+        retry = last and not distilling and not decided(last)
+        attempts = [job for job in principals if job.input["trials"] == last.input["trials"]] if retry else []
+        failures = self.unscored(attempts, decided)
+        gave_up = outcome.get("problems") or len(failures) > RETRIES
 
         # Batches, then the tasks open for trials.
         if policy.batches is not None:
             remaining = [task for task in campaign.tasks if task not in state["opened"]]
             since = state.get("batchOpenedAt")
-            distilled = not since or created > since or (gave_up and (last.result or {}).get("endedAt", "") > since)
+            distilled = not since or created > since or (gave_up and (outcome.get("endedAt") or last.claim["startedAt"]) > since)
             if remaining and distilled and not any(map(running, practised)) and not distilling:
                 ordered = [task for task in plan["next"] if task in remaining] + [task for task in remaining if task not in plan["next"]]
                 opening = ordered[:policy.batches[state["batch"]] if state["batch"] < len(policy.batches) else len(ordered)]
@@ -156,15 +155,16 @@ class Controller(Driver):
         # The principal, when every eligible task has reported under this version and no practice runs or waits to start.
         practising = (any(running(trial) and (practice(trial) or backtest(trial)) for trial in trials)
                       or any(want["label"] in (version, back) for want in wants))
-        distilled_from = {id for job in published(principals) for id in job.input["trials"]}
+        published = [job for job in principals if job.result and job.result.get("version")]
+        distilled_from = {id for job in published for id in job.input["trials"]}
         fresh = [trial for trial in evidence if scored(trial) and trial.id not in distilled_from]
         reported = lambda task, label=version: any(map(scored, own(task, label))) or len(unscored(task, label)) > RETRIES
 
         # A task waiting for its backtest needs a newer version.
         pending = bool(eligible) or len(state["opened"]) < len(campaign.tasks) or bool(awaiting)
         # After a session that published nothing, another needs evidence that one did not have.
-        news = not last or bool((last.result or {}).get("version")) or any(trial.result["endedAt"] > (last.claim or {}).get("startedAt", "") for trial in fresh)
-        maxed = policy.maxVersions is not None and len(published(principals)) >= policy.maxVersions
+        news = not last or outcome.get("version") or {trial.id for trial in fresh}.difference(last.input["trials"])
+        maxed = policy.maxVersions is not None and len(published) >= policy.maxVersions
 
         def start(reason, retry_of=None):
             input = {"kind": "principal", "base": version, "trials": [trial.id for trial in evidence if scored(trial)],
@@ -175,7 +175,7 @@ class Controller(Driver):
 
         started = False
         if not distilling and not maxed and not budget:
-            if last and failed(last) and retried < RETRIES:
+            if retry and self.due(failures):
                 started = start(f"retry after {last.id} failed", last.id)
             elif pending and fresh and news and not practising and all(map(reported, eligible)) \
                     and all(reported(task, back) for task in testing):
@@ -192,4 +192,4 @@ class Controller(Driver):
         why = (("every task passed its backtest" if policy.backtest else "every task solved") if not unsolved else "deadline reached" if late
                else "episode budget reached" if budget else "version budget reached" if maxed
                else f"stalled: nothing left to try for {', '.join(unsolved)} under {version}")
-        return f"{why}: {len(solved)}/{len(campaign.tasks)} tasks after {curve['episodes']} episodes, {len(published(principals))} distilled versions", None
+        return f"{why}: {len(solved)}/{len(campaign.tasks)} tasks after {curve['episodes']} episodes, {len(published)} distilled versions", None

@@ -16,6 +16,16 @@ export function sessionDirectory(cwd: string): string {
   return path.join(paths().state, "sessions", createHash("sha256").update(path.resolve(cwd)).digest("hex").slice(0, 24))
 }
 
+// Retries a lock another process holds, as Pi does.
+function lock(file: string, attempts = 10): () => void {
+  try { return lockSync(file, { realpath: false }) }
+  catch (error) {
+    if (attempts === 1 || !(error instanceof Error && "code" in error && error.code === "ELOCKED")) throw error
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+    return lock(file, attempts - 1)
+  }
+}
+
 export function settings(cwd: string): SettingsManager {
   const global = path.join(paths().agent, "settings.json")
   const project = path.join(cwd, ".kinex", "agent", "settings.json")
@@ -34,13 +44,14 @@ export function settings(cwd: string): SettingsManager {
           quietStartup: true, lastChangelogVersion: VERSION, enableAnalytics: false,
         } : {}), ...parsed })
       }
-      // Reading settings must not create .kinex in a nested directory and
-      // accidentally shadow an ancestor's robotics workspace.
-      if (!existsSync(file) && update(effective(undefined)) === undefined) return
+      const read = () => existsSync(file) ? readFileSync(file, "utf8") : undefined
+      // Writes are renames, so reading takes no lock. Nor may it create .kinex in a nested
+      // directory, which would shadow an ancestor's robotics workspace.
+      if (update(effective(read())) === undefined) return
       mkdirSync(path.dirname(file), { recursive: true })
-      const unlock = lockSync(file, { realpath: false })
+      const unlock = lock(file)
       try {
-        const current = existsSync(file) ? readFileSync(file, "utf8") : undefined
+        const current = read()
         const next = update(effective(current))
         if (next === undefined || next === current) return
         const temporary = `${file}.${shortID()}.tmp`

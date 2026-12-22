@@ -61,8 +61,9 @@ A program is a version `P<n>`: what one worker left, kept whole. Its `payload/`
 holds `programs/` with `policy.py`, the `kinex.lib` modules in `lib/`, and
 `skills/` and `memos/`, in Kinex's own folder names. `P0` is what the campaign's
 workspace kept in those folders when the campaign began: its program, if it has
-one, or nothing. A version is published by renaming a complete folder and never
-changes; each but `P0` names the program its worker started from and the trial
+one, or nothing. Workers copy and check programs in parallel, then take turns
+assigning a version number and renaming the complete folder into place.
+A published version never changes. Each version after `P0` names the program its worker started from and the trial
 that made it. A version without `programs/policy.py`, or whose Python does not
 compile, says so in its manifest and is never run.
 

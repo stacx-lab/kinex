@@ -1,6 +1,7 @@
 """What a campaign makes is kept as versions, <letter><n>, in one folder: a version is
 published by renaming a complete staging folder and is never edited. Its payload/ uses
 Kinex's own folder names, so installing it into a workspace is a copy."""
+import fcntl
 import json
 import os
 import re
@@ -28,18 +29,23 @@ def versions(folder, letter):
 def publish(folder, letter, fill, manifest, version=None):
     """Publishes what `fill` writes into a staging folder as the next version, or as `version`, by renaming the
     complete folder. What `fill` returns joins the manifest."""
-    last = versions(folder, letter)
-    version = version or f"{letter}{int(last[-1][1:]) + 1 if last else 0}"
-    Path(folder).mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{version}-", dir=folder))
-    try:
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".{letter}-", dir=folder) as temporary:
+        staging = Path(temporary)
         found = fill(staging) or {}
-        write_json(staging / "manifest.json", {"version": version, **manifest, **found, "createdAt": now()})
-        staging.rename(Path(folder) / version)
-        return version
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+        # Workers copy and validate in parallel. Only numbering and publication take turns.
+        lock = os.open(folder, os.O_RDONLY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if version is None:
+                last = versions(folder, letter)
+                version = f"{letter}{int(last[-1][1:]) + 1 if last else 0}"
+            write_json(staging / "manifest.json", {**manifest, **found, "version": version, "createdAt": now()})
+            staging.rename(folder / version)
+            return version
+        finally:
+            os.close(lock)
 
 
 def install(root, workspace, parts):

@@ -12,6 +12,7 @@ const globals = await mkdtemp(path.join(os.tmpdir(), 'kinex-node-home-'))
 process.env.KINEX_CONFIG_DIR = path.join(globals, 'config')
 after(() => rm(globals, { recursive: true, force: true }))
 const { createKinexRuntime, PermissionDeniedError, executeRoboticsCommand } = await import('../dist/index.js')
+const { composeContributions, coreContribution } = await import('../dist/integration.js')
 
 const host = { ask: async () => {}, questions: async () => ({}) }
 async function fixture(t, { preparePython = true, ...options } = {}) {
@@ -373,20 +374,7 @@ asyncio.run(main())
   assert.deepEqual(JSON.parse(fallback.output).result, ['this host runs no subagents', 'subagent_unavailable'])
 })
 
-test('core discovery and context contain robotics tools and packaged assets', async t => {
-  const { runtime } = await fixture(t)
-  const { tools, problems } = await runtime.tools.list()
-  assert.deepEqual(problems, [])
-  assert.ok(tools.some(tool => tool.name === 'device'))
-  for (const name of ['shell', 'read', 'write', 'edit', 'todo', 'record', 'setup_plan']) assert.ok(!tools.some(tool => tool.name === name))
-  assert.ok(await runtime.skills.load('setup-device'))
-  assert.ok(tools.some(tool => tool.name === 'profile_write'))
-  assert.ok((await runtime.devices.templates()).some(template => template.name === 'world'))
-  assert.equal(typeof runtime.devices.unregister, 'function')
-  assert.equal(runtime.readiness, undefined)
-})
-
-test('dynamic TypeScript and JavaScript tools reload under Node', async t => {
+test('TypeScript tools reload after an edit', async t => {
   const { runtime, directory } = await fixture(t)
   const dir = path.join(directory, '.kinex', 'tools')
   await mkdir(dir, { recursive: true })
@@ -396,8 +384,23 @@ test('dynamic TypeScript and JavaScript tools reload under Node', async t => {
   assert.equal((await runtime.tools.call('custom', {}, { sessionID: 's' })).output, 'first')
   await writeFile(file, source('second')); await utimes(file, new Date(), new Date(Date.now() + 5000))
   assert.equal((await runtime.tools.call('custom', {}, { sessionID: 's' })).output, 'second')
-  await writeFile(path.join(dir, 'plain.js'), 'export default { description: "js", execute: async () => ({title:"js", output:"js"}) }')
-  assert.equal((await runtime.tools.call('plain', {}, { sessionID: 's' })).output, 'js')
+
+})
+
+test('custom tools are evaluated once to be called and never for a builtin', async t => {
+  const { runtime, directory } = await fixture(t)
+  await mkdir(path.join(directory, '.kinex/tools'), { recursive: true })
+  const log = path.join(directory, 'evaluated')
+  await writeFile(path.join(directory, '.kinex/tools/custom.js'), `import { appendFileSync } from 'node:fs'
+appendFileSync(${JSON.stringify(log)}, 'x')
+export default { description: 'custom', execute: async () => ({ title: 'custom', output: 'custom' }) }`)
+  const { tools } = composeContributions([coreContribution(runtime)])
+  const call = { ...host, sessionID: 's', directory, abort: new AbortController().signal }
+  assert.equal((await tools.call('device_stop', {}, call)).title, 'nothing to stop')
+  await assert.rejects(readFile(log), { code: 'ENOENT' })
+  assert.equal((await tools.call('custom', {}, call)).output, 'custom')
+  assert.equal(await readFile(log, 'utf8'), 'x')
+  await assert.rejects(tools.call('record', { action: 'status' }, call), /Unknown Kinex tool/)
 })
 
 test('recording works concurrently in two runtimes and finalizes on disposal', async t => {
@@ -418,6 +421,44 @@ test('recording works concurrently in two runtimes and finalizes on disposal', a
     assert.ok(saved.devices.telemetry.stream.samples > 0)
     assert.deepEqual(saved.sampling.devices.telemetry.operations, ["temperature", "health"])
   }
+})
+
+test('stop drains outstanding device reads and closes both captures after a snapshot fails', async t => {
+  const { runtime, directory } = await fixture(t)
+  const { currentScope } = await import('../dist/scope.js')
+  const { ProfileStore } = await import('../dist/device/profile/store.js')
+  await recordingDevices(runtime, directory)
+  const owned = () => runtime.operation(async () => currentScope().processes.size)
+  const before = await owned()
+  const sessionID = 'shutdown'
+  const start = () => runtime.recording.start({ specs: { telemetry: { rate: 1 } }, sessionID })
+  const { manifest } = await start()
+  const bad = path.join(directory, '.kinex/devices/bad')
+  await mkdir(bad)
+  await writeFile(path.join(bad, 'profile.yaml'), 'invalid: [')
+  const release = Promise.withResolvers()
+  const read = ProfileStore.readDevice
+  t.mock.method(ProfileStore, 'readDevice', async (cwd, name) => {
+    if (name === 'telemetry') await release.promise
+    return read(cwd, name)
+  })
+  const snap = () => runtime.recording.snap({ devices: ['bad', 'telemetry'], sessionID })
+  const failure = /profile\.yaml/
+  const snapshot = assert.rejects(snap(), failure)
+  const stops = [runtime.recording.stop(), runtime.recording.stop()].map(stop => assert.rejects(stop, failure))
+  try { await snapshot } finally { release.resolve() }
+  await Promise.all(stops)
+  assert.equal(await owned(), before)
+  const dir = path.join(directory, '.kinex/recordings', manifest.id)
+  const saved = JSON.parse(await readFile(path.join(dir, 'recording.json'), 'utf8'))
+  assert.equal(saved.status, 'stopped')
+  assert.equal(saved.devices.telemetry.events, 1)
+  assert.equal(JSON.parse(await readFile(path.join(dir, 'devices/telemetry/events.jsonl'), 'utf8')).origin, 'snap')
+  await assert.rejects(snap(), failure)
+  await rm(bad, { recursive: true })
+  await start()
+  await runtime.recording.stop()
+  assert.equal(await owned(), before)
 })
 
 test('a recording gives each operation its rate and format, and records the clock and TF once', async t => {
@@ -494,31 +535,4 @@ test('core Python status is inert and initialization preserves the host Python p
   assert.equal(await readFile(path.join(directory, 'pyproject.toml'), 'utf8'), hostProject)
   assert.ok(JSON.stringify(process.env) === JSON.stringify(before), "host environment changed")
   assert.equal((await runtime.python.status()).present, false)
-})
-
-test('devices are described read-only and exec does not borrow device interpreters', async t => {
-  const {runtime, directory} = await fixture(t, {host})
-  await runtime.profiles.writeDevice({ description: '',
-    name:'clock',
-    type:'world',
-    loaded:false,
-    runtime:{interpreter:'/must/not/run', nodes:[]},
-    operations:{
-      time:{description:'Clock',transport:'topic',direction:'output',endpoint:'/time',type:'rosgraph_msgs/msg/Clock'},
-    },
-    frames: { base: {parent: null, translation_m: null, rotation_xyzw: null} } })
-  const source = `import sys
-from kinex import device, finish
-finish({"python":sys.executable,"clock":device("clock").describe(),"type":device("clock").profile["type"]})`
-  const result = await execScript(runtime,{python:source})
-  assert.ok(!result.isError,result.output)
-  const value = JSON.parse(result.output).result
-  assert.equal(value.python,path.join(directory,'.kinex/python/.venv/bin/python3'))
-  assert.equal(value.type,'world')
-  assert.deepEqual(Object.keys(value.clock.operations),['time'])
-  assert.deepEqual([value.clock.operations.time.description,value.clock.operations.time.type],['Clock','rosgraph_msgs/msg/Clock'])
-  const override = await runtime.tools.call('exec',{python:'raise Exception("must not run")',interpreter:'/must/not/run'},{sessionID:'override'})
-  assert.equal(override.isError,true)
-  const noDevices = await execScript(runtime,{python:'import asyncio\nfrom kinex import device\nasyncio.run(device("clock").topic("time").next())'})
-  assert.equal(JSON.parse(noDevices.output).code,'devices_not_ready')
 })

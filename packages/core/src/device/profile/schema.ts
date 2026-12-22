@@ -3,13 +3,13 @@ import { imuShape } from "./imu.ts"
 import { z } from "zod"
 import { Operation, RosRuntime } from "./operations.ts"
 import { forceTorqueShape } from "./force-torque.ts"
-import { worldShape, type WorkspaceBounds } from "./world.ts"
+import { worldShape } from "./world.ts"
 import { locomotionShape, refineLocomotion } from "./locomotion.ts"
 import { gripperShape } from "./gripper.ts"
 import { suctionShape } from "./suction.ts"
 import { commandedJoints, deviceTree } from "./urdf.ts"
 import { jointShape } from "./joint.ts"
-import { deviceFrames, frameErrors } from "./frames.ts"
+import { frameErrors } from "./frames.ts"
 import { CameraColor, CameraDepth } from "./camera.ts"
 import { LocalFrame, field, known, lifecycle, measured, section, xyz } from "./common.ts"
 export { known } from "./common.ts"
@@ -143,16 +143,6 @@ export const RobotManifest = z.strictObject({
 })
 export type RobotManifest = z.infer<typeof RobotManifest>
 
-// rgbd IS a camera: a tool's `devices: [rgb]` requirement is satisfied by
-// either camera type.
-export function isCameraType(type: DeviceType): boolean {
-  return type === "rgb" || type === "rgbd"
-}
-
-export function matchesDeviceType(actual: DeviceType, required: DeviceType): boolean {
-  return actual === required || (required === "rgb" && isCameraType(actual))
-}
-
 export function isJoint(device: Device): device is Extract<Device, { type: "joint" }> { return device.type === "joint" }
 export function deviceJoints(device: Device) { return isJoint(device) ? commandedJoints(deviceTree(device)) : [] }
 
@@ -183,12 +173,4 @@ export function deviceActions(device: Device): DeviceAction[] {
   if (device.type === "suction")
     return known(device.vacuum) ? [{ component: "vacuum", units: "normalized", bounds: { min: 0, max: 1 } }] : []
   return []
-}
-
-// A mount is simply the device's declared base edge.
-export function deviceMount(device: Device) {
-  const base = deviceFrames(device).base
-  if (!base || base.parent === null) return undefined
-  const [parent, parent_frame] = base.parent.split(":")
-  return { ...base, parent: parent!, parent_frame: parent_frame! }
 }

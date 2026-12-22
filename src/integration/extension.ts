@@ -41,7 +41,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
     const status = async (ctx: ExtensionContext) => {
       if (!active) return
       const generation = ++statusGeneration
-      const list = await runtime.devices.list()
+      const list = await runtime.devices.operations()
       if (generation !== statusGeneration) return
       ui(ctx)?.setStatus("kinex", `Kinex · ${list.filter(device => device.loaded).length}/${list.length} devices · ${owner.interaction.mode}`)
     }
@@ -95,8 +95,7 @@ export function kinexExtension(owner: RoboticsOwner, runtime: KinexRuntime, capa
       handler: async (args, ctx) => {
         const selection = args.trim() || (ctx.hasUI ? await ctx.ui.select("Kinex mode", ["ask", "auto", "yolo"]) : owner.interaction.mode)
         if (selection !== "ask" && selection !== "auto" && selection !== "yolo") return
-        owner.interaction.reset()
-        owner.interaction.mode = selection
+        owner.interaction.setMode(selection)
         await status(ctx)
       },
     })

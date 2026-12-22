@@ -87,21 +87,22 @@ export async function checkCorePackage(directory, env, pack) {
         env: {...process.env, PYTHONPATH: python, PYTHONDONTWRITEBYTECODE: '1'}
       })
       execFileSync('python3', ['-c', [
-        'from kinex.common.kinematics import DEFAULTS, Chain, budget_options',
+        'from kinex.common.kinematics import DEFAULTS, Chain',
         'import sys',
         'from kinex.lib.motion import trajectory',
         'from kinex.lib.frames import lookup_transform',
         'assert callable(lookup_transform) and "rclpy" not in sys.modules',
-        'assert budget_options({}) == dict(max_attempts=5, attempt_time_s=.02, max_time_s=.1, global_attempts=32, global_time_s=.2)',
         'joints = [dict(name="x", type="prismatic", limits=dict(min=0, max=1))]',
         'plan = trajectory(joints, [0], [.4], .01)',
         'assert plan.actions[-1] == [.4] and plan.duration_s > 0',
         'tree = dict(base_link="base", joints=[dict(joints[0], parent="base", child="tip", origin=[0,0,0,0,0,0,1], axis=[1,0,0], mimic=None)])',
         'assert Chain(tree, "tip").ik([.4,0,0,0,0,0,1], dict(x=.4), DEFAULTS) == dict(x=.4)',
       ].join('\\n')], { env: {...process.env, PYTHONPATH: python, PYTHONDONTWRITEBYTECODE: '1'} })
-      const tools = await runtime.tools.list()
-      assert.ok(tools.tools.some(tool => tool.name === 'device'))
-      assert.ok(tools.tools.some(tool => tool.name === 'exec'))
+      const { tools, problems } = await runtime.tools.list()
+      assert.deepEqual(problems, [])
+      const names = tools.map(tool => tool.name)
+      for (const name of ['device', 'exec', 'profile_write']) assert.ok(names.includes(name), name)
+      for (const name of ['shell', 'read', 'write', 'edit', 'todo', 'record', 'setup_plan']) assert.ok(!names.includes(name), name)
       const script = await runtime.tools.call('exec', {
         python: 'from kinex import robot; print(robot()["identity"]["id"])'
       }, {sessionID:'package'})

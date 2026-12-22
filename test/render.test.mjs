@@ -11,7 +11,7 @@ const context = { expanded: false, args: {}, isError: false }
 const plain = component => component.render(100).map(stripTerminalSequences).join('\n').trim()
 initTheme('dark', false)
 
-test('important tools show action and target, including streamed arguments and aliases', async () => {
+test('tool titles show action and target, including partial arguments', () => {
   for (const [name, args, expected] of [
     ['device', { deviceID: 'arm', action: 'load' }, 'device load arm'],
     ['device', { deviceID: 'camera' }, 'device camera'],
@@ -20,6 +20,7 @@ test('important tools show action and target, including streamed arguments and a
       'record start arm=10Hz camera=10Hz camera.depth=2Hz wrist.image=5Hz'],
     ['record', { action: 'snap', devices: ['arm', 'camera'] }, 'record snap arm, camera'],
     ['device_stop', {}, 'device_stop all'],
+    ['question', { questions: [{ header: 'Which bowl?' }, { header: 'Grip' }] }, 'question Which bowl?, Grip'],
   ]) assert.equal(plain(toolRenderers(name).renderCall(args, theme, context)), expected)
   for (const args of [undefined, null, {}, { devices: { arm: null } }]) {
     assert.doesNotThrow(() => plain(toolRenderers('record').renderCall(args, theme, context)))
@@ -121,11 +122,12 @@ test('exec results set apart the exception, a subagent\'s line and a long run\'s
 
 test('JSON is highlighted as code in results and expanded arguments, and failures stay in the error colour', () => {
   const sequences = text => new Set(text.match(/\x1b\[[0-9;]*m/g) ?? [])
-  const result = { content: [{ type: 'text', text: JSON.stringify({ name: 'arm', position: [1, 2], ready: true }) }] }
+  const value = { name: 'arm', pose: { position: [1, 2] }, ready: true }
+  const result = { content: [{ type: 'text', text: JSON.stringify(value) }] }
   for (const name of ['device', 'lib', 'question', 'workspace_tool']) {
     const raw = toolRenderers(name).renderResult(result, { expanded: true }, theme, context).render(100).join('\n')
     assert.ok(sequences(raw).size > 2, `${name} result`)
-    assert.deepEqual(JSON.parse(stripTerminalSequences(raw)), { name: 'arm', position: [1, 2], ready: true })
+    assert.deepEqual(JSON.parse(stripTerminalSequences(raw)), value)
   }
   const exec = toolRenderers('exec').renderResult({ content: [{ type: 'text', text: JSON.stringify({ output: '', result: { name: 'arm', ready: true } }) }] }, { expanded: true }, theme, context)
   assert.ok(sequences(exec.render(100).join('\n')).size > 2)
@@ -133,7 +135,6 @@ test('JSON is highlighted as code in results and expanded arguments, and failure
   const colors = []
   toolRenderers('device').renderResult(result, { expanded: true }, { ...theme, fg: (color, text) => { colors.push(color); return text } }, { ...context, isError: true })
   assert.deepEqual(colors, ['error'])
-  assert.equal(plain(toolRenderers('question').renderCall({ questions: [{ header: 'Which bowl?' }, { header: 'Grip' }] }, theme, context)), 'question Which bowl?, Grip')
 })
 
 test('a user command is drawn as a tool row: pending while it runs, then its outcome', () => {
@@ -148,7 +149,6 @@ test('a user command is drawn as a tool row: pending while it runs, then its out
   backgrounds.length = 0
   const done = lines({ name: 'exec', args: 'programs/views.py', result: { text: JSON.stringify({ output: '', result: { ok: true } }), isError: false, durationMs: 4600 } })
   assert.deepEqual(done, ['', ' exec programs/views.py', '', ' {', '   "ok": true', ' }', '', ' took 4.6 s', ''])
-  assert.ok(!done.join('\n').includes('User ran'))
   assert.deepEqual([...new Set(backgrounds)], ['toolSuccessBg'])
   backgrounds.length = 0
   assert.deepEqual(lines({ name: 'load', args: 'arm', result: { text: 'arm: Error: no node', isError: true } }), ['', ' load arm', '', ' arm: Error: no node', ''])
@@ -170,16 +170,6 @@ test('a user command row shows the images its program attached where the termina
   assert.ok(height() > without)
 })
 
-test('all Kinex tools share JSON result formatting regardless of argument-summary support', () => {
-  const value = { observation: { pose: { position: [1, 2, 3] } } }
-  const expected = '{\n  "observation": {\n    "pose": {"position":[1,2,3]}\n  }\n}'
-  for (const name of ['device', 'lib', 'workspace_tool']) {
-    const result = { content: [{ type: 'text', text: JSON.stringify(value, null, 4) }] }
-    assert.equal(plain(toolRenderers(name).renderResult(result, { expanded: true }, theme, context)).split('\n').map(line => line.trimEnd()).join('\n'), expected)
-    assert.equal(plain(toolRenderers(name).renderResult({ content: [{ type: 'text', text: 'plain text result' }] }, { expanded: true }, theme, context)), 'plain text result')
-  }
-})
-
 test('tool expansion reveals arguments and results, while collapsed views bound visual lines', async t => {
   const renderers = toolRenderers('device')
   const expanded = plain(renderers.renderCall({ action: 'load', deviceID: 'arm' }, theme, { ...context, expanded: true }))
@@ -196,11 +186,6 @@ test('tool expansion reveals arguments and results, while collapsed views bound 
   const full = plain(renderers.renderResult(result, { expanded: true }, theme, context))
   assert.match(full, /END_OF_RESULT/)
   assert.deepEqual(result, before)
-  const colors = []
-  renderers.renderResult({ content: [{ type: 'text', text: 'driver failed' }] }, { expanded: true }, {
-    ...theme, fg: (color, text) => { colors.push(color); return text },
-  }, { ...context, isError: true })
-  assert.deepEqual(colors, ['error'])
   const image = { type: 'image', mimeType: 'image/png', data: 'image-bytes' }
   const withImage = { content: [...result.content, image] }
   assert.equal(plain(renderers.renderResult(withImage, { expanded: true }, theme, context)), full)

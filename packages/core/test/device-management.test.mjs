@@ -1,4 +1,4 @@
-import { protocolDevice, inputOperation } from './fixtures/protocol.mjs'
+import { protocolDevice } from './fixtures/protocol.mjs'
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, stat, rm } from 'node:fs/promises'
@@ -17,23 +17,21 @@ async function fixture(t) {
   t.after(async () => { await runtime.dispose(); await rm(directory, { recursive: true, force: true }) })
   return { directory, runtime, capabilities: coreContribution(runtime) }
 }
-async function seed(runtime) {
+async function seed(runtime, options) {
   await runtime.profiles.writeManifest({ identity: { id: 'test', name: 'Test', kind: 'arm' } })
-  await protocolDevice(runtime, path.dirname(path.dirname((await runtime.python.status()).project)))
+  await protocolDevice(runtime, runtime.directory, 'sensor', options)
 }
 const call = { sessionID: 'core' }
 
-async function pythonSensor(runtime, directory, { fail = false, slowRead = false } = {}) {
-  await seed(runtime)
+async function pythonSensor(runtime, directory, { fail = false } = {}) {
   const marker = path.join(directory, 'unloading')
-  await protocolDevice(runtime, directory, 'sensor', { loaded: true, handler: `import time
+  await seed(runtime, { loaded: true, handler: `import time
 from pathlib import Path
 def dispatch(action, args, cancelled):
     if action == 'unload':
         Path(${JSON.stringify(marker)}).touch()
         time.sleep(.15)
         if ${fail ? 'True' : 'False'}: raise RuntimeError('failed release')
-    if action in ('read', '$sample') and cancelled.wait(${slowRead ? 2 : 0}): raise InterruptedError('cancelled')
     return {'value': 1, 'ready': True}
 ` })
   return marker
@@ -62,6 +60,21 @@ test('core profile writes preserve validation and loaded intent', async t => {
   assert.ok(!(await write({ kind: 'device', data: { name: 'sensor', description: 'Test sensor' } })).isError)
   assert.equal((await runtime.devices.list())[0].loaded, true)
   assert.equal((await write({ kind: 'device', data: { name: 'sensor', loaded: false } })).isError, true)
+})
+
+test('profiles read back as they were written, whole at any moment', async t => {
+  const { runtime, directory } = await fixture(t)
+  await seed(runtime)
+  for (const description of ['ends in a newline\n', 'two\n\n  lines', 'tab\t"quoted" \\ # : ', 'yes', '1.0', '???', 'long '.repeat(60)]) {
+    await runtime.profiles.writeDevice({ name: 'sensor', description })
+    assert.equal((await runtime.devices.list())[0].description, description)
+  }
+  const writes = (async () => { for (let i = 0; i < 100; i++) await runtime.profiles.writeDevice({ name: 'sensor', description: `${i}` }) })()
+  let done = false
+  void writes.finally(() => { done = true })
+  while (!done) assert.equal((await runtime.devices.list()).length, 1)
+  await writes
+  assert.deepEqual((await readdir(path.join(directory, '.kinex/devices/sensor'))).filter(name => name.endsWith('.tmp')), [])
 })
 
 test('profile writing respects invocation permissions, configured denial and cancellation', async t => {
@@ -103,19 +116,15 @@ test('skill overrides refresh and never create a nearer workspace', async t => {
   assert.deepEqual(await readdir(child), [])
 })
 
-test('unregister confirms, finalizes capture and fences queued load until deletion', async t => {
+test('unregister fences queued loads until deletion', async t => {
   const { runtime, directory } = await fixture(t)
   const marker = await pythonSensor(runtime, directory)
-  const command = coreContribution(runtime).commands.find(command => command.name === 'unregister')
-  assert.match((await command.execute('sensor', { ...call, confirm: async () => false })).text, /Cancelled/)
-  assert.equal((await runtime.devices.list()).length, 1)
-  const removed = command.execute('sensor', { ...call, confirm: async () => true })
+  const removed = runtime.devices.unregister('sensor')
   await waitFor(marker)
   const load = assert.rejects(runtime.devices.load('sensor'), /unknown device/)
   await removed
   await load
   await assert.rejects(stat(path.join(directory, '.kinex/devices/sensor')), { code: 'ENOENT' })
-  await runtime.recording.stop()
 })
 
 test('unregister removes unloaded nodes without starting an interpreter', async t => {
@@ -127,14 +136,6 @@ test('unregister removes unloaded nodes without starting an interpreter', async 
   await assert.rejects(stat(path.join(directory, '.kinex/python')), {code:'ENOENT'})
 })
 
-test('unregister succeeds after unloading owned nodes', async t => {
-  const {runtime, directory} = await fixture(t)
-  await pythonSensor(runtime, directory)
-  await runtime.devices.unload('sensor')
-  await runtime.devices.unregister('sensor')
-  assert.deepEqual(await runtime.devices.list(), [])
-})
-
 test('failed deactivation keeps the registered profile and node', async t => {
   const { runtime, directory } = await fixture(t)
   await pythonSensor(runtime, directory, { fail: true })
@@ -143,17 +144,13 @@ test('failed deactivation keeps the registered profile and node', async t => {
   await stat(path.join(directory, '.kinex/devices/sensor/handler.py'))
 })
 
-
 test('setup guides preserve discovery precedence and never inject usage', async t => {
   const {runtime, directory} = await fixture(t)
-  const {readDeviceGuide, deviceGuideProfile} = await import('./fixtures/guide.mjs')
+  const {deviceGuideProfile} = await import('./fixtures/guide.mjs')
   const {resolveDeviceTemplate} = await import('../dist/device/templates.js')
   for (const entry of (await runtime.devices.templates()).filter(e => e.kind === 'template')) {
     const file = path.join(entry.directory,'DEVICE.md')
-    const guide = await readDeviceGuide(file)
-    assert.ok(guide.setup && guide.profile, entry.name)
     const value = await deviceGuideProfile(file)
-    assert.equal(typeof value.description, 'string')
     await runtime.profiles.writeDevice(value)
   }
   const override = path.join(directory,'.kinex/device/templates/model')

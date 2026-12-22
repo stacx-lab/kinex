@@ -11,7 +11,7 @@ outside them.
 
 Prefer vendor documentation of the commanded open and closed positions. Otherwise
 read the URDF's movable joints and their limits from the gripper's `resolved_model`
-in `kinex.profile`; the joint limits bound the range but may exceed what the
+in `device(name).profile`; the joint limits bound the range but may exceed what the
 hardware commands. Choose the joint the vendor driver actually commands; mimic
 joints follow it.
 

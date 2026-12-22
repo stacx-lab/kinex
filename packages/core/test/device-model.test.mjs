@@ -9,6 +9,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { createKinexRuntime } from '../dist/index.js'
 import { urdfTree } from '../dist/device/device-model.js'
+import { deviceTree } from '../dist/device/profile/urdf.js'
 
 async function fixture(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'kinex-urdf-'))
@@ -138,6 +139,7 @@ test('joint URDF trees validate home and links and serve helper kinematics', asy
     [{ frames: { base: root, tool: { ...root, translation_m: '???', rotation_xyzw: '???', parent: 'arm:typo' } } }, /arm:tool: unknown parent frame arm:typo/],
   ]) await assert.rejects(runtime.profiles.writeDevice({ ...arm, ...patch }), error)
   await runtime.profiles.writeDevice({ ...arm, frames: { base: root, tool: { parent: 'arm:flange', translation_m: [0, 0, .1], rotation_xyzw: [0, 0, 0, 1] } } })
+  assert.ok(deviceTree((await runtime.devices.list())[0]).links.includes('flange'))
   const result = await runtime.tools.call('exec', { python: `from kinex import finish, lib
 arm = lib.kinematics.joint_model("arm")
 seed = [0, 0, 0, -1.5, 0, 1.5, 0]

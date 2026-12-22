@@ -89,7 +89,9 @@ class DeviceHost:
                         while not client.service_is_ready():
                             await asyncio.sleep(.02)
                     elif op["transport"] == "action":
-                        await self.io._action(f"{name}.{operation}", op)
+                        client = self.io.bridge.action(f"{name}.{operation}", op)
+                        while not client.server_is_ready():
+                            await asyncio.sleep(.02)
                     elif op["direction"] == "output":
                         endpoint = op["endpoint"]
                         while not node.count_publishers(endpoint):

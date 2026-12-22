@@ -1,5 +1,6 @@
 """Lib programs use protocol operations through the ambient scope; numerical payloads stay in Python."""
 import asyncio
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace as NS, ModuleType
@@ -157,7 +158,7 @@ class Transforms(unittest.IsolatedAsyncioTestCase):
 def scope(catalog, **bridge):
     """A Scope on a bridge whose ROS side is stubbed."""
     from kinex.communication import Scope
-    return Scope(NS(**{**dict(catalog=catalog, scopes=set(), spin_error=None, publishers={}, clock=None, world_stamp=None,
+    return Scope(NS(**{**dict(catalog=catalog, scopes=set(), spin_error=None, publishers={}, actions={}, clock=None, world_stamp=None,
                               world_epoch=0, budget=None), **bridge}))
 
 
@@ -166,6 +167,38 @@ SERVICE = {"transport": "service", "direction": "input"}
 WORLD = {"world.now": {**SERVICE, "type": "custom_interfaces/srv/Now", "endpoint": "/now"},
          "world.wait": {**SERVICE, "type": "custom_interfaces/srv/Wait", "endpoint": "/wait"},
          "world.stop": {**SERVICE, "type": "std_srvs/srv/Trigger", "endpoint": "/world/stop"}}
+
+
+class DeviceRouting(unittest.IsolatedAsyncioTestCase):
+    async def test_dotted_device_names_stay_whole_for_commands_stop_and_world_time(self):
+        io = scope({"arm.left.move": {**SERVICE, "type": "std_srvs/srv/Trigger"},
+                    "arm.stop": WORLD["world.stop"], "arm.left.stop": WORLD["world.stop"],
+                    "sim.one.now": WORLD["world.now"]})
+        io.enroll = Mock()
+        io._request = AsyncMock()
+        with self.assertRaises(asyncio.CancelledError):
+            async with io:
+                await io.device("arm.left").service("move")()
+                raise asyncio.CancelledError()
+        io.enroll.assert_called_once_with("arm.left")
+        self.assertEqual([call.args[0] for call in io._request.await_args_list], ["arm.left.move", "arm.left.stop"])
+        self.assertEqual(io.world._operation("now")[0], "sim.one.now")
+
+    def test_unload_destroys_only_the_named_devices_clients(self):
+        from kinex.communication import Bridge
+        from kinex.host.runtime import Runtime
+        for first, second in (("arm", "arm.left"), ("arm.left", "arm")):
+            runtime = Runtime({})
+            bridge = runtime.bridge = Bridge.__new__(Bridge)
+            bridge.node, bridge.tf = Mock(), Mock()
+            for name in ("publishers", "clients", "actions"):
+                setattr(bridge, name, {f"{first}.move": Mock(), f"{second}.move": Mock()})
+            runtime.catalog.update(bridge.clients)
+            runtime.unload(first)
+            for table in (runtime.catalog, bridge.publishers, bridge.clients, bridge.actions):
+                self.assertEqual(list(table), [f"{second}.move"])
+            runtime.unload(second)
+            self.assertFalse(runtime.catalog)
 
 
 class Errors(unittest.IsolatedAsyncioTestCase):
@@ -231,6 +264,16 @@ class Errors(unittest.IsolatedAsyncioTestCase):
             await io.close(error)
             self.assertEqual(calls, [["arm", "world"]] if stopped else [])
 
+    async def test_discovery_failure_releases_the_standalone_bridge(self):
+        from kinex.communication import communication
+        for error in (asyncio.CancelledError(), ValueError("invalid client")):
+            bridge = scope({}, find_actions=AsyncMock(side_effect=error), close=AsyncMock()).bridge
+            with patch("kinex.communication.Bridge", return_value=bridge), self.assertRaises(type(error)):
+                async with communication():
+                    self.fail("discovery failed")
+            bridge.close.assert_awaited_once()
+            self.assertFalse(bridge.scopes)
+
     async def test_unacknowledged_commands_fail_the_scope_and_stop_devices(self):
         rclpy, duration = ModuleType("rclpy"), ModuleType("rclpy.duration")
         duration.Duration = lambda **_: None
@@ -263,6 +306,15 @@ class Errors(unittest.IsolatedAsyncioTestCase):
 class ProgramLoop(unittest.TestCase):
     """exec releases its scope after the program's own event loop has ended."""
 
+    def test_goal_completed_on_the_program_loop_can_be_closed_on_a_fresh_loop(self):
+        async def program():
+            stub = StubWorld()
+            await stub.io.act("arm.move", 1.)
+            return stub.io
+
+        io = asyncio.run(program())
+        asyncio.run(io.close())
+
     def test_naming_a_device_binds_no_loop_and_starts_no_ros(self):
         """A program may name its devices before its loop runs; ROS starts with what it awaits."""
         from kinex.communication import Scope
@@ -281,6 +333,46 @@ class ProgramLoop(unittest.TestCase):
         with self.assertRaises(RPCError) as caught:  # only what the host keeps for itself is loaded
             Scope(catalog={"_world.time": {}}, enroll=AsyncMock()).device("arm").topic("joint_state")
         self.assertEqual(caught.exception.code, "devices_not_ready")
+
+
+class Goals(unittest.TestCase):
+    """Calling an action sends its goal, and finishing leaves it to its device."""
+
+    def run_program(self, ready, accepted=True):
+        """Send a goal and finish, as exec does with the program's loop ended before its scope closes."""
+        from concurrent.futures import Future
+        log, answer = [], Future()
+        client = NS(server_is_ready=lambda: ready, send_goal_async=lambda goal, feedback_callback: log.append("sent") or answer)
+        io = scope({"arm.move": {"transport": "action", "direction": "input", "type": "x/action/Move"}}, actions={"arm.move": client})
+        io.enroll, io._stop = lambda device: log.append(f"enrolled {device}"), AsyncMock()
+
+        async def program():
+            io.act("arm.move", x=1)
+            log.append("returned")
+            raise SystemExit(0)
+
+        utilities = ModuleType("rosidl_runtime_py.utilities")
+        utilities.get_action = lambda type: NS(Goal=dict)
+        with patch.dict(sys.modules, {"rosidl_runtime_py": ModuleType("rosidl_runtime_py"), "rosidl_runtime_py.utilities": utilities}), \
+                patch("kinex.communication.message_value", lambda cls, fields: fields):
+            try:
+                asyncio.run(program())
+            except SystemExit as finished:
+                asyncio.run(io.close(finished))
+        io._stop.assert_not_called()
+        # The goal response can arrive after the loop is gone. Collect even a rejection.
+        get_result = Mock(return_value=Future())
+        answer.set_result(NS(accepted=accepted, get_result_async=get_result))
+        get_result.assert_called_once_with()
+        return log
+
+    def test_a_goal_leaves_in_its_call_and_finish_does_not_wait_for_its_answer(self):
+        for accepted in (True, False):
+            self.assertEqual(self.run_program(ready=True, accepted=accepted), ["enrolled arm", "sent", "returned"])
+
+    def test_a_goal_without_a_server_raises_in_its_call(self):
+        with self.assertRaisesRegex(RPCError, "no action server"):
+            self.run_program(ready=False)
 
 
 class StubWorld:
@@ -322,6 +414,72 @@ class StubWorld:
 
 
 class WorldTime(unittest.IsolatedAsyncioTestCase):
+    async def test_scope_close_releases_waiters_without_cancelling_a_shared_goal(self):
+        stub = StubWorld()
+        io, goal = stub.io, stub.io.act("arm.move")
+        admitted, stopped = asyncio.Event(), asyncio.Event()
+
+        async def request(reference, spec, fields, timeout_s=None):
+            if reference == "world.wait":
+                admitted.set()
+                await stopped.wait()
+            if reference == "world.stop":
+                stopped.set()
+            return NS(time_s=0., ended=[])
+
+        async def watch():
+            await goal
+
+        io._request = request
+        before = asyncio.all_tasks()
+        first, second = asyncio.create_task(watch()), asyncio.create_task(watch())
+        deadline = asyncio.create_task(io.world.wait(30))
+        async with asyncio.timeout(2):
+            await admitted.wait()
+            first.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            self.assertFalse(second.done())
+            await io.close()
+            self.assertTrue(stopped.is_set())
+            await asyncio.wait({second, deadline})
+        self.assertTrue(second.cancelled() and deadline.cancelled())
+        self.assertFalse(goal.task.done())
+        self.assertIsNone(io.world.driver)
+        self.assertFalse(asyncio.all_tasks() - before)
+
+    async def test_wait_timeout_resumes_only_its_own_cancellation_with_progress(self):
+        """A refusal may already be on its way when the driver calls stop."""
+        from kinex.errors import OperationError
+        convert = ModuleType("rosidl_runtime_py.convert")
+        convert.message_to_ordereddict = vars
+        self.enterContext(patch.dict(sys.modules, {"rosidl_runtime_py.convert": convert}))
+        for message, reached in (("cancelled", .3), ("cancelled", 0.), ("refused joint target", .3)):
+            stub, stopped = StubWorld(), asyncio.Event()
+            stub.io.catalog["world.wait"] = {**WORLD["world.wait"], "timeout_s": .02}
+
+            async def slow(reference, spec, fields, timeout_s=None):
+                if reference == "world.stop":
+                    stopped.set()
+                if reference == "world.wait" and not stopped.is_set():
+                    await asyncio.wait_for(stopped.wait(), 1)
+                    stub.time = reached
+                    raise OperationError(reference, spec["type"], NS(success=False, message=message, time_s=reached, ended=[]))
+                return await stub.request(reference, spec, fields)
+
+            stub.io._request = slow
+            with self.subTest(message=message, reached=reached):
+                if message != "cancelled":
+                    with self.assertRaisesRegex(OperationError, message):
+                        await stub.io.world.wait(1)
+                elif not reached:
+                    with self.assertRaisesRegex(TimeoutError, "world.wait advanced no world time in 0.02 s"):
+                        await stub.io.world.wait(1)
+                else:
+                    self.assertEqual(await stub.io.world.wait(1), 1.)
+                    self.assertEqual(stub.asked, [(1., 0)])
+            await stub.io.world.close()
+
     async def test_now_is_the_worlds_time_and_budget(self):
         stub = StubWorld()
         self.assertEqual(await stub.io.world.now(), (0., None, None))
@@ -446,46 +604,100 @@ class WorldTime(unittest.IsolatedAsyncioTestCase):
 
 
 class Dialog(unittest.IsolatedAsyncioTestCase):
-    async def test_a_topic_reads_its_stream_and_reopens_it(self):
-        from kinex.device import Device
+    def topics(self, retained=True):
+        """A Scope whose arm publishes a state, retained or not; send(message) publishes one, and opened counts subscriptions."""
+        node = NS(opened=0, kept=None, listeners=[])
 
-        class Stream:
-            def __init__(self):
-                self.buffer, self.latest, self.closed, self.timeouts = [], None, False, []
+        def create_subscription(cls, endpoint, receive, qos):
+            node.opened += 1
+            node.listeners.append(receive)
+            if retained and node.kept is not None:
+                receive(node.kept)
+            return receive
 
-            async def next(self, timeout_s=None):
-                self.timeouts.append(timeout_s)
-                self.latest = "message"
-                return self.latest
+        def send(message):
+            node.kept = message
+            for receive in tuple(node.listeners):
+                receive(message)
 
-            def close(self):
-                self.closed = True
-                self.latest = None
+        node.create_subscription, node.destroy_subscription, node.send = create_subscription, node.listeners.remove, send
+        utilities = ModuleType("rosidl_runtime_py.utilities")
+        utilities.get_message = lambda name: name
+        self.enterContext(patch.dict(sys.modules, {"rosidl_runtime_py": ModuleType("rosidl_runtime_py"), "rosidl_runtime_py.utilities": utilities}))
+        self.enterContext(patch("kinex.communication.qos", lambda spec, depth=None: NS(depth=depth or 1)))
+        state = {"transport": "topic", "direction": "output", "type": "x/msg/State", "endpoint": "/state",
+                 **({"qos": {"durability": "transient_local"}} if retained else {})}
+        catalog = {"arm.state": state, "arm.target": {"transport": "topic", "direction": "input", "type": "x/msg/State", "endpoint": "/target"},
+                   "camera.image": {**state, "endpoint": "/image"}}
+        return scope(catalog, node=node).open(), node
 
-        spec = {"transport": "topic", "direction": "output", "timeout_s": 3, "qos": {"durability": "transient_local"}}
-        catalog, opened = {"arm.state": spec, "arm.target": {"transport": "topic", "direction": "input"}}, []
-        io = NS(catalog=catalog, topics={}, operation=lambda reference, transport=None: catalog[reference],
-                subscribe=lambda spec, depth: opened.append(Stream()) or opened[-1], publish=AsyncMock())
-        state = Device(io, "arm").topic("state")
-        self.assertFalse(opened)  # naming a topic subscribes to nothing
+    async def test_a_topic_reads_its_stream_and_the_message_it_retains(self):
+        io, node = self.topics()
+        state = io.device("arm").topic("state")
+        self.assertEqual(node.opened, 0)  # naming a topic subscribes to nothing
         self.assertIsNone(state.latest)
-        self.assertEqual((await state.next(), opened[0].timeouts, state.latest), ("message", [3], "message"))
+        node.send("first")
+        self.assertEqual((await state.next(), state.latest, node.opened), ("first", "first", 1))
         # A topic that retains its last message is subscribed to again when none is unread: it is sent that message.
-        await state.next(timeout_s=1)
-        self.assertEqual((len(opened), opened[0].closed, opened[1].timeouts, state.latest), (2, True, [1], "message"))
-        opened[1].buffer.append("unread")
-        await state.next()
-        self.assertEqual(len(opened), 2)
+        self.assertEqual((await state.next(timeout_s=1), node.opened, len(node.listeners)), ("first", 2, 1))
+        node.send("unread")
+        await asyncio.sleep(0)
+        self.assertEqual((await state.next(), node.opened), ("unread", 2))
         state.close()
-        self.assertTrue(opened[1].closed)
+        self.assertFalse(node.listeners)
         async for message in state:  # following it opens it again
             break
-        self.assertEqual((len(opened), opened[2].timeouts), (3, [None]))
-        target = Device(io, "arm").topic("target")
-        await target.publish({"data": 1})
-        io.publish.assert_awaited_once_with("arm.target", {"data": 1})
+        self.assertEqual((message, node.opened), ("unread", 3))
         with self.assertRaisesRegex(TypeError, "not a device output"):
-            target.latest
+            io.device("arm").topic("target").latest
+
+    async def test_tasks_that_wait_for_one_topic_all_get_its_next_message(self):
+        """One coroutine per arm reads the same device: in a paused world, and as it publishes."""
+        for retained in (True, False):
+            with self.subTest(retained=retained):
+                io, node = self.topics(retained)
+                state = io.device("arm").topic("state")
+                both = asyncio.gather(state.next(timeout_s=1), state.next(timeout_s=1))
+                await asyncio.sleep(0)
+                node.send("one")
+                self.assertEqual(await both, ["one", "one"])
+                if retained:
+                    self.assertEqual(await asyncio.gather(state.next(timeout_s=1), state.next(timeout_s=1)), ["one", "one"])
+                gone = asyncio.ensure_future(state.next())
+                await asyncio.sleep(0)
+                gone.cancel()  # a task that stopped waiting takes no message
+                node.send("two")
+                self.assertEqual(await state.next(timeout_s=1), "two")
+
+    async def test_a_camera_read_leaves_other_readers_their_subscriptions(self):
+        from kinex.common.camera import frame
+        io, node = self.topics(retained=False)
+        camera = io.device("camera")
+        followed = asyncio.ensure_future(camera.topic("image", depth=1).next(timeout_s=1))
+        early, late = asyncio.ensure_future(frame(camera, timeout_s=1)), asyncio.ensure_future(frame(camera, timeout_s=1))
+        await asyncio.sleep(0)
+        node.listeners[1]("early")  # reaches the first read alone, which then closes its own subscription
+        self.assertEqual(await early, ("early", None))
+        node.send("late")
+        self.assertEqual((await late, await followed), (("late", None), "late"))
+
+    async def test_a_json_service_takes_what_a_json_action_does(self):
+        io = scope({"sam.segment": {**SERVICE, "type": "custom_interfaces/srv/Json", "endpoint": "/segment"}})
+        io._request = AsyncMock(return_value=NS(response="{}"))
+        await io.device("sam").service("segment")(point=np.array([1, 2]), file=Path("a.png"))
+        self.assertEqual(json.loads(io._request.await_args.args[2]["request"]), {"point": [1, 2], "file": "a.png"})
+
+    def test_a_recording_keeps_its_rate_as_samples_jitter(self):
+        import random
+        from kinex.host.recording import Recording
+        jitter = random.Random(0)
+        for source, rate in ((30, 30), (60, 30), (30, 15), (10, 2)):
+            recording = Recording(NS(), ".", {"camera.image": {"rate": rate}})
+            stamps = [round((1 + i / source + jitter.uniform(-.001, .001)) * 1e9) for i in range(source * 10)]
+            kept = [stamp for stamp in stamps if recording.scheduled("camera.image", 0, stamp)]
+            self.assertAlmostEqual(len(kept), rate * 10, delta=1, msg=(source, rate))
+        self.assertFalse(recording.scheduled("camera.image", 0, stamps[-1]))  # a paused world repeats no sample
+        self.assertTrue(recording.scheduled("camera.image", 1, 0))  # a clock that starts again starts the schedule
 
     def test_plain_converts_messages_poses_arrays_records_and_non_finite_numbers(self):
         from dataclasses import dataclass

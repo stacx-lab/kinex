@@ -1,7 +1,6 @@
-import { shortID } from "@kinex/core/util/id"
 import path from "node:path"
 import { createHash } from "node:crypto"
-import { readFile, mkdir, rename, writeFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { ProfileStore } from "@kinex/core/device/profile/store"
 import { parse as parseYaml } from "yaml"
 import { NamedError } from "@kinex/core/util/error"
@@ -22,12 +21,6 @@ function absent(error: unknown): undefined {
 }
 export async function optionalText(file: string): Promise<string | undefined> {
   return readFile(file, "utf8").catch(absent)
-}
-export async function atomicJSON(file: string, value: unknown) {
-  await mkdir(path.dirname(file), { recursive: true })
-  const temporary = `${file}.${shortID()}.tmp`
-  await writeFile(temporary, JSON.stringify(value, null, 2) + "\n")
-  await rename(temporary, file)
 }
 export function pointer(value: unknown, selector: string): unknown {
   let selected = value

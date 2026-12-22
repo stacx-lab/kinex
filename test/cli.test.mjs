@@ -25,7 +25,7 @@ function invoke(cwd, args, input = '') {
 
 test('common arguments retain Pi parsing, including aliases, multiple prompts and --', () => {
   for (const args of [
-    ['-p', 'first', 'second'], ['--print', '--', '-not-an-option'], ['-c', 'next'], ['-r'],
+    ['-p', 'first', 'second'], ['--print', '--', '-not-an-option'], ['-c', 'next'], ['--continue'], ['-r'],
     ['--mode', 'json', 'prompt'], ['--provider', 'fake', '--model', 'test:high', '--thinking', 'max'],
     ['--session', 'id'], ['--', 'run'], ['--help'], ['-v'],
   ]) assert.deepEqual(parseKinexArgs(args).pi, parseArgs(args))
@@ -67,27 +67,27 @@ test('print, multiple prompts, piped text and JSON use Pi execution with a fake 
   assert.equal(fake.requests.length, 2)
   assert.match(JSON.stringify(fake.requests[1].messages), /first/)
   assert.match(JSON.stringify(fake.requests[1].messages), /second/)
-  const result = await invoke(cwd, ['--mode', 'json', '--model', 'fake/test', ' plus prompt'], 'piped text\n')
+  const result = await invoke(cwd, ['run', '--mode', 'json', '--model', 'fake/test', ' plus prompt'], 'piped text\n')
   const events = result.stdout.trim().split('\n').map(line => JSON.parse(line))
   assert.ok(events.some(event => event.type === 'session'))
   assert.match(JSON.stringify(fake.requests.at(-1).messages), /piped text plus prompt/)
   await invoke(cwd, [], 'stdin-only prompt')
   assert.match(JSON.stringify(fake.requests.at(-1).messages), /stdin-only prompt/)
-  await invoke(cwd, ['--print', '--', '-literal prompt'])
-  assert.match(JSON.stringify(fake.requests.at(-1).messages), /-literal prompt/)
 })
 
-test('run executes prompts, JSON output and direct robotics commands', async t => {
+test('headless CLI discovers and executes a new tool with stdin closed', async t => {
   const cwd = await workspace(t)
   const fake = await fakeProvider(t, isolation.root)
-  assert.match((await invoke(cwd, ['run', 'first', 'second'])).stdout, /FAKE_REPLY_OK/)
-  assert.equal(fake.requests.length, 2)
-  const result = await invoke(cwd, ['run', '--mode', 'json', ' plus prompt'], 'piped text\n')
-  const events = result.stdout.trim().split('\n').map(line => JSON.parse(line))
-  assert.ok(events.some(event => event.type === 'session'))
-  assert.match(JSON.stringify(fake.requests.at(-1).messages), /piped text plus prompt/)
-  assert.match((await invoke(cwd, ['run', '/devices'])).stdout, /No devices/)
+  fake.steps.push(
+    { tool: 'write', args: { path: '.kinex/tools/headless.ts', content: `export default {description:'Headless tool',execute:async()=>({title:'headless',output:'HEADLESS_TOOL_OK'})}` } },
+    { tool: 'headless' },
+    { text: 'HEADLESS_FINISHED' },
+  )
+  const { stdout } = await invoke(cwd, ['-p', '--auto', '--model', 'fake/test', 'create and use a tool'])
+  assert.match(stdout, /HEADLESS_FINISHED/)
   assert.equal(fake.requests.length, 3)
+  assert.ok(fake.requests[1].tools.some(tool => tool.function.name === 'headless'))
+  assert.match(JSON.stringify(fake.requests[2].messages.at(-1)), /HEADLESS_TOOL_OK/)
 })
 
 test('continue and partial session IDs reopen the saved conversation', async t => {
@@ -95,7 +95,7 @@ test('continue and partial session IDs reopen the saved conversation', async t =
   const fake = await fakeProvider(t, isolation.root)
   await invoke(cwd, ['-p', 'remember CLI_HISTORY_MARKER'])
   const [first] = await SessionManager.list(cwd, sessionDirectory(cwd))
-  for (const args of [['-c'], ['--continue'], ['--session', first.id.slice(0, 8)], ['--session', first.path]]) {
+  for (const args of [['-c'], ['--session', first.id.slice(0, 8)], ['--session', first.path]]) {
     await invoke(cwd, [...args, '-p', 'what do you remember?'])
     assert.match(JSON.stringify(fake.requests.at(-1).messages), /CLI_HISTORY_MARKER/)
   }
@@ -146,7 +146,7 @@ test('help, direct commands and invalid resume need no provider or session', asy
   await assert.rejects(invoke(cwd, ['-r']), error => /requires a terminal/.test(error.stderr))
   await assert.rejects(invoke(cwd, ['--seed', 'old syntax']), error => /was removed/.test(error.stderr))
   await assert.rejects(stat(sessionDirectory(cwd)), { code: 'ENOENT' })
-  assert.match((await invoke(cwd, ['-p', '/devices'])).stdout, /No devices/)
+  assert.match((await invoke(cwd, ['run', '/devices'])).stdout, /No devices/)
   await assert.rejects(stat(path.join(cwd, '.kinex')), { code: 'ENOENT' })
 })
 

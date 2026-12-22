@@ -97,7 +97,7 @@ class Recording:
         self.operations, self.tf = operations, tf
         self.periods = {name: max(1, round(1e9 / spec["rate"])) for name, spec in operations.items()}
         self.tasks, self.streams = [], []
-        self.counts, self.last = {}, {}
+        self.counts, self.due = {}, {}  # due: operation -> (epoch, world time its next sample is due)
         self.samples = self.skipped = self.frames = 0
         self.error = None
         self.writer = self.index = self.storage = None
@@ -174,6 +174,19 @@ class Recording:
             self.videos[name] = Video(encoder, self.directory, name.rsplit(".", 1)[-1], spec["rate"])
         return self.videos[name]
 
+    def scheduled(self, name, epoch, stamp):
+        """Whether a sample is due: its rate's schedule starts at the first one and keeps its phase, so samples that
+        come a little early or late keep the rate. Early is up to 10 ms, the step of the real world's clock."""
+        period = self.periods[name]
+        started, due = self.due.get(name, (None, 0))
+        if started != epoch:
+            due = stamp
+        elapsed = stamp + min(period // 3, 10_000_000) - due
+        if elapsed < 0:
+            return False
+        self.due[name] = epoch, due + (elapsed // period + 1) * period
+        return True
+
     async def consume(self, name, op, stream):
         from rclpy.serialization import serialize_message
         try:
@@ -184,12 +197,10 @@ class Recording:
                 while self.io.bridge.world_stamp is None:
                     await asyncio.sleep(.01)
                 stamp, epoch = self.io.bridge.world_stamp, self.io.bridge.world_epoch
-                previous = self.last.get(name)
                 if name in self.operations and op["direction"] == "output" and op["type"] != "rosgraph_msgs/msg/Clock":
-                    if previous is not None and previous[0] == epoch and stamp - previous[1] < self.periods[name]:
+                    if not self.scheduled(name, epoch, stamp):
                         self.skipped += 1
                         continue
-                self.last[name] = (epoch, stamp)
                 received = self.wall + time.monotonic_ns() - self.monotonic
                 video = self.video(name, op, message)
                 if video is not None:

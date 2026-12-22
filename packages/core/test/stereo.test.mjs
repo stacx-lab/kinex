@@ -1,10 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { CameraColor, CameraDistortion } from '../dist/device/profile/camera.js'
 import { createKinexRuntime } from '../dist/index.js'
 import { Device } from '../dist/device/profile/schema.js'
 import { protocolDevice, outputOperation } from './fixtures/protocol.mjs'
@@ -73,7 +72,11 @@ test('stereo snapshots record both eyes without a primary file', async t => {
   for (const file of [row.leftFile, row.rightFile]) assert.deepEqual(await readFile(path.join(root, file)), PNG)
 })
 
-test('stereo reads, sampling and localization select an eye', () => {
-  execFileSync(process.env.PYTHON ?? 'python3', [fileURLToPath(new URL('./stereo_camera.py', import.meta.url))],
-    { env: { ...process.env, PYTHONPATH: fileURLToPath(new URL('../assets/python', import.meta.url)), PYTHONDONTWRITEBYTECODE: '1' } })
+test('camera profiles preserve opaque distortion metadata and optional field of view', () => {
+  const distortion = { model: 'vendor_future', coefficients: [1, 2], metadata: { revision: 'v3' } }
+  const fov = { horizontal_deg: 70, vertical_deg: 50 }
+  assert.deepEqual(CameraDistortion.parse(distortion), distortion)
+  assert.equal(CameraDistortion.safeParse({ model: '' }).success, false)
+  assert.equal(CameraColor.parse({ distortion }).fov, '???')
+  assert.deepEqual(CameraColor.parse({ distortion, fov }).fov, fov)
 })

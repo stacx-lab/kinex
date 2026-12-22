@@ -5,10 +5,11 @@
 and what its mode keeps beside these: the versions of what it makes, and its jobs by kind.
 
 A job is one detached process doing one piece of work in a folder of its own: the driver
-writes input.json and starts it, claim.json names its process, and result.json, written
-once, marks it finished. A job without a result whose process is gone was abandoned. Jobs
+writes input.json and starts it, the job holds claim.json locked until it exits, and
+result.json marks it finished. A job without a result or a live claim was abandoned. Jobs
 outlive the driver and share state with it only through files: a JSON file is either
 absent or complete, and a folder is reserved by creating it."""
+import fcntl
 import json
 import os
 import shutil
@@ -72,14 +73,13 @@ def copy(source, target, ignore=None):
         shutil.copy2(source, target, follow_symlinks=False)
 
 
-def alive(pid):
+def locked(file):
+    """The owner holds an exclusive lock until exit, even if the driver goes away."""
     try:
-        os.kill(pid, 0)
-    except PermissionError:
+        fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
         return True
-    except ProcessLookupError:
-        return False
-    return True
+    return False
 
 
 # Stopping. The driver and each job stop on SIGTERM or SIGINT: a job kills the process
@@ -159,7 +159,7 @@ class Job:
     state: str  # running, finished or abandoned
 
 
-# The jobs this driver started: they are reaped, or a finished one would look alive.
+# Reap detached children while this driver is still around.
 _started = []
 
 
@@ -171,8 +171,13 @@ def jobs_in(folder):
         input = read_json(dir / "input.json")
         if input is None:
             continue
-        claim, result = read_json(dir / "claim.json"), read_json(dir / "result.json")
-        jobs.append(Job(id, dir, input, claim, result, "finished" if result else "running" if claim and alive(claim["pid"]) else "abandoned"))
+        claim, active = None, False
+        if (dir / "claim.json").exists():
+            with open(dir / "claim.json") as file:
+                claim, active = json.load(file), locked(file)
+        # Read the result last: it may have appeared just before the lock was released.
+        result = read_json(dir / "result.json")
+        jobs.append(Job(id, dir, input, claim, result, "finished" if result else "running" if active else "abandoned"))
     return jobs
 
 
@@ -197,11 +202,15 @@ def start_job(layout, folder, prefix, input):
     """Opens a job folder and starts its process (main.py <mode> job) in a session of its own."""
     dir = reserve(folder, prefix)
     write_json(dir / "input.json", input)
-    with open(dir / "job.log", "a") as log:
+    # Pass the locked file through exec so the job owns it from the instant it starts.
+    with open(dir / "claim.tmp", "x") as claim, open(dir / "job.log", "a") as log:
+        fcntl.flock(claim, fcntl.LOCK_EX)
         child = subprocess.Popen([sys.executable, MAIN, layout.name, "job", dir], start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-    _started.append(child)
-    write_json(dir / "claim.json", {"pid": child.pid, "startedAt": now()})
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(claim.fileno(),))
+        _started.append(child)
+        json.dump({"pid": child.pid, "startedAt": now()}, claim)
+        claim.flush()
+        os.rename(claim.name, dir / "claim.json")
     return dir
 
 
@@ -209,17 +218,25 @@ def stop_job(job):
     """Asks a running job to stop: its process ends its session and stops its simulator itself."""
     if job.state != "running" or not job.claim:
         return False
-    os.kill(job.claim["pid"], signal.SIGTERM)
+    with open(job.dir / "claim.json") as claim:
+        if not locked(claim):
+            return False
+        try:
+            os.kill(job.claim["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            return False
     return True
 
 
 def sessions(file):
     """The entries of a Kinex session file; a line a session killed at its deadline left half-written is skipped."""
-    for line in Path(file).read_text().split("\n") if os.path.exists(file) else []:
-        try:
-            yield json.loads(line)
-        except ValueError:
-            pass
+    if os.path.exists(file):
+        with open(file, "rb") as lines:
+            for line in lines:
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    pass
 
 
 def spent(entries):
@@ -250,4 +267,4 @@ def finish_job(dir, result):
 
 
 def cost(jobs):
-    return sum((job.result or {}).get("usage", {}).get("cost", 0) for job in jobs)
+    return sum(((job.result or {}).get("usage") or usage(job.dir)).get("cost", 0) for job in jobs)

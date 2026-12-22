@@ -14,7 +14,7 @@ import { warmLoadedDevices, type Activation, loadDevice, unloadDevice, reloadDev
 import { observeDevices, type DeviceEvent } from "./device/observe.ts"
 import { Recorder, type RecorderHost, type RecordingEvent, type StartInput, type SnapInput, type StopInput, type ExecutionEvent } from "./record/recorder.ts"
 import { listSkills, loadSkill } from "./skill/index.ts"
-import { loadTools, toModelSchema } from "./tool/registry.ts"
+import { findTool, loadTools, toModelSchema } from "./tool/registry.ts"
 import { execute, type Context, type Def } from "./tool/tool.ts"
 import { PermissionDeniedError, QuestionDeclinedError } from "./tool/errors.ts"
 
@@ -66,7 +66,6 @@ export function createKinexRuntime(options: RuntimeOptions) {
     Recorder.configure({ emit, exportTrace: options.host?.exportTrace })
     return observeDevices((event) => emit({ type: "device", event }))
   })
-  const tools = () => loadTools(directory, { enableRecording: options.enableRecording, reservedToolNames: options.reservedToolNames })
   const activation = async (pending: Promise<Activation>) => {
     const value = await pending
     track(value.ready)
@@ -107,12 +106,13 @@ export function createKinexRuntime(options: RuntimeOptions) {
     },
     tools: {
       list: () => operation(async () => {
-        const loaded = await tools()
+        const loaded = await loadTools(directory, options)
         return { tools: [...loaded.tools.values()].map(toModelSchema), problems: loaded.problems }
       }),
+      find: (name: string) => operation(() => findTool(directory, name, options)),
       execute: executeTool,
       call: (name: string, input: unknown, call: ToolInvocation) => scopedOperation(async signal => {
-        const def = (await tools()).tools.get(name)
+        const def = await findTool(directory, name, options)
         if (!def) throw new Error(`unknown tool "${name}"`)
         return executeTool(def, input, { ...call, signal })
       }, call.signal),
@@ -122,13 +122,13 @@ export function createKinexRuntime(options: RuntimeOptions) {
       load: (name: string) => operation(() => loadSkill(directory, name)),
     },
     devices: {
-      operations: () => operation(async () => (await ProfileStore.listDevices(directory)).map(device => ({
+      operations: () => operation(async () => (await ProfileStore.listDevices(directory, "describe")).map(device => ({
         name: device.name, loaded: device.loaded, operations: device.operations,
       }))),
       warmLoaded: () => run(() => state.warm ??= operation(async () => {
         const values = await warmLoadedDevices(directory, abort.signal)
         return Promise.all(values.map(value => activation(Promise.resolve(value))))
-      })),
+      }).catch((error: unknown) => { state.warm = undefined; throw error })),
       list: () => operation(() => ProfileStore.listDevices(directory)),
       templates: () => operation(() => listDeviceTemplates(directory)),
       unregister: (name: string, signal?: AbortSignal) => scopedOperation(abort => deviceTransition(directory, name, async () => {

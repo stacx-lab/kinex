@@ -1,2 +1,2 @@
-Manage one device's lifecycle: deviceID and action. load starts the device and waits until it is ready, unload releases it, status reports readiness without starting anything, and stop runs the device's declared stop and cancels the programs that commanded it.
+Manage one device's lifecycle: deviceID and action. load starts the device and waits until it is ready, unload releases it, and status reports readiness without starting anything.
 Programs in exec read and command devices.
