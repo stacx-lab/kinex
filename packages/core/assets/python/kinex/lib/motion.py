@@ -4,7 +4,6 @@ A program submits a plan through the device's declared command operation, waits 
 the world clock and verifies measured arrival.
 """
 
-import bisect
 import math
 from dataclasses import dataclass
 from numbers import Real
@@ -41,6 +40,10 @@ def planning_limits(joints, max_velocity=None, max_acceleration=None):
     return np.array(result, dtype=float)
 
 
+def _quintic(t):
+    return t**3 * (10 + t * (-15 + 6*t))
+
+
 def trajectory(joints, start, target, period_s, fraction=1.0, max_velocity=None, max_acceleration=None, *, check_limits=True, start_tolerance=0):
     """Plan a synchronized rest-to-rest joint move, without device I/O.
 
@@ -71,8 +74,7 @@ def trajectory(joints, start, target, period_s, fraction=1.0, max_velocity=None,
         raise ValueError("trajectory exceeds one million references")
     result = []
     for tick in range(1, count + 1):
-        t = tick / count
-        scale = t ** 3 * (10 + t * (-15 + 6 * t))
+        scale = _quintic(tick / count)
         result.append([a + d * scale for a, d in zip(start, delta)])
     result[-1] = [q if j["type"] == "continuous" else goal
                   for q, goal, j in zip(result[-1], target, joints)]
@@ -141,30 +143,40 @@ def cartesian(model, start, poses, period_s, max_step_m=0.005, max_step_rad=0.05
                           {"reason": "discontinuity", "waypoint": index + 1, "waypoints": len(waypoints),
                            "joints": dict(zip(names, q)), "travel_rad": {n: a - b for n, a, b in zip(names, q, previous)}})
         path.append(q)
-    velocities, accelerations = planning_limits(joints, max_velocity, max_acceleration)
-    # Each step's share of the move: its slowest joint at the velocity (and acceleration) limit.
-    steps = [max(abs(b - a) / (v * fraction) for a, b, v in zip(p, q, velocities)) for p, q in zip(path, path[1:])]
-    pulls = [max(abs(b - a) / (c * fraction) for a, b, c in zip(p, q, accelerations)) for p, q in zip(path, path[1:])]
-    # When each segment ends, by the exact extrema of 10s^3 - 15s^4 + 6s^5, as trajectory() bounds a straight joint move.
-    clock = [0.0]
+    velocity, acceleration = fraction * planning_limits(joints, max_velocity, max_acceleration)
+    path = np.asarray(path)
+    segments, count = [], 0
     for first, last in zip(ends, ends[1:]):
-        clock.append(clock[-1] + max(1.875 * sum(steps[first:last]), math.sqrt(10 / math.sqrt(3) * sum(pulls[first:last]))))
-    duration = max(period_s, clock[-1])
-    count = math.ceil(duration / period_s)
-    if count > 1_000_000:
-        raise ValueError("trajectory exceeds one million references")
-    cumulative = [0.0]
-    for step in steps:
-        cumulative.append(cumulative[-1] + step)
-    result = []
-    for tick in range(1, count + 1):
-        now = tick / count * clock[-1]
-        i = max(1, bisect.bisect_left(clock, now))
-        t = (now - clock[i - 1]) / (clock[i] - clock[i - 1]) if now else 1.0
-        reach = cumulative[ends[i - 1]] + t ** 3 * (10 + t * (-15 + 6 * t)) * (cumulative[ends[i]] - cumulative[ends[i - 1]])
-        k = min(len(path) - 1, max(1, bisect.bisect_left(cumulative, reach)))
-        width = cumulative[k] - cumulative[k - 1]
-        s = (reach - cumulative[k - 1]) / width if width > 0 else 1.0
-        result.append([a + s * (b - a) for a, b in zip(path[k - 1], path[k])])
-    result[-1] = list(path[-1])
-    return Trajectory(actions=np.array(result, dtype=float), duration_s=duration)
+        rows = _segment(path[first:last + 1], period_s, velocity, acceleration, 1_000_000 - count)
+        if len(rows):
+            segments.append(rows)
+            count += len(rows)
+    if not segments:
+        return Trajectory(path[-1:], period_s)
+    return Trajectory(np.concatenate(segments), count * period_s)
+
+
+def _segment(path, period, velocity, acceleration, remaining):
+    """Sample one straight tool segment. Interpolate through the IK solutions without joint overshoot."""
+    import numpy as np
+    from scipy.interpolate import PchipInterpolator
+
+    distance = np.abs(np.diff(path, axis=0)).sum(axis=0)
+    duration = max(rest_to_rest_s(d, v, a) for d, v, a in zip(distance, velocity, acceleration))
+    if not duration:
+        return path[:0]
+    curve = PchipInterpolator(np.linspace(0, 1, len(path)), path)
+    # The straight-joint estimate can be short on a curved path. Check the actual samples
+    # and stretch just this segment (speed scales as 1/time, acceleration as 1/time²).
+    count = math.ceil(duration / period)
+    while count <= remaining:
+        rows = curve(_quintic(np.linspace(0, 1, count + 1)))
+        rows[0], rows[-1] = path[0], path[-1]
+        speed = np.diff(rows, axis=0) / period
+        # Each side of a corner gets half the allowed velocity change, even on a reversal.
+        change = np.diff(speed, axis=0, prepend=-speed[:1], append=-speed[-1:])
+        scale = max(np.max(np.abs(speed) / velocity), np.sqrt(np.max(np.abs(change) / (period * acceleration))))
+        if scale <= 1 + 1e-10:
+            return rows[1:]
+        count = math.ceil(count * scale)
+    raise ValueError("trajectory exceeds one million references")

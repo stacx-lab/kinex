@@ -445,6 +445,9 @@ gripper's approach axis, and `position_only` ignores rotation.
 approaching, retracting and lifting: local IK solves each waypoint from the previous one,
 a jump between waypoints raises `IKError` with reason `discontinuity`, and each straight
 segment is timed from rest to rest by the same limits as `lib.motion.trajectory`.
+The planner interpolates the IK solutions with a shape-preserving cubic, then checks
+the sampled joint speeds and accelerations. It adds ticks to a segment until it fits.
+The tool stops at each supplied pose, so give the corners of the path.
 
 The runtime of each ROS domain keeps the domain's tf2 history. Use
 `await lib.frames.lookup_transform(target, source, stamp=None, timeout_s=5)`,
