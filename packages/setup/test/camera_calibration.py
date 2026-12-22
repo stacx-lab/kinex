@@ -260,7 +260,7 @@ class HandEye(unittest.TestCase):
 
     def test_turning_about_one_axis_is_refused(self):
         for solve in self.solve([(yaw, 0) for yaw in (-40, 0, 40, -20, 20, -30, 30)]):
-            with self.assertRaisesRegex(calibration.CalibrationError, "nearly one axis"):
+            with self.assertRaisesRegex(calibration.CalibrationError, "about a second axis"):
                 solve()
 
     def test_a_ring_of_close_views_solves_in_any_order(self):

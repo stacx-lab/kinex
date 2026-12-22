@@ -45,15 +45,13 @@ def _motions(links, boards):
     """The relative motions A X = X B between all pairs of views, refused unless they determine X."""
     pairs = [(np.linalg.inv(links[j]) @ links[i], boards[j] @ np.linalg.inv(boards[i]))
              for i, j in itertools.combinations(range(len(links)), 2)]
-    spread = max(_angle(a[:3, :3]) for a, _ in pairs)
+    # Turning about one axis leaves the mount's translation along it unknown, while the residual stays small.
+    axes = np.array([_axis(a[:3, :3]) for a, _ in pairs])
+    main = np.linalg.svd(axes)[2][0]
+    spread = np.degrees(2 * np.arcsin(np.linalg.norm(axes - np.outer(axes @ main, main), axis=1).max() / 2))
     if spread < 15:
-        raise CalibrationError(f"insufficient rotation diversity (max relative rotation {spread:.1f} deg; need > 15, ideally > 20)")
-    # The mount's translation along a direction shows only in how far the rotations move that direction. Below a tenth
-    # of a unit, as when the arm turned about one axis, ordinary noise moves it by centimetres while the residual stays small.
-    seen = np.linalg.svd(np.vstack([a[:3, :3] - np.eye(3) for a, _ in pairs]), compute_uv=False)[-1] / np.sqrt(len(pairs))
-    if seen < .1:
-        raise CalibrationError(f"the views turn about nearly one axis ({seen:.3f}; need >= 0.1), which leaves the mount's "
-                               "translation along it unknown: add views tilted 20 deg or more about another axis")
+        raise CalibrationError(f"insufficient rotation diversity (max relative rotation {spread:.1f} deg about a second axis; "
+                               "need > 15, ideally > 20)")
     return [(a, b) for a, b in pairs if _angle(a[:3, :3]) < 170]  # near a half turn the axis has no sure sign
 
 
