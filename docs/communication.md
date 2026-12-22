@@ -382,10 +382,10 @@ timeout stops every device the program commanded, from its scope and again from 
 host once the program has ended; a wait abandoned inside a scope stops its world.
 Releasing a scope ends the program's subscriptions and the processes it left running,
 and leaves the runtime's clients as they were. A program that does not end within a
-second of its cancellation is ended with its runtime, and the host stops its devices. Any host stop of a device, through `device_stop`, `/stop`,
-a device call's `stop` action or the runtime API, also cancels running
-invocations that commanded it. Uncertain commands are not retried. Unload releases
-owned nodes and stops according to the declared device contract, without
+second of its cancellation is ended with its runtime, and the host stops its devices.
+Any host stop of a device, through `device_stop`, `/stop` or the runtime API, also
+cancels running invocations that commanded it. Uncertain commands are not retried.
+Unload releases owned nodes and stops according to the declared device contract, without
 terminating borrowed services. Disposal unloads the device hosts one at a time,
 so none deletes its ROS participant while another's departure is still being
 announced in it.
@@ -480,11 +480,11 @@ to a model device. Pass an image to `finish(file=...)` to attach it for the mode
 
 ## Native validation
 
-`custom_interfaces` defines only the `Json`, `Now` and `Wait`
-services; commands and observations use standard ROS messages, and actions standard
+`custom_interfaces` defines only the `Json`, `Now` and `Wait` services and the `Json`
+action; commands and observations use standard ROS messages, and other actions standard
 ROS actions such as those of `control_msgs`, which Kinex Python installs. The ROS
 providers build it from `packages/core/assets/ros`; build that directory in any
-other ROS environment that calls these services.
+other ROS environment that uses them.
 [kinex-sim](https://github.com/stacx-lab/kinex-sim) serves `Wait` and `Json`
 from its own byte-identical copy of the package, so neither project needs the
 other's checkout to build.

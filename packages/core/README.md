@@ -95,7 +95,8 @@ asyncio.run(main())
 
 - `tools.list()` returns input JSON schemas plus discovery problems; defaulted
   arguments remain optional for host validation. `tools.call()`
-  rescans, validates arguments, checks permissions and returns normalized results.
+  finds the tool, scanning custom ones only for a name that is not builtin, validates
+  arguments, checks permissions and returns normalized results; `tools.find()` only finds it.
 - `skills.list()/load()` and `context()` provide discovered skills and robotics
   context (shared instructions, guide roots, skills, recording and Python
   environment) for the host's prompt, plus `lib`, the function library's top-level modules. Python
@@ -210,7 +211,7 @@ standalone shows the highlighted source or the file beneath it.
 `args` defaults to `{}` and is read with `kinex.args()`; `argv` defaults to `[]`
 and populates `sys.argv[1:]`. Execution lazily prepares and reuses Kinex's managed
 Python; exec has no interpreter option. `timeout_s` defaults to 120 wall-clock
-seconds. Each invocation uses a fresh process; stdin receives EOF. Owned
+seconds. Programs share a Python runtime that stays up between them; stdin receives EOF. Owned
 subprocesses are terminated when the invocation ends, including on success.
 
 `kinex.finish(result=None, file=None)` ends the program and is the only way it

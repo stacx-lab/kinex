@@ -14,7 +14,7 @@ Write `profile.yaml` and `workspace.yaml` only with profile_write.
 
 ## Devices
 
-A device is a profile plus the ROS topics and services its nodes serve. Its
+A device is a profile plus the ROS topics, services and actions its nodes serve. Its
 descriptions are its contract; operation names come from the profile, not the type.
 Only nodes touch SDKs, simulators and model services, and hold persistent resources.
 The world device owns time. The device tool manages a device's lifecycle; programs in exec read and command it.
