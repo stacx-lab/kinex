@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, writeFile, readlink, rm, symlink } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { mkdtemp, mkdir, readFile, writeFile, readlink, realpath, rm, stat, symlink } from 'node:fs/promises'
 import path from 'node:path'
 import { lock } from 'proper-lockfile'
 import { prepareAuthPath } from '../dist/auth.js'
@@ -48,4 +50,50 @@ test('credential bridge preserves conflicting files and links', async t => {
   await assert.rejects(prepareAuthPath(agent, state), { name: 'AuthPathConflict' })
   assert.equal(await readlink(auth), 'elsewhere.json')
   assert.equal(await readFile(target, 'utf8'), '{"data":"untouched"}')
+})
+
+test('campaign help leaves the original credentials in place', async t => {
+  const { agent, state, target } = await storage(t)
+  await writeFile(target, '{}')
+  const env = { ...process.env, KINEX_CONFIG_DIR: path.dirname(agent), KINEX_DATA_DIR: path.dirname(state) }
+  const cli = fileURLToPath(new URL('../bin/kinex.mjs', import.meta.url))
+  execFileSync(process.execPath, [cli, 'code-as-skill', 'run', '--help'], { env })
+  await assert.rejects(readlink(target), { code: 'EINVAL' })
+})
+
+test('a surviving auth link works after the data directory or credentials are cleared', async t => {
+  const { agent, state, target } = await storage(t)
+  await prepareAuthPath(agent, state)
+  await rm(state, { recursive: true })
+  await writeFile(await prepareAuthPath(agent, state), '{}')
+  await prepareAuthPath(agent, state, true)
+  await rm(path.join(state, 'credentials'), { recursive: true })
+  await prepareAuthPath(agent, state, true)
+  assert.equal(await readFile(target, 'utf8'), '{}')
+})
+
+test('campaigns keep the original credentials and share their refresh lock with regular sessions', async t => {
+  const { agent, state, auth, target } = await storage(t)
+  await writeFile(target, '{"token":"original"}', { mode: 0o600 })
+  const before = await stat(target)
+  await Promise.all([prepareAuthPath(agent, state, true), prepareAuthPath(agent, state, true)])
+  const file = path.join(state, 'credentials/auth.json')
+  assert.equal(await realpath(auth), await realpath(file))
+  assert.equal((await stat(file)).ino, before.ino)
+  const release = await lock(auth)
+  try { await assert.rejects(lock(target), { code: 'ELOCKED' }) }
+  finally { await release() }
+  await writeFile(file, '{"token":"updated"}')
+  assert.equal(await readFile(await prepareAuthPath(agent, state), 'utf8'), '{"token":"updated"}')
+})
+
+test('a campaign never overwrites a conflicting credential file', async t => {
+  const { agent, state, target } = await storage(t)
+  const saved = path.join(state, 'credentials/auth.json')
+  await mkdir(path.dirname(saved))
+  await writeFile(saved, 'other')
+  await writeFile(target, 'original')
+  await assert.rejects(prepareAuthPath(agent, state, true), { name: 'AuthPathConflict' })
+  assert.equal(await readFile(saved, 'utf8'), 'other')
+  assert.equal(await readFile(target, 'utf8'), 'original')
 })

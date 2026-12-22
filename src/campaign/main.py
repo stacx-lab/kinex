@@ -12,13 +12,14 @@ import fcntl
 import importlib
 import os
 import signal
+import subprocess
 import sys
 import traceback
 from pathlib import Path
 
 from driver import driver_pid
 from jobs import STOP, Stopped, all_jobs, campaign_layout, now, on_stop, read_json, stop_job, write_json
-from sandbox import sandbox_of
+from sandbox import KINEX, NODE, sandbox_of
 from sim import gpu_pool, list_tasks
 
 MODES = ("code-as-skill", "code-as-policy")
@@ -77,6 +78,8 @@ def run(mode, source, layout, folder):
             raise RuntimeError(f"kinex-sim has no task {', '.join(unknown)}")
         if len({catalog[campaign.definitions[task].sim] for task in campaign.tasks}) > 1:
             raise RuntimeError("A campaign's tasks must use one robot")
+        # Prepare the host credential links only for a validated run, before probing its mounts.
+        subprocess.run([NODE, KINEX, mode.NAME, "prepare-auth"], check=True)
         sandbox = sandbox_of(layout.python)
         gpus = gpu_pool(campaign.sim.gpus)
         # What the campaign starts from, where it has made nothing yet.

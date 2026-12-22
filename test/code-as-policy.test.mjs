@@ -87,6 +87,30 @@ test('a child sees the shared Python with the interpreter it links to, wherever 
   assert.ok(!readonly(await python(`sandbox.sandboxed('bwrap', ['true'], '/', [], ${JSON.stringify(installed)})`)).includes(dir))
 })
 
+test('workers finishing together each publish their own complete version', async () => {
+  const folder = await mkdtemp(path.join(isolation.root, 'programs-'))
+  const code = `
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from store import publish
+ready = Barrier(4, timeout=10)
+def worker(i):
+    def fill(staging):
+        (staging / 'worker').write_text(str(i))
+        ready.wait()
+    return publish(${JSON.stringify(folder)}, 'P', fill, {'origin': i})
+with ThreadPoolExecutor(4) as pool:
+    assert sorted(pool.map(worker, range(4))) == ['P0', 'P1', 'P2', 'P3']
+`
+  await exec('python3', ['-c', code], { cwd: fileURLToPath(new URL('../src/campaign', import.meta.url)) })
+  for (const version of await readdir(folder)) {
+    const file = name => path.join(folder, version, name)
+    const manifest = await json(file('manifest.json'))
+    assert.equal(manifest.version, version)
+    assert.equal(await readFile(file('worker'), 'utf8'), String(manifest.origin))
+  }
+})
+
 test('programs are ranked by passes, then successes, reward, fewer collisions and less world time, each seed by its latest judged episode', async () => {
   const job = (id, name, seed, episode, more = '') => `types.SimpleNamespace(id='${id}', input={'program': '${name}', 'seed': ${seed}${more}}, result={'scored': ${episode ? 'True' : 'False'}, 'episodes': [${episode ?? ''}]})`
   const done = (worldS, collisions = 0, success = true) => `{'success': ${success ? 'True' : 'False'}, 'worldS': ${worldS}, 'reward': ${success ? 1 : 0.5}, 'measures': {'collisions': ${collisions}}}`

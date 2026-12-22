@@ -8,6 +8,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { campaignPython, campaignSandbox, campaignUv, fakeProvider, isolate } from './helpers.mjs'
+import { prepareAuthPath } from '../dist/auth.js'
 
 const exec = promisify(execFile)
 const entry = fileURLToPath(new URL('../bin/kinex.mjs', import.meta.url))
@@ -77,6 +78,12 @@ const driver = (dir, ...args) => {
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })
   return { child, exited: once(child, 'exit').then(([code]) => ({ code, output })) }
+}
+// Exercise the real driver with short delays, without a test switch in the CLI.
+async function fastRun(dir) {
+  const folder = fileURLToPath(new URL('../src/campaign', import.meta.url))
+  const script = "import driver, main; driver.RETRY_S = 0.5; main.main(['code-as-skill', 'run', 'campaign.json'])"
+  return (await exec('python3', ['-c', script], { cwd: dir, env: { ...process.env, PYTHONPATH: folder, KINEX_NODE: process.execPath } })).stdout
 }
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
 const jobs = async folder => Promise.all((await readdir(folder)).sort().map(async id => ({ id, input: await json(path.join(folder, id, 'input.json')), result: existsSync(path.join(folder, id, 'result.json')) ? await json(path.join(folder, id, 'result.json')) : undefined })))
@@ -175,17 +182,48 @@ test('a job costs what its sessions and its helpers\' record, as Pi\'s /session 
   await put('record/session/run/run-0/session.jsonl', [reply(spent(7, 1, 0, 0, 0.5))])
   await put('workspace/session.jsonl', [reply(spent(1000, 0, 0, 0, 9))])
   assert.deepEqual(await python(`__import__('jobs').usage(${JSON.stringify(dir)})`), { input: 71, output: 12, cacheRead: 100, cacheWrite: 5, cost: 1.4375 })
+  await put('input.json', [{ kind: 'principal' }])
+  const total = campaignPython('code-as-skill', 'jobs')
+  const cost = () => total(`jobs.cost(jobs.jobs_in(${JSON.stringify(isolation.root)}))`)
+  assert.equal(await cost(), 1.4375)
+  await put('result.json', [{ usage: { cost: 2 } }])
+  assert.equal(await cost(), 2)
+})
+
+test('a reused PID neither holds a slot nor receives a stop signal, and its stale simulator is recovered', async t => {
+  const dir = await campaignDir(t, {})
+  const trials = path.join(dir, 'trials')
+  const trial = path.join(trials, 't0001')
+  await mkdir(trial, { recursive: true })
+  const stranger = spawn('sleep', ['60'])
+  t.after(() => stranger.kill())
+  await writeFile(path.join(trial, 'input.json'), '{"kind":"trial"}')
+  await writeFile(path.join(trial, 'claim.json'), JSON.stringify({ pid: stranger.pid }))
+  await writeFile(path.join(trial, 'simulator.json'), JSON.stringify({ pid: stranger.pid, id: 'run1' }))
+  await writeFile(path.join(dir, 'sim-state/run1.json'), '{"domain":1}')
+  const command = (await json(path.join(dir, 'campaign.json'))).sim.command
+  const probe = campaignPython('code-as-skill', 'jobs, sim')
+  assert.deepEqual(await probe(`[(job.state, jobs.stop_job(job), list(sim.recover_simulators([job], ${JSON.stringify(command)}))) for job in jobs.jobs_in(${JSON.stringify(trials)})]`),
+    [['abandoned', false, ['stopped the simulator of t0001: run1']]])
+  assert.equal(stranger.signalCode, null)
+  assert.ok(!existsSync(path.join(trial, 'simulator.json')))
 })
 
 test('a principal\'s pi-subagents reads the configuration its campaign wrote, bound read-only over the user\'s', async () => {
-  // After the agent folder it lies in, at a mount point the host user made.
+  await prepareAuthPath(process.env.PI_CODING_AGENT_DIR, path.join(process.env.KINEX_DATA_DIR, 'agent'), true)
   const own = await mkdtemp(path.join(isolation.root, 'subagent-'))
   const target = path.join(process.env.KINEX_CONFIG_DIR, 'agent/extensions/subagent')
   const argv = kind => python(`sandbox.sandboxed('${kind}', ['true'], '/', [], None, subagents=${JSON.stringify(own)})`)
   const bwrap = await argv('bwrap')
   const at = bwrap.findIndex((word, index) => word === '--ro-bind' && bwrap[index + 1] === own && bwrap[index + 2] === target)
-  assert.ok(at > bwrap.indexOf(path.dirname(path.dirname(target))) && existsSync(target), bwrap.join(' '))
-  assert.ok((await argv('docker')).includes(`type=bind,source=${own},target=${target},readonly`))
+  assert.ok(at > bwrap.indexOf(process.env.KINEX_CONFIG_DIR) && existsSync(target), bwrap.join(' '))
+  const docker = await argv('docker')
+  assert.ok(docker.includes(`type=bind,source=${own},target=${target},readonly`))
+  const credentials = path.join(process.env.KINEX_DATA_DIR, 'agent/credentials')
+  const shared = [credentials, path.join(credentials, 'auth.json')]
+  assert.deepEqual(bwrap.flatMap((word, i) => word === '--bind' ? [bwrap[i + 1]] : []), shared)
+  assert.deepEqual(docker.filter(word => word.startsWith('type=bind') && !word.endsWith(',readonly')),
+    shared.map(file => `type=bind,source=${file},target=${file}`))
   assert.ok(!(await python(`sandbox.sandboxed('bwrap', ['true'], '/', [], None)`)).includes(target))
 })
 
@@ -412,14 +450,33 @@ test('an episode whose model calls fail is not judged: the trial is retried afte
     // The first worker's model calls are rate limited, Pi's own retry included.
     return failures++ < 2 ? { status: 429, body: 'rate limited' } : { text: 'Done.' }
   }
-  const dir = await campaignDir(t, { tasks: ['sim/press-button'], episodes: { perTrial: 1 }, policy: { maxEpisodes: 1, cycleS: 1 } })
-  const { code, output } = await driver(dir).exited
-  assert.equal(code, 0, output)
+  const dir = await campaignDir(t, { tasks: ['sim/press-button'], episodes: { perTrial: 1 }, policy: { maxEpisodes: 1 } })
+  const output = await fastRun(dir)
   const [first, second] = await jobs(path.join(dir, KEPT, 'trials'))
   assert.deepEqual([first.result.scored, second.result.scored], [false, true])
   assert.match(first.result.episodes[0].error, /^the model call failed: /)
-  // It was tried again a minute after, and the campaign ended on the one episode that counts.
   const { startedAt } = await json(path.join(dir, KEPT, 'trials', second.id, 'claim.json'))
-  assert.ok(Date.parse(startedAt) - Date.parse(first.result.endedAt) >= 60_000)
+  assert.ok(Date.parse(startedAt) - Date.parse(first.result.endedAt) >= 500)
   assert.match(output, /episode budget reached: 0\/1 tasks after 1 episodes/)
+})
+
+test('a principal backs off through an outage and resumes on the same evidence after a restart', { timeout: 120000 }, async t => {
+  const fake = await fakeProvider(t, isolation.root)
+  let offline = true
+  fake.respond = request => !JSON.stringify(request.messages).includes(PRINCIPAL) ? { text: 'Done.' }
+    : offline ? { status: 429, body: 'rate limited' } : principal(request, { next: [] })
+  const dir = await campaignDir(t, { tasks: ['sim/press-button'], episodes: { perTrial: 1 }, policy: { maxVersions: 1 } })
+  const folder = path.join(dir, KEPT, 'principals')
+  assert.match(await fastRun(dir), /stalled/)
+  const attempts = await jobs(folder)
+  assert.equal(attempts.length, 3)
+  for (const [i, job] of attempts.entries()) {
+    assert.match(job.result.error, /model call failed/)
+    if (!i) continue
+    const { startedAt } = await json(path.join(folder, job.id, 'claim.json'))
+    assert.ok(Date.parse(startedAt) - Date.parse(attempts[i - 1].result.endedAt) >= i * 500)
+  }
+  offline = false
+  assert.match(await fastRun(dir), /p0004: principal on 1 trials .*retry after p0003 failed/)
+  assert.equal((await json(path.join(folder, 'p0004/result.json'))).version, 'V1')
 })

@@ -49,8 +49,10 @@ def run_session(agent, cwd, record, prompt, deadline, sandbox, python, resume=Fa
 
 def model_error(record):
     """The error a child's conversation ended on when its last model call failed, a rate limit say; Pi has retried it already."""
-    replies = [entry["message"] for entry in sessions(record / "session.jsonl")
-               if entry.get("type") == "message" and (entry.get("message") or {}).get("role") == "assistant"]
-    if not replies or replies[-1].get("stopReason") != "error":
+    last = {}
+    for entry in sessions(record / "session.jsonl"):
+        if entry.get("type") == "message" and (entry.get("message") or {}).get("role") == "assistant":
+            last = entry["message"]
+    if last.get("stopReason") != "error":
         return None
-    return replies[-1].get("errorMessage") or "the model call failed"
+    return last.get("errorMessage") or "the model call failed"
