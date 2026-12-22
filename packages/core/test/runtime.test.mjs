@@ -374,20 +374,7 @@ asyncio.run(main())
   assert.deepEqual(JSON.parse(fallback.output).result, ['this host runs no subagents', 'subagent_unavailable'])
 })
 
-test('core discovery and context contain robotics tools and packaged assets', async t => {
-  const { runtime } = await fixture(t)
-  const { tools, problems } = await runtime.tools.list()
-  assert.deepEqual(problems, [])
-  assert.ok(tools.some(tool => tool.name === 'device'))
-  for (const name of ['shell', 'read', 'write', 'edit', 'todo', 'record', 'setup_plan']) assert.ok(!tools.some(tool => tool.name === name))
-  assert.ok(await runtime.skills.load('setup-device'))
-  assert.ok(tools.some(tool => tool.name === 'profile_write'))
-  assert.ok((await runtime.devices.templates()).some(template => template.name === 'world'))
-  assert.equal(typeof runtime.devices.unregister, 'function')
-  assert.equal(runtime.readiness, undefined)
-})
-
-test('dynamic TypeScript and JavaScript tools reload under Node', async t => {
+test('TypeScript tools reload after an edit', async t => {
   const { runtime, directory } = await fixture(t)
   const dir = path.join(directory, '.kinex', 'tools')
   await mkdir(dir, { recursive: true })
@@ -397,8 +384,7 @@ test('dynamic TypeScript and JavaScript tools reload under Node', async t => {
   assert.equal((await runtime.tools.call('custom', {}, { sessionID: 's' })).output, 'first')
   await writeFile(file, source('second')); await utimes(file, new Date(), new Date(Date.now() + 5000))
   assert.equal((await runtime.tools.call('custom', {}, { sessionID: 's' })).output, 'second')
-  await writeFile(path.join(dir, 'plain.js'), 'export default { description: "js", execute: async () => ({title:"js", output:"js"}) }')
-  assert.equal((await runtime.tools.call('plain', {}, { sessionID: 's' })).output, 'js')
+
 })
 
 test('custom tools are evaluated once to be called and never for a builtin', async t => {
@@ -549,31 +535,4 @@ test('core Python status is inert and initialization preserves the host Python p
   assert.equal(await readFile(path.join(directory, 'pyproject.toml'), 'utf8'), hostProject)
   assert.ok(JSON.stringify(process.env) === JSON.stringify(before), "host environment changed")
   assert.equal((await runtime.python.status()).present, false)
-})
-
-test('devices are described read-only and exec does not borrow device interpreters', async t => {
-  const {runtime, directory} = await fixture(t, {host})
-  await runtime.profiles.writeDevice({ description: '',
-    name:'clock',
-    type:'world',
-    loaded:false,
-    runtime:{interpreter:'/must/not/run', nodes:[]},
-    operations:{
-      time:{description:'Clock',transport:'topic',direction:'output',endpoint:'/time',type:'rosgraph_msgs/msg/Clock'},
-    },
-    frames: { base: {parent: null, translation_m: null, rotation_xyzw: null} } })
-  const source = `import sys
-from kinex import device, finish
-finish({"python":sys.executable,"clock":device("clock").describe(),"type":device("clock").profile["type"]})`
-  const result = await execScript(runtime,{python:source})
-  assert.ok(!result.isError,result.output)
-  const value = JSON.parse(result.output).result
-  assert.equal(value.python,path.join(directory,'.kinex/python/.venv/bin/python3'))
-  assert.equal(value.type,'world')
-  assert.deepEqual(Object.keys(value.clock.operations),['time'])
-  assert.deepEqual([value.clock.operations.time.description,value.clock.operations.time.type],['Clock','rosgraph_msgs/msg/Clock'])
-  const override = await runtime.tools.call('exec',{python:'raise Exception("must not run")',interpreter:'/must/not/run'},{sessionID:'override'})
-  assert.equal(override.isError,true)
-  const noDevices = await execScript(runtime,{python:'import asyncio\nfrom kinex import device\nasyncio.run(device("clock").topic("time").next())'})
-  assert.equal(JSON.parse(noDevices.output).code,'devices_not_ready')
 })

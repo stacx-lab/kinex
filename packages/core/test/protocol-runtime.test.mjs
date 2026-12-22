@@ -54,9 +54,10 @@ test('devices are described unloaded without ROS imports and listed in the conte
 from kinex import device, finish
 one=device('one').describe()
 assert 'rclpy' not in sys.modules
-finish({'one':one,'two':device('two').profile['operations']['distance']['description']})`)
+finish({'python':sys.executable,'one':one,'two':device('two').profile['operations']['distance']['description']})`)
  assert.ok(!result.isError,result.output)
  const value=JSON.parse(result.output).result
+ assert.equal(value.python,(await runtime.python.status()).executable)
  assert.equal(value.one.description,'General one')
  const {temperature}=value.one.operations
  assert.deepEqual([temperature.description,temperature.transport,temperature.direction,temperature.type],['Operation one','topic','output','std_msgs/msg/Float64'])
@@ -68,6 +69,8 @@ finish({'one':one,'two':device('two').profile['operations']['distance']['descrip
  assert.match(await listed(),/\ntwo: General two\n  distance \(topic output, std_msgs\/msg\/Float64\): Operation two\n/)
  await runtime.profiles.writeDevice({name:'one',description:'Changed description'})
  assert.match(await listed(),/^<devices>\none: Changed description\n/)
+ const read = await exec(runtime, 'import asyncio\nfrom kinex import device\nasyncio.run(device("one").topic("temperature").next())')
+ assert.equal(JSON.parse(read.output).code, 'devices_not_ready')
  await assert.rejects(access(path.join(directory,'.kinex/devices/one/events.jsonl')))
 })
 

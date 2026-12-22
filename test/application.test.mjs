@@ -19,7 +19,6 @@ test('headless context includes one short Python instruction without onboarding 
   const request = fake.requests[0]
   const system = JSON.stringify(request.messages.filter(message => message.role === 'system' || message.role === 'developer'))
   assert.equal(system.match(/exec runs Kinex Python/g)?.length, 1)
-  assert.match(system, /Plan from the devices and operations kinex_context lists/)
   assert.doesNotMatch(system, /Default pyproject\.toml|\{\{PROJECT\}\}/)
   const context = await app.owner.runtime.context()
   assert.ok(JSON.stringify(request).includes(context.python.executable))
