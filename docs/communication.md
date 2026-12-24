@@ -194,19 +194,31 @@ returns the decoded response object; owned nodes serve it with
 
 Calling an action sends its goal, a message or field mapping or its fields by name, before
 the call returns the `Goal`, or raises if the action has no server; sending advances no
-world time. Awaiting the goal waits on the world until it has ended and gives its result; one the device rejects, aborts or
-cancels raises `RPCError`, with the result in its details. `goal.status` is `sending`,
-`executing`, then `succeeded`, `canceled`, `aborted` or `rejected`; `goal.feedback` is the
-latest the device sent and `goal.result` the action's result once it has ended. A
-`custom_interfaces/action/Json` action is the free-form one, as the Json service is: its
-goal's fields travel as one JSON object, poses and arrays converted as `finish` converts
-them, and its feedback and result are the decoded objects. Goals of several devices run
-at once:
+world time. `goal.status` starts at `sending` and becomes `executing` on acceptance.
+`goal.feedback` holds the latest sample. Awaiting the goal waits on the world.
+Kinex uses the ROS goal status for every action.
+
+| `goal.status` | `await goal` | `goal.result` |
+| --- | --- | --- |
+| `succeeded` | Returns the result | Device result |
+| `aborted` | Raises `RPCError` with code `goal_aborted` | Device result |
+| `canceled` | Raises `RPCError` with code `goal_canceled` | Device result |
+| `rejected` | Raises `RPCError` with code `goal_rejected` | `None` |
+| `unknown` | Raises `RPCError` with code `goal_unknown` | `None` |
+
+On abort or cancellation the error also carries the result in its details. If ROS
+no longer knows the outcome, check the device before deciding whether to repeat the command.
+
+For `custom_interfaces/action/Json`, Kinex sends the goal fields as one JSON object,
+converting poses and arrays as `finish` does. Feedback and results are the decoded
+objects. The operation description defines their fields and what counts as completion.
+For example, a gripper may finish closing on empty space. Check its measurements
+before lifting. Goals of several devices can run at once.
 
 ```python
 left = device("left_arm").action("move")(pose=left_pose, profile="precision")
 right = device("right_arm").action("move")(pose=right_pose)
-await asyncio.gather(left, right)  # until both have ended
+await asyncio.gather(left, right)  # raises on the first failure
 print(left.status, left.result["position_error_m"])
 ```
 

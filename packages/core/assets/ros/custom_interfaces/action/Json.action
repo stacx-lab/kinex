@@ -1,7 +1,7 @@
 # A free-form goal: JSON objects whose fields the operation description defines.
 string request
 ---
-bool success
+# The ROS goal status gives the outcome. On failure, abort the goal and put the reason in message.
 string message
 string response
 ---
