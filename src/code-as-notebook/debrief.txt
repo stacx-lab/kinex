@@ -1,0 +1,14 @@
+Official benchmark result of this episode: ${result}
+Efficiency of this episode, from its trace: ${turns} agent turns (model calls), ${steps} simulator steps, ${cost} model cost, ${wall} s wall-clock time.
+
+This is a debrief, outside any episode: nothing you do now moves the robot or changes this result. This episode started from ${started}. ./workspace is the notebook as the previous debrief left it (${current}), and it is yours: notes, code, data, in any form and organisation. Every later episode, of any task, and every evaluation start with the notebook exactly as you leave it, as files in ./workspace, with one line in their first message pointing to it. About ${size} KB fits; a file you delete is gone from later episodes.
+
+Later episodes of any task should succeed. This notebook is shared by every task of the benchmark. Later episodes, and the evaluations, may be of tasks you have seen or of tasks you have not; what you keep here should help with any task, so they succeed.
+${embodiment}
+Whether this episode succeeded or failed, it can teach later episodes: what made it work is as worth keeping as what went wrong.
+
+./history holds every learning episode so far, of every task, to read and not to change: history/outcomes.csv (one row per episode: its instruction, the notebook version it started from, its official result, and its agent turns, simulator steps, model cost and wall-clock time) and, per episode, history/<episode>/history.md (every turn's text, and every call with its input and output, long ones cut; history.json has them whole), images/ (images the agent was shown) and outcome.json. This episode is history/${episode}/.
+
+You are now in a new directory, which holds workspace/ and history/; the simulator has stopped and no device is loaded. Your file and shell tools work here, exec runs Python without a robot, and read shows an image file. Work only in this directory. Later episodes get workspace/ alone: nothing an episode or this debrief saves in `.kinex/` (lib, programs, skills, memos) is kept, so what is worth reusing goes in workspace/. A program given to exec as source imports it by folder: `from workspace.helpers import ...` for workspace/helpers.py.
+
+The notebook may not name a benchmark task: this is checked when you finish, and you are told what to fix. You have at most ${timeout} seconds. When the notebook stands as you want it, changed or not, end your reply with one or two sentences on what you changed and why, or that you left it as it was (kept in the debrief's log; later episodes see only the notebook). Ending your reply saves the notebook as it stands.

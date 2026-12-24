@@ -4,18 +4,14 @@ conversation; what a worker left in its workspace carries over to the next episo
 which learns only that the previous one did not succeed."""
 import re
 from pathlib import Path
-from string import Template
 
 from controller import BACKTEST
-from episode import keep, run_episode, snapshot
+from episode import evaluation_prompt, keep, run_episode, snapshot
 from jobs import copy, entries, finish_job, raise_if_stopped, read_json
 from library import install
 from sandbox import sandbox_of
 
 WORKER = Path(__file__).with_name("worker.txt").read_text()
-# A backtest's whole prompt: kinex-eval task06's RoboDojo template (robodojo-native-instruction.md), as an evaluation
-# episode states it, so that a backtest is tried as the evaluation will be.
-BACKTEST_PROMPT = Template(Path(__file__).with_name("backtest.txt").read_text())
 # What kinex-sim exports into each episode's workspace; everything else there is the worker's and carries over. What a
 # worker may keep beyond what it was given (episode.KEPT) includes programs and tools, though it is told to save no programs.
 EXPORTED = {"workspace.yaml", "devices", "kinex.json", "python"}
@@ -66,7 +62,7 @@ class Trial:
                 _carry(previous, workspace)
             else:
                 self.shipped = snapshot(workspace)
-            return (BACKTEST_PROMPT.substitute(goal=sim.goal, execution_mode="stepped") if self.backtest
+            return (evaluation_prompt(sim.goal) if self.backtest
                     else _prompt(input, k, sim.instruction, read))
 
         about = {"id": f"{self.dir.name} e{k}", "task": input["task"], "shipped": f"Library: {input['label']}"}

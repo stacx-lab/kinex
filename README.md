@@ -180,10 +180,12 @@ fresh agent in unseen kitchens from 41.0% to 82.0% success, in fewer turns.
 ```sh
 kinex code-as-skill run campaign.json    # Practise tasks into a library of tools and skills
 kinex code-as-policy run campaign.json   # Practise one task into a program that does it by itself
+kinex code-as-notebook run campaign.json # Learn tasks one after another into one notebook, as AMP does
 ```
 
 See [run Code-as-Skill](https://kinex-agent.org/docs/run-self-improvement/), and in this repository
-[code-as-skill](docs/code-as-skill.md) and [code-as-policy](docs/code-as-policy.md).
+[code-as-skill](docs/code-as-skill.md), [code-as-policy](docs/code-as-policy.md) and
+[code-as-notebook](docs/code-as-notebook.md).
 
 ## Ecosystem
 

@@ -16,7 +16,8 @@ kinex code-as-skill run campaign.json   the driver
 No other Kinex session gains a tool, command or context from it.
 
 [`kinex code-as-policy`](code-as-policy.md) is a campaign of the same kind, for one
-task and one program.
+task and one program, and [`kinex code-as-notebook`](code-as-notebook.md) another, for
+one notebook learned task after task.
 
 The command is a Python program (Python 3.10 or later, standard library only):
 `src/campaign/main.py` with its sibling modules, which hold what every
@@ -117,7 +118,7 @@ Running it again after raising a budget continues it.
 
 With `library`, the first version is that library, under its own name, and the next is numbered on from it.
 
-Unless `policy.backtest` is false, a task a practice trial solved is backtested with the next version: one trial labelled `back-V<n>`, one episode on the task's next starting state, which no trial of it has taken, with the version's global payload alone, as in an evaluation: no task part, so no task skill and no task lib. Its worker's whole prompt is kinex-eval task06's RoboDojo template (`backtest.txt`, a copy of `robodojo-native-instruction.md`) with the task's instruction and detailed instruction: it names no skill, so the worker loads the playbook only if it chooses to, as in that evaluation. Only a task whose backtest succeeded counts as solved; until then it gets no practice trials. A failed backtest reopens the task at once: it gets practice trials with the same version, and a later success is backtested with the version after. A principal waits for the backtests of its round, reads them with the practice trials, and is told the rule. The campaign ends when every task passed its backtest.
+Unless `policy.backtest` is false, a task a practice trial solved is backtested with the next version: one trial labelled `back-V<n>`, one episode on the task's next starting state, which no trial of it has taken, with the version's global payload alone, as in an evaluation: no task part, so no task skill and no task lib. Its worker's whole prompt is kinex-eval task06's RoboDojo template (`src/campaign/evaluation.txt`, a copy of `robodojo-native-instruction.md`) with the task's instruction and detailed instruction: it names no skill, so the worker loads the playbook only if it chooses to, as in that evaluation. Only a task whose backtest succeeded counts as solved; until then it gets no practice trials. A failed backtest reopens the task at once: it gets practice trials with the same version, and a later success is backtested with the version after. A principal waits for the backtests of its round, reads them with the practice trials, and is told the rule. The campaign ends when every task passed its backtest.
 
 ## Trials
 

@@ -1,0 +1,1 @@
+Your workspace for this task is ./workspace, written by you in earlier practice episodes; read what you need and check it against the scene. It is a folder of notes and code beside the robot's own workspace in `.kinex/`. A program given to exec as source imports its code by folder: `from workspace.helpers import ...` for workspace/helpers.py.

@@ -124,6 +124,7 @@ rate or leave it out when it is not needed. See
 | `kinex doctor [--json]`                      | Check why a workspace would not run.         |
 | `kinex code-as-skill run campaign.json`      | Practise sim tasks into a skill library.     |
 | `kinex code-as-policy run campaign.json`     | Practise one sim task into one program.      |
+| `kinex code-as-notebook run campaign.json`   | Learn sim tasks in turn into one notebook.   |
 
 Prompts run in order; piped input is prepended to the first prompt. Use `--` before
 prompts beginning with a dash. `kinex run` and `-p` are aliases for `--print`.
@@ -145,6 +146,9 @@ it, stop it, install a library version into the workspace and gate a library. Se
 kept in `.kinex/code-as-policy/`; `status`, `stop` and `install P<n>` inspect it,
 stop it and install a program into the workspace. See
 [self-improvement of one program](code-as-policy.md).
+`kinex code-as-notebook run` learns tasks one after another into one notebook, kept in
+`.kinex/code-as-notebook/`, with the same commands (`install N<n>`). See
+[continual practice with one notebook](code-as-notebook.md).
 
 `kinex doctor` checks, without changing the workspace, what most often stops Kinex
 from running: the Kinex and Node versions, which `.kinex` the current directory
