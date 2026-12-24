@@ -34,6 +34,8 @@ POSITIVE = ("a positive number", lambda value: number(value) and value > 0)
 TEXT = ("a string", lambda value: isinstance(value, str))
 BOOL = ("true or false", lambda value: isinstance(value, bool))
 TEXTS = ("a list of strings", listed(lambda value: isinstance(value, str)))
+SEEDS = ("a non-empty list of integers, or an object giving one to each task",
+         lambda value: listed(integer, 1)(value) or isinstance(value, dict) and all(map(listed(integer, 1), value.values())))
 DEADLINE = ("an ISO date-time with its time zone", _datetime)
 THINKING = ("one of off, minimal, low, medium, high, xhigh, max", lambda value: value in ("off", "minimal", "low", "medium", "high", "xhigh", "max"))
 
@@ -80,6 +82,11 @@ def tasks_of(entries):
         entry = {"name": entry} if isinstance(entry, str) else entry
         found[entry["name"]] = SimpleNamespace(name=entry["name"], sim=entry.get("sim", entry["name"]), part=entry.get("part", entry["name"]))
     return found
+
+
+def seedless(tasks, seeds):
+    """The problems of `episodes.seeds` given task by task: the tasks it leaves out."""
+    return [f"episodes.seeds: no seeds for {task}" for task in tasks if task not in seeds] if isinstance(seeds, dict) else []
 
 
 def load(file, parse):

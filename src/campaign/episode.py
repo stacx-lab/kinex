@@ -9,6 +9,7 @@ import os
 import tempfile
 import time
 from pathlib import Path
+from string import Template
 
 from jobs import copy, raise_if_stopped, run_group, write_json
 from sandbox import KINEX, NODE
@@ -18,6 +19,15 @@ from transcript import write_transcript
 
 # What a child may keep in its workspace's Kinex folder beyond what it was given.
 KEPT, SKIPPED = ("skills", "lib", "programs", "tools", "memos"), {"__pycache__", ".venv", "node_modules", ".git"}
+
+
+# An evaluation's whole prompt, kinex-eval task06's RoboDojo template (robodojo-native-instruction.md): what a mode tries
+# as an evaluation will, it prompts as one.
+EVALUATION = Template(Path(__file__).with_name("evaluation.txt").read_text())
+
+
+def evaluation_prompt(goal):
+    return EVALUATION.substitute(goal=goal, execution_mode="stepped")
 
 
 def share_python(python, workspace):

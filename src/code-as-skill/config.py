@@ -1,7 +1,7 @@
 """campaign.json: what a campaign practises and its budgets. The loop's own policy is
 rsi's H13 and is not configured. docs/code-as-skill.md describes every field."""
 import schema
-from schema import BOOL, CAPACITY, COUNT, DEADLINE, POSITIVE, REQUIRED, SIM, TEXT, WORKER, agent, integer, listed, tasks_of
+from schema import BOOL, CAPACITY, COUNT, DEADLINE, POSITIVE, REQUIRED, SEEDS, SIM, TEXT, WORKER, agent, listed, tasks_of
 
 
 def _task(value):
@@ -11,8 +11,6 @@ def _task(value):
 
 
 TASKS = ("a non-empty list of kinex-sim task ids or {name, sim, part} objects", listed(_task, 1))
-SEEDS = ("a non-empty list of integers, or an object giving one to each task",
-         lambda value: listed(integer, 1)(value) or isinstance(value, dict) and all(map(listed(integer, 1), value.values())))
 
 CAMPAIGN = {
     # Tasks, all on one robot: a kinex-sim task id, or {"name", "sim", "part"}, a task launching kinex-sim task `sim` whose
@@ -51,9 +49,7 @@ def parse(value):
         if len(campaign.definitions) < len(campaign.tasks):
             problems.append("tasks: task names must be unique")
         campaign.tasks = list(campaign.definitions)
-        seeds = campaign.episodes.seeds
-        if isinstance(seeds, dict):
-            problems += [f"episodes.seeds: no seeds for {task}" for task in campaign.tasks if task not in seeds]
+        problems += schema.seedless(campaign.tasks, campaign.episodes.seeds)
     if problems:
         raise ValueError("\n".join(problems))
     return campaign

@@ -27,6 +27,7 @@ kinex update --all                    Update Kinex and installed packages
 kinex doctor [--json]                 Check why this workspace would not run
 kinex code-as-skill run campaign.json  Practise sim tasks into a skill library
 kinex code-as-policy run campaign.json Practise one sim task into one program
+kinex code-as-release run campaign.json Practise sim tasks in rounds into validated releases
 
 --model <pattern>                    Pi model matching; accepts provider/model
 --provider <name>                    Limit --model to a provider

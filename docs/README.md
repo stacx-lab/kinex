@@ -17,6 +17,7 @@ architecture, then read the topics relevant to your change.
 | [Installation and releases](distribution.md) | Package versions, the curl installer, upgrades, ROS interfaces and validation. |
 | [Self-improvement](code-as-skill.md) | `kinex code-as-skill`: the campaign loop, trials, principals and the library gate. |
 | [Self-improvement of one program](code-as-policy.md) | `kinex code-as-policy`: rounds of trials, programs run by themselves on every seed, and their ranking. |
+| [Validated releases](code-as-release.md) | `kinex code-as-release`: R²SI's outer loop on Kinex, rounds of reflection and paired validation, and what differs from R²SI. |
 
 For API details and examples, see [core](../packages/core/README.md) and
 [setup](../packages/setup/README.md). Design history and progress belong in git.

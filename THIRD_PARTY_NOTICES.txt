@@ -28,3 +28,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+R2SI, commit acc271c
+https://github.com/manifoldai-research/R2SI
+
+src/code-as-release/r2si.py and reflection.txt are taken from R2SI's outer loop
+(rsi/generic_contract.py, rsi/validation.py, prompts/outer_reflection.md) and modified.
+R2SI is distributed under the Apache License, Version 2.0, the license of Kinex: see
+LICENSE.

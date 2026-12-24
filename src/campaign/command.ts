@@ -14,7 +14,7 @@ import { paths } from "../settings.ts"
 // file's source: this process becomes it, and it runs its children's Kinex with this Node.
 // Only core's own part stays here. What each mode practises is in src/<mode>/.
 const CAMPAIGN = fileURLToPath(new URL("../../src/campaign/main.py", import.meta.url))
-const MODES = ["code-as-skill", "code-as-policy"]
+const MODES = ["code-as-skill", "code-as-policy", "code-as-release"]
 
 export async function runCampaignCommand(args: string[]): Promise<boolean> {
   const [command, action, workspace] = args

@@ -22,7 +22,7 @@ from jobs import STOP, Stopped, all_jobs, campaign_layout, now, on_stop, read_js
 from sandbox import KINEX, NODE, sandbox_of
 from sim import gpu_pool, list_tasks
 
-MODES = ("code-as-skill", "code-as-policy")
+MODES = ("code-as-skill", "code-as-policy", "code-as-release")
 
 
 def load_mode(name):
