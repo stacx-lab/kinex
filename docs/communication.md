@@ -71,12 +71,12 @@ readiness; normal calls never restart failed nodes.
 
 Unload before changing definitions. Core fingerprints runtime fields, profile
 facts, node entrypoint source and the URDF; changed definitions require explicit
-reload. The `core.devices` context section lists every device, its operations,
-their descriptions and, but for free-form Json operations, their ROS interfaces.
-In a program, `device(name).describe()` gives the same for one device, loaded or
-not, `device(name).profile` its whole profile, and a loaded device's operation
-handle, such as `device("arm").topic("joint_state")`, has `describe()` for its
-own description and interface. Interfaces come from installed definitions without
+reload. The `core.devices` context section lists devices, operation descriptions
+and typed ROS interfaces. It omits the world's standard `now`, `wait` and `stop`
+services. In a program, `device(name).describe()` includes all declared operations
+even before loading. `device(name).profile` gives the full profile. A loaded device's
+operation handle, such as `device("arm").topic("joint_state")`, has `describe()`
+for its own description and interface. Interfaces come from installed definitions without
 ROS init; none of these load a device or advance time. Devices are not exported as
 per-operation model tools. The host TypeScript API retains `runtime.devices.operations()`.
 
@@ -194,19 +194,31 @@ returns the decoded response object; owned nodes serve it with
 
 Calling an action sends its goal, a message or field mapping or its fields by name, before
 the call returns the `Goal`, or raises if the action has no server; sending advances no
-world time. Awaiting the goal waits on the world until it has ended and gives its result; one the device rejects, aborts or
-cancels raises `RPCError`, with the result in its details. `goal.status` is `sending`,
-`executing`, then `succeeded`, `canceled`, `aborted` or `rejected`; `goal.feedback` is the
-latest the device sent and `goal.result` the action's result once it has ended. A
-`custom_interfaces/action/Json` action is the free-form one, as the Json service is: its
-goal's fields travel as one JSON object, poses and arrays converted as `finish` converts
-them, and its feedback and result are the decoded objects. Goals of several devices run
-at once:
+world time. `goal.status` starts at `sending` and becomes `executing` on acceptance.
+`goal.feedback` holds the latest sample. Awaiting the goal waits on the world.
+Kinex uses the ROS goal status for every action.
+
+| `goal.status` | `await goal` | `goal.result` |
+| --- | --- | --- |
+| `succeeded` | Returns the result | Device result |
+| `aborted` | Raises `RPCError` with code `goal_aborted` | Device result |
+| `canceled` | Raises `RPCError` with code `goal_canceled` | Device result |
+| `rejected` | Raises `RPCError` with code `goal_rejected` | `None` |
+| `unknown` | Raises `RPCError` with code `goal_unknown` | `None` |
+
+On abort or cancellation the error also carries the result in its details. If ROS
+no longer knows the outcome, check the device before deciding whether to repeat the command.
+
+For `custom_interfaces/action/Json`, Kinex sends the goal fields as one JSON object,
+converting poses and arrays as `finish` does. Feedback and results are the decoded
+objects. The operation description defines their fields and what counts as completion.
+For example, a gripper may finish closing on empty space. Check its measurements
+before lifting. Goals of several devices can run at once.
 
 ```python
 left = device("left_arm").action("move")(pose=left_pose, profile="precision")
 right = device("right_arm").action("move")(pose=right_pose)
-await asyncio.gather(left, right)  # until both have ended
+await asyncio.gather(left, right)  # raises on the first failure
 print(left.status, left.result["position_error_m"])
 ```
 
@@ -348,10 +360,10 @@ world never advances the rest, and every task waiting on the world raises
 the wait reach the same tasks. The budget can include initialization, so it is not
 world time; Kinex reports it as supplied and never enforces it.
 
-The model sees these operations in the world's profile and calls them in programs,
-such as `await world.wait(1.0)`. A world also
-publishes its time on the domain's `/clock`, the ROS clock that device nodes, tf2
-history and recording follow; it is not an operation. A world has no reset: an
+The `exec` tool describes the Python API, including `await world.wait(1.0)`.
+A world also publishes its time on the domain's `/clock`, the ROS clock that
+device nodes, tf2 history and recording follow. The clock is outside the
+operation catalog. A world has no reset: an
 episode starts with its world, and a clock that starts again, as a new simulator
 run's does, invalidates what was observed before it.
 

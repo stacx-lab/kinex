@@ -25,11 +25,11 @@ need. Evidence lives under .kinex/calib/<run>/: save manual observations, timest
 frame conventions and exclusions there with run.save, and archive the inputs and
 outputs of custom procedures the same way. Never edit samples.json or result files.
 
-After submitting motion, wait on the world (world.wait), then
-verify arrival with fresh measured feedback; references do not prove arrival or
-contact. Respect the selected procedure's speed. Settling needs measured velocities;
-without them, confirm rest independently. On mobile embodiments, verify any reference
-relationship the chosen solver assumes fixed throughout acquisition.
+Use `await goal` for actions or `await world.wait(seconds)` after topic commands.
+Verify arrival or contact with fresh measurements. Respect the selected procedure's speed.
+Check settling with measured velocities. If unavailable, confirm rest independently.
+On mobile embodiments, verify any reference relationship the chosen solver assumes
+fixed throughout acquisition.
 
 Stop collecting when the procedure's minimum evidence, coverage and quality criteria
 are met, or when the user accepts a valid approximate result within their accuracy/time

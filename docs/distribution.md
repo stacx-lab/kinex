@@ -36,6 +36,10 @@ use when an update changes its sources.
 [kinex-sim](https://github.com/stacx-lab/kinex-sim) serves `Wait` and `Json` from
 its own identical copy of the package, so it builds without a Kinex checkout.
 
+Version 1.2.3 removes `success` from the Json action result. Upgrade both projects together,
+run `kinex-sim prepare <simulator>` for each simulator in use and rebuild external
+`custom_interfaces` installations before reconnecting nodes. The Json service is unchanged.
+
 `npm run check` covers core, setup, standalone, PTY behavior and packed consumers.
 See [development instructions](../README.md#contributing) for prerequisites.
 [Native ROS checks](../packages/setup/test/container/README.md) run separately.

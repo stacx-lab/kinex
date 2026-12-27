@@ -74,6 +74,29 @@ finish({'python':sys.executable,'one':one,'two':device('two').profile['operation
  await assert.rejects(access(path.join(directory,'.kinex/devices/one/events.jsonl')))
 })
 
+test('the devices section omits only standard world services while describe keeps them', async t => {
+  const { runtime } = await fixture(t)
+  const service = (name, type) => ({ ...inputOperation(name), type, description: name })
+  await runtime.profiles.writeDevice({
+    name: 'clock', type: 'world', description: 'Station time.', loaded: false, runtime: { nodes: [] },
+    frames: { base: { parent: null, translation_m: null, rotation_xyzw: null } },
+    operations: {
+      now: service('now', 'custom_interfaces/srv/Now'),
+      wait: service('wait', 'custom_interfaces/srv/Wait'),
+      stop: inputOperation('stop'),
+    },
+  })
+  const listed = async () => (await coreContribution(runtime).context()).sections.devices
+  assert.equal(await listed(), '<devices>\nclock: Station time.\n</devices>')
+  await runtime.profiles.writeDevice({ name: 'clock', operations: {
+    bounds: service('bounds', 'custom_interfaces/srv/Json'),
+  } })
+  assert.equal(await listed(), '<devices>\nclock: Station time.\n  bounds (service input, custom_interfaces/srv/Json): bounds\n</devices>')
+  const result = await exec(runtime, 'from kinex import device, finish\nfinish(sorted(device("clock").describe()["operations"]))')
+  assert.ok(!result.isError, result.output)
+  assert.deepEqual(JSON.parse(result.output).result, ['bounds', 'now', 'stop', 'wait'])
+})
+
 test('the devices section gives each operation its interface once Kinex Python resolves it, none to free-form ones',async t=>{
  const interpreter=process.env.PYTHON ?? 'python3'
  const {runtime}=await fixture(t,{},interpreter)

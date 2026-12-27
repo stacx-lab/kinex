@@ -23,9 +23,9 @@ class Describe(unittest.TestCase):
         with patch("kinex.common.interfaces.interface", return_value=FOUND) as interface:
             self.assertEqual(arm.topic("joint_state").describe(), {"description": "Measured joints.", "transport": "topic",
                              "direction": "output", "type": "sensor_msgs/msg/JointState", **FOUND})
-            self.assertEqual(arm.action("move").describe()["description"], "Move the tool.")
-        self.assertEqual([call.args for call in interface.call_args_list],
-                         [("sensor_msgs/msg/JointState",), ("custom_interfaces/action/Json",)])
+            self.assertEqual(arm.action("move").describe(), {"description": "Move the tool.", "transport": "action",
+                             "direction": "input", "type": "custom_interfaces/action/Json"})
+        interface.assert_called_once_with("sensor_msgs/msg/JointState")
         profile = {"description": "A six-joint arm.", "operations": {name.split(".")[1]: spec for name, spec in CATALOG.items()}}
         with patch("kinex._rpc", return_value={"profile": profile}) as rpc, \
                 patch("kinex.common.interfaces.interface", return_value=FOUND):
@@ -33,6 +33,12 @@ class Describe(unittest.TestCase):
             self.assertIs(arm.profile, profile)
         rpc.assert_called_once_with({"call": "profile", "device": "arm"})
         self.assertEqual((described["description"], list(described["operations"])), ("A six-joint arm.", ["joint_state", "move"]))
+
+    def test_json_service_fields_come_from_the_description(self):
+        spec = {"description": "Plan a move.", "transport": "service", "direction": "input",
+                "type": "custom_interfaces/srv/Json"}
+        arm = Device(Scope(catalog={"arm.plan": spec}), "arm")
+        self.assertEqual(arm.service("plan").describe(), spec)
 
     def test_a_missing_interface_says_why_in_place_of_failing(self):
         arm = Device(Scope(catalog=CATALOG), "arm")

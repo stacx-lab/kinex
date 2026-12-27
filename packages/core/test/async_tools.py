@@ -170,6 +170,44 @@ WORLD = {"world.now": {**SERVICE, "type": "custom_interfaces/srv/Now", "endpoint
 
 
 class DeviceRouting(unittest.IsolatedAsyncioTestCase):
+    async def test_goal_status_controls_the_outcome_and_only_known_outcomes_have_results(self):
+        from kinex.communication import Goal, JSON_ACTION
+
+        statuses = NS(STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6, STATUS_UNKNOWN=0)
+        messages = ModuleType("action_msgs.msg")
+        messages.GoalStatus = statuses
+
+        async def finish(status, kind, result, accepted=True):
+            loop = asyncio.get_running_loop()
+            answer, reply = loop.create_future(), loop.create_future()
+            reply.set_result(NS(status=status, result=result))
+            answer.set_result(NS(accepted=accepted, get_result_async=lambda: reply))
+            client = NS(server_is_ready=lambda: True, send_goal_async=Mock(return_value=answer))
+            io = scope({}, actions={"arm.move": client})
+            with patch.dict(sys.modules, {"action_msgs.msg": messages}):
+                goal = Goal(io, "arm.move", {"type": kind}, {})
+                await asyncio.wait([goal.task])
+            return goal
+
+        payload = NS(message="stalled", response='{"x": 0.4}')
+        typed = NS(error_string="stalled")
+        for kind, result, expected in ((JSON_ACTION, payload, {"x": .4}),
+                                       ("control_msgs/action/FollowJointTrajectory", typed, typed)):
+            goal = await finish(statuses.STATUS_SUCCEEDED, kind, result)
+            self.assertEqual((goal.status, await goal), ("succeeded", expected))
+            for status, name in ((statuses.STATUS_ABORTED, "aborted"), (statuses.STATUS_CANCELED, "canceled")):
+                goal = await finish(status, kind, result)
+                with self.assertRaisesRegex(RPCError, f"arm.move was {name}: stalled") as caught:
+                    await goal
+                self.assertEqual((caught.exception.code, goal.result, caught.exception.details["result"]),
+                                 (f"goal_{name}", expected, expected))
+            for accepted, name in ((False, "rejected"), (True, "unknown")):
+                goal = await finish(statuses.STATUS_UNKNOWN, kind, result, accepted)
+                with self.assertRaises(RPCError) as caught:
+                    await goal
+                self.assertEqual((goal.status, caught.exception.code, goal.result), (name, f"goal_{name}", None))
+                self.assertNotIn("result", caught.exception.details)
+
     async def test_dotted_device_names_stay_whole_for_commands_stop_and_world_time(self):
         io = scope({"arm.left.move": {**SERVICE, "type": "std_srvs/srv/Trigger"},
                     "arm.stop": WORLD["world.stop"], "arm.left.stop": WORLD["world.stop"],

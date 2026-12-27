@@ -107,10 +107,10 @@ only changed minimal context sections append to the active history tail. Core's
 stable robotics instructions cover the `.kinex` workspace layout, devices, Python,
 principles and tools; setup adds none, as its tools, workflows and skills carry
 their own guidance.
-The device catalog, each operation's description and ROS interface, is the
-`core.devices` context section; it changes only with profiles, not with load state,
-and never enters the stable prefix or the model tool list. Readiness is the device
-tool's `status`.
+The `core.devices` section lists devices, operation descriptions and typed ROS
+interfaces. It omits the world's standard clock services because `exec` describes
+`kinex.world`. The catalog changes with profiles, stays out of the stable prefix and
+tool list, and leaves readiness to the device tool's `status`.
 Exec instructions and examples are workspace-independent. Compaction restores
 the same minimal sections before the next request, stopping if recovery fails.
 Images enter history as bytes; recording traces keep only conversation messages,

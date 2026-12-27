@@ -28,8 +28,6 @@ JSON_ACTION = "custom_interfaces/action/Json"
 WAIT = "custom_interfaces/srv/Wait"
 NOW = "custom_interfaces/srv/Now"
 CLOCK = "rosgraph_msgs/msg/Clock"
-# How a goal finished, by its action_msgs/msg/GoalStatus.
-STATUS = {4: "succeeded", 5: "canceled", 6: "aborted"}
 
 
 def operation_device(reference):
@@ -211,10 +209,9 @@ class Subscription:
 
 class Goal:
     """An action goal, sent as it is made; sending it advances no world time. Awaiting it waits on the world
-    until the goal has ended and gives the action's result, or raises if its device rejected, aborted or cancelled
-    it. Goals of several devices run at once: send them, then await them together. status is sending, executing,
-    then succeeded, canceled, aborted or rejected; feedback is the latest the device sent, and result the
-    action's result, for a Json action the objects they carry."""
+    until the goal has ended and gives its result on success. On abort or cancellation it raises RPCError
+    and keeps the result. A rejected goal or one whose outcome is unknown raises without a result.
+    For a Json action, feedback and result are the decoded objects."""
 
     def __init__(self, scope, reference, spec, goal):
         self.scope, self.reference, self.type = scope, reference, spec["type"]
@@ -267,9 +264,21 @@ class Goal:
         return result
 
     async def _finish(self):
-        result = await self.accepted
-        reply = await self.scope._future(result, withdraw=False)
-        self.status, result = STATUS.get(reply.status, "aborted"), reply.result
+        pending = await self.accepted
+        reply = await self.scope._future(pending, withdraw=False)
+        from action_msgs.msg import GoalStatus
+        match reply.status:
+            case GoalStatus.STATUS_SUCCEEDED:
+                self.status = "succeeded"
+            case GoalStatus.STATUS_CANCELED:
+                self.status = "canceled"
+            case GoalStatus.STATUS_ABORTED:
+                self.status = "aborted"
+            case _:
+                # ROS can return a default result for an expired goal.
+                self.status = "unknown"
+                raise self._failure("has an unknown outcome")
+        result = reply.result
         self.result = json.loads(result.response or "null") if self.json else result
         if self.status != "succeeded":
             raise self._failure(f"was {self.status}", result.message if self.json else getattr(result, "error_string", ""))
@@ -283,7 +292,7 @@ class Goal:
         return await self.task
 
     async def cancel(self):
-        """Ask the device to end the goal; awaiting it then raises as canceled."""
+        """Request cancellation. Await the goal for the device's final outcome."""
         with self.scope.world.hold():
             await asyncio.wait([self.accepted])
             if self.status == "executing" and (await self.scope._future(self.handle.cancel_goal_async(), 10)).goals_canceling:
