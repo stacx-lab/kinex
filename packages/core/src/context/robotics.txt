@@ -5,7 +5,7 @@
 The nearest `.kinex/` (here or an ancestor) holds the robot:
 - `workspace.yaml`: identity and keep-out zones.
 - `devices/<name>/`: `profile.yaml` plus node sources (`node.py`, URDF, ...).
-- `device/`, `tools/`, `skills/`: workspace guides, tools and skills; override builtins.
+- `device/`, `tools/`, `skills/`: workspace device guides, tools and skills.
 - `lib/`: reusable Python functions, imported as `kinex.lib.<module>`; extend and override the builtin library.
 - `programs/`: saved exec programs, run by file.
 - `kinex.json`, `python/`: config and the Kinex Python environment.

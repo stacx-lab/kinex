@@ -34,8 +34,9 @@ conventions, errors and effects. Both descriptions are required strings and may
 be empty. `load`, `unload` and `status` are reserved host lifecycle actions. A
 `stop` operation must be a `std_srvs/srv/Trigger` service; commanded actuators and
 world waits require one. The `core.devices` context section lists every device
-with its operations' descriptions and typed ROS interfaces. For Json services and actions,
-the description defines the fields Python sees. A program reads the same information.
+with operation descriptions and typed ROS interfaces. It omits the world's standard
+clock services, which remain available through `device(name).describe()`.
+For Json services and actions, the description defines the fields Python sees.
 
 ```python
 from kinex import device, finish

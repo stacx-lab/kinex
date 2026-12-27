@@ -8,6 +8,12 @@ interface Interface { interface: Record<string, Fields>; types: Record<string, F
 
 // Free-form operations carry JSON objects their descriptions define; their ROS envelope says nothing.
 const FREE = new Set(["custom_interfaces/srv/Json", "custom_interfaces/action/Json"])
+// The exec tool describes kinex.world. Its backing services stay in the profile for introspection.
+const WORLD_SERVICES = new Map([
+  ["now", "custom_interfaces/srv/Now"],
+  ["wait", "custom_interfaces/srv/Wait"],
+  ["stop", "std_srvs/srv/Trigger"],
+])
 // Each type's interface, or why it has none, for as long as Kinex Python stays as it was prepared.
 const resolved = new Map<string, Interface | { error: string }>()
 
@@ -44,17 +50,20 @@ async function interfaces(cwd: string, types: string[]) {
 
 const fields = (value: Fields) => `{${Object.entries(value).map(([name, type]) => `${name}: ${type}`).join(", ")}}`
 
-/** Every device of the workspace with its operations, their descriptions and, but for free-form ones, interfaces. */
+/** Every device with its model-facing operations and their typed interfaces. */
 export async function devicesContext(cwd: string) {
   // An invalid profile is the devices' problem to state, not the context's to fail on.
   const listed = await ProfileStore.listDevices(cwd, "describe").then(devices => ({ devices }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }))
   if ("error" in listed) return `devices unavailable: ${listed.error}`
-  const { devices } = listed
+  const devices = listed.devices.map(({ name, description, type, operations }) => ({
+    name, description,
+    operations: Object.entries(operations).filter(([key, op]) => type !== "world" || WORLD_SERVICES.get(key) !== op.type),
+  }))
   if (!devices.length) return ""
-  const types = [...new Set(devices.flatMap(device => Object.values(device.operations).map(op => op.type)))].filter(type => !FREE.has(type))
+  const types = [...new Set(devices.flatMap(device => device.operations.map(([, op]) => op.type)))].filter(type => !FREE.has(type))
   const { found, problems } = types.length ? await interfaces(cwd, types) : { found: new Map<string, Interface>(), problems: [] }
   const nested = new Map<string, Fields>()
-  const lines = devices.flatMap(device => [`${device.name}: ${device.description}`, ...Object.entries(device.operations).flatMap(([name, op]) => {
+  const lines = devices.flatMap(device => [`${device.name}: ${device.description}`, ...device.operations.flatMap(([name, op]) => {
     const parts = found.get(op.type)
     for (const [type, value] of Object.entries(parts?.types ?? {})) nested.set(type, value)
     return [`  ${name} (${op.transport} ${op.direction}, ${op.type}): ${op.description}`,

@@ -71,12 +71,12 @@ readiness; normal calls never restart failed nodes.
 
 Unload before changing definitions. Core fingerprints runtime fields, profile
 facts, node entrypoint source and the URDF; changed definitions require explicit
-reload. The `core.devices` context section lists every device, its operations,
-their descriptions and, but for free-form Json operations, their ROS interfaces.
-In a program, `device(name).describe()` gives the same for one device, loaded or
-not, `device(name).profile` its whole profile, and a loaded device's operation
-handle, such as `device("arm").topic("joint_state")`, has `describe()` for its
-own description and interface. Interfaces come from installed definitions without
+reload. The `core.devices` context section lists devices, operation descriptions
+and typed ROS interfaces. It omits the world's standard `now`, `wait` and `stop`
+services. In a program, `device(name).describe()` includes all declared operations
+even before loading. `device(name).profile` gives the full profile. A loaded device's
+operation handle, such as `device("arm").topic("joint_state")`, has `describe()`
+for its own description and interface. Interfaces come from installed definitions without
 ROS init; none of these load a device or advance time. Devices are not exported as
 per-operation model tools. The host TypeScript API retains `runtime.devices.operations()`.
 
@@ -360,10 +360,10 @@ world never advances the rest, and every task waiting on the world raises
 the wait reach the same tasks. The budget can include initialization, so it is not
 world time; Kinex reports it as supplied and never enforces it.
 
-The model sees these operations in the world's profile and calls them in programs,
-such as `await world.wait(1.0)`. A world also
-publishes its time on the domain's `/clock`, the ROS clock that device nodes, tf2
-history and recording follow; it is not an operation. A world has no reset: an
+The `exec` tool describes the Python API, including `await world.wait(1.0)`.
+A world also publishes its time on the domain's `/clock`, the ROS clock that
+device nodes, tf2 history and recording follow. The clock is outside the
+operation catalog. A world has no reset: an
 episode starts with its world, and a clock that starts again, as a new simulator
 run's does, invalidates what was observed before it.
 

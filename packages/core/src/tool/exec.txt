@@ -20,14 +20,14 @@ A program is a complete script that ends with finish:
   asyncio.run(main())
 finish(result=None, file=None) is the only way to return. result is JSON data: messages, arrays, poses and times are converted. file attaches the images you must see: an image message or path, or a list of them. Printed text is returned too; keep it short.
 device(name) is a device: .describe() is its description with its operations' descriptions and interfaces, .profile its whole profile. Reach a loaded device's operations by their declared names; each has .describe() for its own.
-- topic(op): await .next() is an output's next message, .latest the last received; await .publish(message) commands an input.
+- On output topics, await topic.next() returns the next unread message. topic.latest is the last received message or None. Check timestamps when freshness matters. On inputs, await topic.publish(message) sends a command.
 - service(op)(**fields): await it for the response; a rejection raises kinex.OperationError.
-- action(op)(**fields) sends a goal at once. Await each goal before finish. Success returns the result. Rejection, abort, cancellation or an unknown outcome raises kinex.RPCError. Check goal.status and goal.feedback. Abort and cancellation keep goal.result. Use await goal.cancel() to request cancellation.
+- goal = device(name).action(op)(**fields) sends the goal immediately and returns a Goal object. result = await goal waits for completion and returns the device's result on success. During execution, read goal.status and the latest goal.feedback, or await goal.cancel() to request cancellation. Rejection, abort, cancellation or an unknown outcome raises kinex.RPCError. Abort and cancellation preserve goal.result. Await every goal before finish.
 For Json operations use the fields in the operation description. Check the measured result before relying on an effect such as a grasp.
 A pose field takes kinex.pose(value) or [x, y, z, qx, qy, qz, qw]; a time field takes seconds.
-world is time. await world.now() is (time_s, used_s, max_s): world time and the time budget in seconds, None without one. await world.wait(seconds) waits seconds of world time; async for now in world.rate(hz) ticks. Time passes for a program only while it awaits a goal or a world wait, never with asyncio.sleep or time.sleep.
-Run devices at the same time with asyncio: send their goals and await asyncio.gather(goal_a, goal_b), or gather one coroutine per arm, each awaiting its own steps in turn, as above. Awaiting goals one after another runs them one after another.
+world provides world time. await world.now() returns (time_s, used_s, max_s) in seconds, with None for unavailable budget values. await world.wait(seconds) waits for a duration and returns the world time reached. Multiple tasks can wait concurrently. Use await goal for action completion and async for now in world.rate(hz) for periodic control. Use world time for control instead of asyncio.sleep or time.sleep.
+Independent devices can run goals concurrently. Send both goals, then await asyncio.gather(a, b), which raises on the first failure. For sequential execution, await each goal before sending the next.
 Sending is not arrival: after a topic command, wait, then read fresh feedback. Bound every loop.
 lib holds reusable functions: find them with the lib tool, call lib.module.function(...).
 await kinex.subagent(instruction, show={"wrist": image}) returns a model's judgment as text; it sees only what is shown and has no tools, so state the reply's form and check it.
-Failure, timeout or cancellation stops every device the program commanded; success leaves motion running.
+If exec fails, times out or is canceled, Kinex stops the devices the program commanded. Successful completion leaves ongoing motion untouched.
