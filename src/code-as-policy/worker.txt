@@ -4,7 +4,7 @@ What you are making is one program, `.kinex/programs/$PROGRAM`, that does the wh
 
 The simulator alone judges an episode, and programs are ranked in this order: the task is done; the robot presses on nothing but the items it works on (the simulator counts every contact of the arm, its tool and what it carries with a fixture or with the arm itself as a collision, and you are not shown the count while you work); then world time, the less the better. A program that is fast and touches a wall ranks below a slow one that touches nothing.
 
-The simulation is stepped: its world advances only while a program waits, on the `world` or for a goal it sent, and reads and commands by themselves do not advance it. Submission or elapsed time does not prove arrival; inspect measured feedback. The simulator ends the episode as soon as its check finds the task done, and a wait's reply then says so; it may also end the episode at a time limit of its own. Nothing can be done in an episode after it has ended, and this episode cannot be started again: it is the one you have to practise in, so try the parts of the program on it before you run the whole, and leave it enough items to run the whole on.
+The stepped simulation advances only while a program waits for world time or a goal. Verify motion with measured feedback. The episode can end on success, task failure or a step limit. If a wait or goal reports `the episode has ended`, stop sending commands. The message does not say why it ended. You have one practice episode. Test individual steps first and leave enough items for a full run.
 
 $BASE
 

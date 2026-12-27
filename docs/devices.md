@@ -40,11 +40,12 @@ device.
 Builtin DEVICE.md files are setup templates with profile examples; most ship
 reference nodes beside them. They help authors write device/operation
 descriptions and register nodes. They have no usage section, and no type or
-instance usage text enters runtime context. The `core.devices` context section
-carries each device's and operation's description and interface; in a program,
-`device(name).describe()` and an operation's `describe()` give the same, and work on
-unloaded profiles without starting nodes. Stable prompt prefixes do not change when
-descriptions, device catalogs or load state change.
+instance usage text enters runtime context. The `core.devices` section includes
+device descriptions and operations except the world's standard `now`, `wait` and
+`stop` services. Put world-specific behavior in the device description.
+`device(name).describe()` lists all operations even on unloaded profiles.
+Descriptions, device catalogs and load state can change without affecting the
+stable prompt prefix.
 
 ### Frames and poses
 
@@ -121,6 +122,14 @@ goal a joint device reaches at its own pace, or a free-form
 `custom_interfaces/action/Json` whose description defines the fields of its goal,
 feedback and result. A device executes one goal at a time; a
 newer goal or command, a stop or a cancel ends it.
+
+Describe when the goal succeeds and which measurements tell the caller what happened.
+A Json action server calls `handle.succeed()` on success. If execution fails, call
+`handle.abort()` and put the reason in `Json.Result.message`. On an accepted cancellation,
+call `handle.canceled()` once cancellation is complete. Return the result fields as a
+JSON object in `Json.Result.response` in all three cases. Kinex uses the ROS status
+to decide whether `await goal` raises. The separate Json service uses `response.success`.
+
 Anything that moves declares a `stop`, which must be a `std_srvs/srv/Trigger`
 service; validation requires one for joint, gripper, suction and locomotion
 devices with command topics or actions and for worlds, whose waits it cancels. Abort, timeout and failure
