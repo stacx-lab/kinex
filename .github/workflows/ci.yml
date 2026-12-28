@@ -41,7 +41,7 @@ jobs:
           /tmp/kinex-wheel/bin/kinex doctor
           python=/tmp/kinex-wheel/bin/python
           "$python" -I -c 'import importlib.util as u; assert u.find_spec("kinex") is None'
-          program=$("$python" -I -c 'from kinex_cli.resources import PROGRAM; print(PROGRAM.parent)')
+          program=$("$python" -I -c 'from kinex_cli.paths import PROGRAM; print(PROGRAM.parent)')
           PYTHONPATH="$program" "$python" -PS - <<'PY'
           import importlib.util
           from kinex import lib

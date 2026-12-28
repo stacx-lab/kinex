@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from kinex_cli import control
-from kinex_cli.environment import Environment, receipt
-from kinex_cli.process import Peer
-from kinex_cli.runtime import Runtime
-from kinex_cli.session import Session
-from kinex_cli.setup import Setup
-from kinex_cli.tools import Catalog
-from kinex_cli.workspace import Workspace, atomic
+from kinex_cli.agent import control
+from kinex_cli.agent.session import Session
+from kinex_cli.agent.tools import Catalog
+from kinex_cli.core.runtime.environment import Environment, receipt
+from kinex_cli.core.runtime.process import Peer
+from kinex_cli.core.runtime.runtime import Runtime
+from kinex_cli.core.workspace.workspace import Workspace, atomic
+from kinex_cli.setup.plan import Setup
 
 
 def other(name="probe"):

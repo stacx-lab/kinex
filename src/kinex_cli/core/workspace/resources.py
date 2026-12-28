@@ -1,18 +1,12 @@
 """Find Kinex resources in workspace, user and built-in search order."""
 
 import re
-from pathlib import Path
+
+from kinex_cli.paths import BUILTINS
 
 from .library import browse
 
 SKILL_HEADER = re.compile(r"^---\n(.*?)\n---\n?", re.DOTALL)
-DATA = Path(__file__).with_name("data")
-# Wheels isolate program imports from the launcher's site-packages.
-PROGRAM = DATA.parent / "program/kinex"
-if not PROGRAM.is_dir():
-    PROGRAM = DATA.parents[1] / "kinex"
-
-BUILTINS = {"lib": PROGRAM / "lib", "skills": DATA / "skills", "device": DATA / "device"}
 
 
 class Resources:

@@ -11,7 +11,7 @@ kinex doctor
 Use Python 3.11 or later on Unix. ROS provisioning uses Linux and Pixi.
 Standalone needs Node.js 22.19+ and npm. Its first launch installs only the
 locked SDK dependencies into a private cache. Prewarm that cache with
-`python -m kinex_cli.pi_app` in the installed environment. For an offline
+`python -m kinex_cli.hosts.standalone.sdk` in the installed environment. For an offline
 image, set `KINEX_PI_ROOT` to the prepared folder printed by that command.
 External hosts require their respective CLI.  Check `command -v kinex` if a previous
 npm installation is still on PATH. The install script installs this checkout

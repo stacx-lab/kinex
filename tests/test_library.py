@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from kinex_cli.commands import command
-from kinex_cli.context import inventory
-from kinex_cli.service import result
-from kinex_cli.session import Session
-from kinex_cli.workspace import atomic
+from kinex_cli.agent.commands import command
+from kinex_cli.agent.context import inventory
+from kinex_cli.agent.lifecycle import result
+from kinex_cli.agent.session import Session
+from kinex_cli.core.workspace.workspace import atomic
 
 
 async def test_library_views(ws):

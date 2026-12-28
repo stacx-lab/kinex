@@ -1,67 +1,13 @@
-"""Workspace facts for native prompts and live standalone snapshots."""
+"""Build the initial instructions before launching an external host."""
 
 import asyncio
 import json
 
-from .environment import Environment
-from .resources import DATA, PROGRAM
+from kinex_cli.agent.context import GUIDANCE, add_schema, inventory, operations, python_info
+from kinex_cli.core.runtime.environment import Environment
+from kinex_cli.paths import PROGRAM
 
-WORKFLOWS = ("register", "onboarding", "calibrate")
-GUIDANCE = (DATA / "robotics.txt").read_text()
-
-
-def workflow(name, objective=""):
-    if name not in WORKFLOWS:
-        raise ValueError(f"Unknown workflow {name}")
-    return (DATA / f"{name}.txt").read_text().replace("$ARGUMENTS", objective)
-
-
-def inventory(ws, devices, **extra):
-    library = ws.resources.library()
-    return dict(
-        workspace=str(ws.root),
-        devices=devices,
-        guides=[str(root) for root in ws.resources.roots("device") if root.is_dir()],
-        **extra,
-        skills={k: v[0] for k, v in ws.resources.skills().items()},
-        programs=[str(p) for p in sorted((ws.root / "programs").rglob("*.py"))],
-        library=library["node"]["modules"],
-        problems=library["problems"],
-    )
-
-
-def instructions():
-    return (DATA / "instructions.txt").read_text().strip() + "\n\n" + GUIDANCE.strip()
-
-
-WORLD = {
-    "now": "custom_interfaces/srv/Now",
-    "wait": "custom_interfaces/srv/Wait",
-    "stop": "std_srvs/srv/Trigger",
-}
 FREE_FORM = {"custom_interfaces/srv/Json", "custom_interfaces/action/Json"}
-
-
-def operations(profile):
-    for key, op in profile["operations"].items():
-        kind = op["type"]
-        if profile["type"] == "world" and WORLD.get(key) == kind:
-            continue
-        yield key, kind, f"({op['transport']} {op['direction']}, {kind}) {op['description']}"
-
-
-def python_info(env, present):
-    return dict(
-        executable=str(env.exe),
-        provider="ros-" + env.distro if env.distro else "uv",
-        project=str(env.project),
-        present=present,
-    )
-
-
-def add_schema(state, kind, schema):
-    state["interfaces"][kind] = schema.get("interface", schema)
-    state["types"].update(schema.get("types", {}))
 
 
 def workspace_definitions(ws, kinds, state):
@@ -127,23 +73,3 @@ status and deviceID. For operation details use kinex.device(name).describe() in 
 <kinex_context>
 {data}
 </kinex_context>"""
-
-
-def snapshot(session):
-    """Enrich the standalone inventory with live operations and ROS interfaces."""
-    devices, sources = session.rt.inspect_devices()
-    state = inventory(session.ws, devices, startup_error=session.startup_error)
-    state["problems"] = session.catalog.problems + state["problems"]
-    state.update(operations={}, interfaces={}, types={})
-    for name, (profile, schemas) in sources.items():
-        status = devices[name]
-        del status["operations"]
-        status["description"] = profile.get("description", "")
-        for key, kind, description in operations(profile):
-            state["operations"][f"{name}.{key}"] = description
-            if kind in schemas:
-                add_schema(state, kind, schemas[kind])
-    state["recording"] = {k: v for k, v in session.recorder.info.items() if k != "streams"}
-    env = session.rt.env
-    state["python"] = python_info(env, env.exe.exists())
-    return state

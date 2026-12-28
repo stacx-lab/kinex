@@ -11,9 +11,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from ..context import native_instructions
-from ..pi_app import application
-from ..workspace import atomic
+from kinex_cli.core.workspace.workspace import atomic
+from kinex_cli.hosts.external.instructions import native_instructions
+from kinex_cli.hosts.standalone.sdk import application
 
 HOSTS = {"pi": "node", "codex": "codex", "claude": "claude", "antigravity": "agy"}
 

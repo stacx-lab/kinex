@@ -6,10 +6,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from kinex_cli import control
-from kinex_cli.commands import command, program, record_args
-from kinex_cli.session import Session
-from kinex_cli.workspace import atomic
+from kinex_cli.agent import control
+from kinex_cli.agent.commands import command, program, record_args
+from kinex_cli.agent.session import Session
+from kinex_cli.core.workspace.workspace import atomic
 
 
 async def test_catalog_refresh_and_live_permissions(prepared):
@@ -83,7 +83,7 @@ async def test_stop_during_approval_and_execution(prepared):
         sys.executable,
         "-I",
         "-m",
-        "kinex_cli.standalone",
+        "kinex_cli.hosts.standalone.bridge",
         cwd=prepared.cwd,
         env=dict(os.environ, KINEX_STANDALONE=json.dumps(config)),
         stdin=asyncio.subprocess.PIPE,
@@ -130,8 +130,8 @@ async def test_stop_during_approval_and_execution(prepared):
 
 
 async def test_stop_interrupts_warmup_without_poisoning_next_request(ws, monkeypatch):
-    from kinex_cli.service import supervise
-    from kinex_cli.standalone import Connection
+    from kinex_cli.agent.lifecycle import supervise
+    from kinex_cli.hosts.standalone.bridge import Connection
 
     session = Session(ws, host="pi")
     entered = asyncio.Event()
@@ -158,7 +158,7 @@ async def test_stop_interrupts_warmup_without_poisoning_next_request(ws, monkeyp
 async def test_device_context_uses_live_schema_and_refreshes_on_edit(ws, monkeypatch):
     from types import SimpleNamespace
 
-    from kinex_cli.context import snapshot
+    from kinex_cli.hosts.standalone.context import snapshot
 
     op = dict(
         transport="service",

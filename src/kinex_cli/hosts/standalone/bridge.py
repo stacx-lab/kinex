@@ -5,12 +5,13 @@ import json
 import os
 import sys
 
-from .commands import COMMANDS, command, recording
-from .context import WORKFLOWS, instructions, snapshot
-from .resources import DATA
-from .service import result, supervise
-from .session import Session
-from .workspace import Workspace
+from kinex_cli.agent.commands import COMMANDS, command, recording
+from kinex_cli.agent.lifecycle import result, supervise
+from kinex_cli.agent.session import Session
+from kinex_cli.core.workspace.workspace import Workspace
+from kinex_cli.hosts.standalone.context import instructions, snapshot
+from kinex_cli.paths import DATA
+from kinex_cli.setup.workflows import WORKFLOWS
 
 
 def status(devices, recording):

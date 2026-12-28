@@ -8,9 +8,10 @@ import os
 import shutil
 from pathlib import Path
 
+from kinex_cli.core.workspace.workspace import atomic
+from kinex_cli.paths import DATA, PROGRAM
+
 from .process import Peer, run
-from .resources import DATA, PROGRAM
-from .workspace import atomic
 
 
 def overlay(executable, scripts):

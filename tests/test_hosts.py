@@ -11,11 +11,11 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from kinex_cli.agent.control import request
 from kinex_cli.cli import options
-from kinex_cli.context import native_instructions
-from kinex_cli.control import request
+from kinex_cli.core.workspace.workspace import atomic
 from kinex_cli.hosts import HOSTS, invocation, launch
-from kinex_cli.workspace import atomic
+from kinex_cli.hosts.external.instructions import native_instructions
 
 
 @pytest.mark.parametrize("host", ["codex", "claude", "antigravity"])
@@ -117,7 +117,7 @@ def test_workspace_interfaces_are_batched_and_partial(prepared, monkeypatch):
         assert "KINEX_TOOL_DIALOG" not in env
         return json.dumps({image: dict(interface=fields, types=nested), missing: dict(error="unknown type")})
 
-    monkeypatch.setattr("kinex_cli.environment.run", resolve)
+    monkeypatch.setattr("kinex_cli.core.runtime.environment.run", resolve)
     monkeypatch.setenv("OPENAI_API_KEY", "secret-123")
     prompt = native_instructions(ws)
     state = json.loads(prompt.split("<kinex_context>")[1].split("</kinex_context>")[0])
@@ -131,7 +131,7 @@ def test_workspace_interfaces_are_batched_and_partial(prepared, monkeypatch):
     async def fail(*args):
         raise RuntimeError("sensitive stderr")
 
-    monkeypatch.setattr("kinex_cli.environment.run", fail)
+    monkeypatch.setattr("kinex_cli.core.runtime.environment.run", fail)
     prompt = native_instructions(ws)
     assert "interfaces unavailable" in prompt and "sensitive stderr" not in prompt
     assert "left.image" in prompt

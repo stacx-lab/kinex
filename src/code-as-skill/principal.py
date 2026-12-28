@@ -16,7 +16,7 @@ from jobs import MAIN, copy, finish_job, jobs_in, now, raise_if_stopped, read_js
 from library import NOT_CACHE, check, memory, publish
 from sandbox import PYTHON, sandbox_of
 
-from kinex_cli.resources import DATA, PROGRAM
+from kinex_cli.paths import DATA, PROGRAM
 from session import model_error, run_session
 
 FRAME, NOTICE, PROTOCOL, REFERENCE, REPAIR, RULES = (Path(__file__).with_name(f"{name}.txt").read_text()

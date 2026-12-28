@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from kinex_cli.hosts import binary
-from kinex_cli.pi_app import sdk
+from kinex_cli.hosts.standalone.sdk import sdk
 
 KINEX = [sys.executable, "-m", "kinex_cli"]
 

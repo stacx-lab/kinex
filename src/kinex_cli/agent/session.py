@@ -3,11 +3,11 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+from kinex_cli.core.runtime.recording import Recorder
+from kinex_cli.core.runtime.runtime import Runtime
+
+from .dispatch import dispatch
 from .permissions import Permissions
-from .profiles import check_frames
-from .recording import Recorder
-from .runtime import Runtime, model_tree
-from .setup import Setup
 from .tools import Catalog
 
 
@@ -92,38 +92,9 @@ class Session:
             if epoch != self.epoch:
                 raise RuntimeError("Interrupted by stop or reload")
             self.recorder.event("request", tool=name, device=args.get("deviceID"))
-            result = await self.dispatch(name, args)
+            result = await dispatch(self, name, args)
             self.recorder.event("response", tool=name, device=args.get("deviceID"))
             return result
-
-    async def dispatch(self, name, args):
-        if name == "skill":
-            return await asyncio.to_thread(self.ws.resources.skill, args["name"])
-        if name == "lib":
-            return await asyncio.to_thread(self.ws.resources.library, **args)
-        if name == "setup_plan":
-            return Setup(self.ws).call(**args)
-        if name == "profile_write":
-            path, value = self.ws.patch(**args)
-            if args["kind"] == "device":
-                tree = await model_tree(self.ws, value)
-                check_frames({value["name"]: value}, {value["name"]: tree or {}}, False)
-            self.ws.save(path, value)
-            return value
-        if name == "device":
-            n = args["deviceID"]
-            if args["action"] == "status":
-                return self.rt.status()[n]
-            if args["action"] == "load":
-                return await self.rt.load(n)
-            await self.recorder.detach(n)
-            return await self.rt.unload(n)
-        if name == "record":
-            await self.rt.warm()
-            return await self.recorder.call(**args)
-        if name == "exec":
-            return await self.rt.execute(**args)
-        return await self.rt.execute(file=self.catalog.program(name), args=args)
 
     async def close(self):
         self.closed = True

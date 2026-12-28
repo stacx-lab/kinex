@@ -8,7 +8,7 @@ from pathlib import Path
 
 from native import installation
 
-from kinex_cli.resources import DATA, PROGRAM
+from kinex_cli.paths import DATA, PROGRAM
 
 PYTHON = sys.executable
 IMAGE = "ubuntu:24.04"

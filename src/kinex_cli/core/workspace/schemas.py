@@ -4,7 +4,7 @@ import copy
 import json
 from functools import cache
 
-from .resources import DATA
+from kinex_cli.paths import DATA
 
 
 @cache

@@ -5,10 +5,10 @@ import json
 import re
 from graphlib import TopologicalSorter
 
-from .profiles import read_yaml
-from .resources import DATA
-from .schemas import validate
-from .workspace import atomic, now
+from kinex_cli.core.workspace.profiles import read_yaml
+from kinex_cli.core.workspace.schemas import validate
+from kinex_cli.core.workspace.workspace import atomic, now
+from kinex_cli.paths import DATA
 
 
 def known(value):

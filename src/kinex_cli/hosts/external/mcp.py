@@ -7,14 +7,28 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import anyio
+from jsonschema import Draft202012Validator
 from mcp import types
 from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.stdio import stdio_server
 
-from .context import workflow
-from .service import result as tool_result
-from .service import supervise
-from .tools import MCP_TOOLS, VALIDATORS
+from kinex_cli.agent.lifecycle import result as tool_result
+from kinex_cli.agent.lifecycle import supervise
+from kinex_cli.setup.workflows import WORKFLOWS, workflow
+
+MCP_TOOLS = {
+    "workflow": dict(
+        name="workflow",
+        description="Read a Kinex procedure with the user's objective. Does not run it.",
+        inputSchema=dict(
+            type="object",
+            properties=dict(name=dict(type="string", enum=list(WORKFLOWS)), objective=dict(type="string")),
+            required=["name"],
+            additionalProperties=False,
+        ),
+    ),
+}
+WORKFLOW_VALIDATOR = Draft202012Validator(MCP_TOOLS["workflow"]["inputSchema"])
 
 
 def text(value):
@@ -73,7 +87,7 @@ def adapter(session):
 
     async def invoke(name, arguments):
         if name == "workflow":
-            VALIDATORS[name].validate(arguments)
+            WORKFLOW_VALIDATOR.validate(arguments)
             return workflow(**arguments)
         return await session.call(name, arguments, confirm)
 

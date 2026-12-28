@@ -7,10 +7,10 @@ import shlex
 import shutil
 import sys
 
-from .context import WORKFLOWS, workflow
-from .process import run
-from .resources import DATA, PROGRAM
-from .workspace import atomic
+from kinex_cli.core.runtime.process import run
+from kinex_cli.core.workspace.workspace import atomic
+from kinex_cli.paths import DATA, PROGRAM
+from kinex_cli.setup.workflows import WORKFLOWS, workflow
 
 COMMANDS = {
     "devices": "List devices and activation intent",

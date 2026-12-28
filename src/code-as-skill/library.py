@@ -11,7 +11,7 @@ from pathlib import Path
 
 import store
 from jobs import copy, entries, read_json
-from kinex_cli.resources import PROGRAM
+from kinex_cli.paths import PROGRAM
 from store import NOT_CACHE, payload, tree
 
 PARTS = ("skills", "lib")

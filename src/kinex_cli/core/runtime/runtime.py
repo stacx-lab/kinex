@@ -8,10 +8,11 @@ import posixpath
 import sys
 from dataclasses import dataclass
 
+from kinex_cli.core.workspace.profiles import check_frames
+from kinex_cli.paths import PROGRAM
+
 from .environment import Environment
 from .process import Peer, run
-from .profiles import check_frames
-from .resources import PROGRAM
 
 CLOCK = dict(
     description="",

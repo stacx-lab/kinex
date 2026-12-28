@@ -6,8 +6,8 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from .profiles import safe_name
-from .workspace import atomic, now
+from kinex_cli.core.workspace.profiles import safe_name
+from kinex_cli.core.workspace.workspace import atomic, now
 
 
 def operations(profile, spec):

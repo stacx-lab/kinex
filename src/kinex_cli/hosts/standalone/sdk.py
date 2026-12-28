@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-SOURCE = Path(__file__).with_name("pi")
+from kinex_cli.paths import ROOT
+
+SOURCE = ROOT / "pi"
 
 
 def sdk():

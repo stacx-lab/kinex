@@ -8,12 +8,12 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import control
-from .commands import program_args, record_args, recording
-from .environment import Environment
-from .hosts import HOSTS, launch
-from .runtime import Runtime
-from .workspace import Workspace
+from kinex_cli.agent import control
+from kinex_cli.agent.commands import program_args, record_args, recording
+from kinex_cli.core.runtime.environment import Environment
+from kinex_cli.core.runtime.runtime import Runtime
+from kinex_cli.core.workspace.workspace import Workspace
+from kinex_cli.hosts import HOSTS, launch
 
 
 def options(argv):
@@ -93,8 +93,8 @@ def options(argv):
 
 
 async def direct(ws, args):
-    from .service import supervise
-    from .session import Session
+    from kinex_cli.agent.lifecycle import supervise
+    from kinex_cli.agent.session import Session
 
     values, argv = program_args(args.args)
     if not args.timeout > 0:
@@ -125,8 +125,8 @@ def main(argv=None):
     try:
         ws = Workspace(args.workspace)
         if command == "mcp":
-            from .server import run_server
-            from .session import Session
+            from kinex_cli.agent.session import Session
+            from kinex_cli.hosts.external.mcp import run_server
 
             session = Session(
                 ws, recording=args.enable_recording, auto=args.auto, allow=args.allow, host=args.host

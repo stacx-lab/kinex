@@ -7,7 +7,7 @@ import pytest
 
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
-    from kinex_cli.workspace import Workspace
+    from kinex_cli.core.workspace.workspace import Workspace
 
     monkeypatch.setenv("KINEX_CONFIG_DIR", str(tmp_path / "config"))
     root = tmp_path / ".kinex"

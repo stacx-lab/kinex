@@ -14,7 +14,7 @@ export async function images(files, signal) {
 
 // Keep tool traffic on child pipes. Pi owns stdin, stdout and the session.
 export function connect(cwd, config) {
-  const child = spawn(config.python, ["-I", "-m", "kinex_cli.standalone"], {
+  const child = spawn(config.python, ["-I", "-m", "kinex_cli.hosts.standalone.bridge"], {
     cwd,
     env: { ...process.env, KINEX_STANDALONE: JSON.stringify(config) },
     stdio: ["pipe", "pipe", "inherit"],

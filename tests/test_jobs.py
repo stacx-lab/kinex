@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kinex_cli.workspace import atomic
+from kinex_cli.core.workspace.workspace import atomic
 
 
 @pytest.fixture

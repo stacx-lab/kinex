@@ -5,25 +5,10 @@ import re
 
 from jsonschema import Draft202012Validator, SchemaError
 
-from .context import WORKFLOWS
-from .schemas import schema
+from kinex_cli.core.workspace.schemas import schema
 
 BUILTINS = {item["name"]: item for item in schema("tools")}
-MCP_TOOLS = {
-    "workflow": dict(
-        name="workflow",
-        description="Read a Kinex procedure with the user's objective. Does not run it.",
-        inputSchema=dict(
-            type="object",
-            properties=dict(name=dict(type="string", enum=list(WORKFLOWS)), objective=dict(type="string")),
-            required=["name"],
-            additionalProperties=False,
-        ),
-    ),
-}
-VALIDATORS = {
-    name: Draft202012Validator(item["inputSchema"]) for name, item in (BUILTINS | MCP_TOOLS).items()
-}
+VALIDATORS = {name: Draft202012Validator(item["inputSchema"]) for name, item in BUILTINS.items()}
 
 
 def descriptor(path):
@@ -86,7 +71,12 @@ class Catalog:
 
     def _register(self, file):
         name = file.stem
-        if name in VALIDATORS or name in self.files or not re.fullmatch(r"[a-zA-Z][\w-]{0,63}", name):
+        if (
+            name == "workflow"
+            or name in VALIDATORS
+            or name in self.files
+            or not re.fullmatch(r"[a-zA-Z][\w-]{0,63}", name)
+        ):
             raise ValueError("reserved, duplicate or invalid tool name")
         program = file.with_suffix(".py")
         if not program.is_file():
