@@ -14,8 +14,8 @@ from mcp.client.stdio import stdio_client
 from kinex_cli.agent.control import request
 from kinex_cli.cli import options
 from kinex_cli.core.workspace.workspace import atomic
-from kinex_cli.hosts import HOSTS, invocation, launch
 from kinex_cli.hosts.external.instructions import native_instructions
+from kinex_cli.hosts.launch import HOSTS, invocation, launch
 
 
 @pytest.mark.parametrize("host", ["codex", "claude", "antigravity"])
@@ -23,7 +23,7 @@ def test_native_workspace_prompt(ws, monkeypatch, host):
     home = ws.cwd / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("CODEX_HOME", str(home / "codex"))
-    monkeypatch.setattr("kinex_cli.hosts.binary", lambda host: HOSTS[host])
+    monkeypatch.setattr("kinex_cli.hosts.launch.binary", lambda host: HOSTS[host])
     codex_config = (
         'developer_instructions = "Personal conventions"\n'
         'features.code_mode.direct_only_tool_namespaces = ["mcp__other"]\n'
@@ -146,7 +146,7 @@ def test_invocation_and_resume(ws, monkeypatch, host):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("KINEX_PI_ROOT", str(ws.cwd / "fake-sdk"))
     monkeypatch.setenv("KINEX_DEFAULT_HOST", "antigravity")
-    monkeypatch.setattr("kinex_cli.hosts.binary", lambda host: HOSTS[host])
+    monkeypatch.setattr("kinex_cli.hosts.launch.binary", lambda host: HOSTS[host])
     cfg = options(["run", "--host", host, "--session", "same", "one task"])[1]
     with invocation(ws, cfg) as (args, env):
         assert "same" in args or host == "pi" and json.loads(env["KINEX_STANDALONE"])["session"] == "same"
@@ -295,7 +295,7 @@ def test_bounded_headless_task(ws, monkeypatch):
 
 
 def test_legacy_empty_antigravity_config_is_preserved(ws):
-    from kinex_cli.hosts import overlay_home
+    from kinex_cli.hosts.external.antigravity import overlay_home
 
     home = ws.cwd / "live"
     config = Path(".gemini/config/mcp_config.json")
@@ -311,7 +311,7 @@ def test_legacy_empty_antigravity_config_is_preserved(ws):
 
 
 def test_codex_forwards_ros_enclave_without_provider_credentials(ws, monkeypatch):
-    monkeypatch.setattr("kinex_cli.hosts.binary", lambda host: host)
+    monkeypatch.setattr("kinex_cli.hosts.launch.binary", lambda host: host)
     monkeypatch.setenv("ROS_SECURITY_ENCLAVE_OVERRIDE", "/agent")
     monkeypatch.setenv("RMW_IMPLEMENTATION", "rmw_cyclonedds_cpp")
     monkeypatch.setenv("OPENAI_API_KEY", "test-secret")
@@ -325,7 +325,7 @@ def test_codex_forwards_ros_enclave_without_provider_credentials(ws, monkeypatch
 
 @pytest.mark.parametrize("host", ["codex", "claude", "antigravity"])
 async def test_mcp_live_tools(prepared, host):
-    from kinex_cli.hosts import server_config
+    from kinex_cli.hosts.launch import server_config
 
     changes = asyncio.Queue()
 

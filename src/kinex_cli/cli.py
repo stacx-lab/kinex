@@ -13,7 +13,7 @@ from kinex_cli.agent.commands import program_args, record_args, recording
 from kinex_cli.core.runtime.environment import Environment
 from kinex_cli.core.runtime.runtime import Runtime
 from kinex_cli.core.workspace.workspace import Workspace
-from kinex_cli.hosts import HOSTS, launch
+from kinex_cli.hosts.launch import HOSTS, launch
 
 
 def options(argv):

@@ -86,5 +86,20 @@ def application(opts, node, env):
     return [node, str(sdk() / "main.mjs"), opts.prompt]
 
 
+def event(item):
+    kind = item.get("type")
+    if kind == "kinex_result":
+        return dict(answer=item["answer"])
+    if kind == "message_end":
+        msg = item.get("message", {})
+        if msg.get("role") == "assistant":
+            return dict(
+                answer="".join(p["text"] for p in msg["content"] if p.get("type") == "text"),
+                error=msg.get("errorMessage"),
+                usage=msg.get("usage"),
+            )
+    return {}
+
+
 if __name__ == "__main__":
     print(sdk())

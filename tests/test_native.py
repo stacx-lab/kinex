@@ -13,7 +13,7 @@ import pytest
 
 from kinex_cli.cli import options
 from kinex_cli.core.workspace.workspace import atomic
-from kinex_cli.hosts import invocation
+from kinex_cli.hosts.launch import invocation
 
 pytestmark = pytest.mark.skipif(
     os.getenv("KINEX_NATIVE_TESTS") != "1", reason="requires installed native CLIs"
