@@ -6,11 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from native import installation
+from kinex_cli.paths import PROGRAM, ROOT
 
-from kinex_cli.paths import DATA, PROGRAM
+from .native import installation
 
-PYTHON = sys.executable
 IMAGE = "ubuntu:24.04"
 
 
@@ -44,15 +43,11 @@ def _interpreter(python):
 def sandboxed(kind, argv, cwd, own, python, name=None, env=None, host=None, credentials=()):
     folders, links = _system()
     files = installation(host)
-    jobs = Path(__file__).resolve().parent.parent
     targets = [
         sys.base_prefix,
         sys.prefix,
-        DATA.parent,
+        ROOT,
         PROGRAM,
-        jobs / "campaign",
-        jobs / "code-as-policy",
-        jobs / "code-as-skill",
         python,
         _interpreter(python),
         *files,
@@ -71,10 +66,13 @@ def sandboxed(kind, argv, cwd, own, python, name=None, env=None, host=None, cred
     covers = credentials
     home = str(Path.home())
     if kind == "docker":
-        mount = lambda source, flag="", target=None: [
-            "--mount",
-            f"type=bind,source={source},target={target or source}{flag}",
-        ]
+
+        def mount(source, flag="", target=None):
+            return [
+                "--mount",
+                f"type=bind,source={source},target={target or source}{flag}",
+            ]
+
         # No --init: Docker puts its init at /sbin, which here is the host's.
         return [
             "docker",

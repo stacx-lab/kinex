@@ -5,9 +5,10 @@ run is run by itself on every seed, as soon as it exists. A round opens once the
 before it has ended and every program has been run: its base is the best program so
 far. After the last round the best program is run on the held-out seeds, which chose
 nothing, and the campaign ends."""
-from driver import Driver, episodes, running, scored
-from jobs import jobs_in, write_json
-from programs import best, manifests, runnable, score, score_text, versions
+
+from ..driver import Driver, episodes, running, scored
+from ..jobs import jobs_in, write_json
+from .programs import best, manifests, runnable, score, score_text, versions
 
 
 def practice_seed(seeds, round, worker):
@@ -38,20 +39,44 @@ class Controller(Driver):
         own = [trial for trial in trials if round and trial.input["round"] == round["round"]]
 
         def evaluation(program, seed, held=False):
-            mine = [job for job in evaluations if (job.input["program"], job.input["seed"], bool(job.input.get("holdout"))) == (program, seed, held)]
-            return self.wanted(mine, {"kind": "evaluation", "program": program, "seed": seed, **({"holdout": True} if held else {}),
-                                      "timeoutS": campaign.program.timeoutS})
+            mine = [
+                job
+                for job in evaluations
+                if (job.input["program"], job.input["seed"], bool(job.input.get("holdout")))
+                == (program, seed, held)
+            ]
+            return self.wanted(
+                mine,
+                {
+                    "kind": "evaluation",
+                    "program": program,
+                    "seed": seed,
+                    **({"holdout": True} if held else {}),
+                    "timeoutS": campaign.program.timeoutS,
+                },
+            )
 
         # The round's trials, one a worker, then every program that can be run on every seed.
         wants = []
         for worker, seed in enumerate(round["seeds"] if round else [], 1):
-            wants += self.wanted([trial for trial in own if trial.input["worker"] == worker],
-                                 {"kind": "trial", "round": round["round"], "worker": worker, "base": round["base"], "seed": seed,
-                                  "timeoutS": campaign.worker.timeoutS})
+            wants += self.wanted(
+                [trial for trial in own if trial.input["worker"] == worker],
+                {
+                    "kind": "trial",
+                    "round": round["round"],
+                    "worker": worker,
+                    "base": round["base"],
+                    "seed": seed,
+                    "timeoutS": campaign.worker.timeoutS,
+                },
+            )
         for manifest in manifests(layout.programs):
             for seed in seeds if runnable(manifest) else []:
                 wants += evaluation(manifest["version"], seed)
-        settled = lambda: not wants and not any(map(running, jobs)) and not self.waiting
+
+        def settled():
+            return not wants and not any(map(running, jobs)) and not self.waiting
+
         # A round none of whose trials ran is the setup's failure, not the workers'.
         if settled() and round and not any(map(scored, own)):
             return f"stalled: no trial of round {round['round']} ran; {self.summary(jobs)}", None
@@ -61,23 +86,41 @@ class Controller(Driver):
             for seed in holdout:
                 wants += evaluation(first["program"], seed, True)
 
-        place = lambda input: (layout.trials, "t") if input["kind"] == "trial" else (layout.evaluations, "e")
-        describe = lambda input: (f"round {input['round']} worker {input['worker']} from {input['base']} on seed {input['seed']}" if input["kind"] == "trial"
-                                  else f"{input['program']} on {'held-out ' if input.get('holdout') else ''}seed {input['seed']}")
+        def place(input):
+            return (layout.trials, "t") if input["kind"] == "trial" else (layout.evaluations, "e")
+
+        def describe(input):
+            return (
+                f"round {input['round']} worker {input['worker']} from {input['base']} on seed {input['seed']}"
+                if input["kind"] == "trial"
+                else f"{input['program']} on {'held-out ' if input.get('holdout') else ''}seed {input['seed']}"
+            )
+
         soon = self.open(wants, jobs, place, describe)
         if not settled():
             return None, soon
         if last:
             held = score(evaluations, first["program"], holdout, True) if first and holdout else None
-            found = (f"the best program is {first['program']} ({score_text(first)}{f'; held-out seeds: {score_text(held)}' if held else ''})" if first
-                     else "no program was run")
+            found = (
+                f"the best program is {first['program']} ({score_text(first)}{f'; held-out seeds: {score_text(held)}' if held else ''})"
+                if first
+                else "no program was run"
+            )
             return f"rounds done: {found}; {self.summary(jobs)}", None
         # The next round: its workers start from the best program, or from the newest while none has been run.
         number = len(state["rounds"]) + 1
         base = first["program"] if first else versions(layout.programs)[-1]
-        state["rounds"].append({"round": number, "base": base, "seeds": [practice_seed(seeds, number, worker) for worker in range(1, policy.workers + 1)]})
+        state["rounds"].append(
+            {
+                "round": number,
+                "base": base,
+                "seeds": [practice_seed(seeds, number, worker) for worker in range(1, policy.workers + 1)],
+            }
+        )
         write_json(layout.state, state)
-        log(f"round {number} opened from {base}: {policy.workers} workers on seeds {', '.join(map(str, state['rounds'][-1]['seeds']))}")
+        log(
+            f"round {number} opened from {base}: {policy.workers} workers on seeds {', '.join(map(str, state['rounds'][-1]['seeds']))}"
+        )
         return None, 0
 
     def summary(self, jobs):

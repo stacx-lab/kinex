@@ -1,6 +1,7 @@
 """campaign.json, whatever the campaign practises: how its fields are checked, and the
 fields every mode has: the worker's agent, how kinex-sim is run, and how many jobs run at
 once. A mode's own fields are beside these in its config.py."""
+
 import json
 from datetime import datetime
 from pathlib import Path
@@ -35,7 +36,10 @@ TEXT = ("a string", lambda value: isinstance(value, str))
 BOOL = ("true or false", lambda value: isinstance(value, bool))
 TEXTS = ("a list of strings", listed(lambda value: isinstance(value, str)))
 DEADLINE = ("an ISO date-time with its time zone", _datetime)
-THINKING = ("one of off, minimal, low, medium, high, xhigh, max", lambda value: value in ("off", "minimal", "low", "medium", "high", "xhigh", "max"))
+THINKING = (
+    "one of off, minimal, low, medium, high, xhigh, max",
+    lambda value: value in ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
+)
 
 
 def agent(**more):
@@ -52,12 +56,18 @@ def agent(**more):
 
 
 WORKER = (agent(timeoutS=(COUNT, 3600)), REQUIRED)
-SIM = ({
-    "command": (TEXT, "kinex-sim"),  # `NAME=value` words, then the program
-    "launch": (TEXTS, []),  # more `kinex-sim launch` options, one word each
-    "gpus": (TEXTS, None),  # default: every GPU nvidia-smi lists
-    "rampS": (("a number of seconds", lambda value: number(value) and value >= 0), 45),  # Isaac Sim's start is long and contended
-}, {})
+SIM = (
+    {
+        "command": (TEXT, "kinex-sim"),  # `NAME=value` words, then the program
+        "launch": (TEXTS, []),  # more `kinex-sim launch` options, one word each
+        "gpus": (TEXTS, None),  # default: every GPU nvidia-smi lists
+        "rampS": (
+            ("a number of seconds", lambda value: number(value) and value >= 0),
+            45,
+        ),  # Isaac Sim's start is long and contended
+    },
+    {},
+)
 CAPACITY = (COUNT, None)  # episodes at once; default: one per GPU, or one
 
 
@@ -86,7 +96,9 @@ def tasks_of(entries):
     found = {}
     for entry in entries:
         entry = {"name": entry} if isinstance(entry, str) else entry
-        found[entry["name"]] = SimpleNamespace(name=entry["name"], sim=entry.get("sim", entry["name"]), part=entry.get("part", entry["name"]))
+        found[entry["name"]] = SimpleNamespace(
+            name=entry["name"], sim=entry.get("sim", entry["name"]), part=entry.get("part", entry["name"])
+        )
     return found
 
 

@@ -9,37 +9,48 @@ writes input.json and starts it, the job holds claim.json locked until it exits,
 result.json marks it finished. A job without a result or a live claim was abandoned. Jobs
 outlive the driver and share state with it only through files: a JSON file is either
 absent or complete, and a folder is reserved by creating it."""
+
 import fcntl
 import json
 import os
 import shutil
 import signal
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from native import reported, turns
-
-MAIN = Path(__file__).with_name("main.py")
+from . import COMMAND
+from .execution.native import reported, turns
 
 
 def campaign_layout(folder, folders=(), jobs=()):
     """A campaign's files in `folder`, named as its mode: `folders` are what the mode keeps there, `jobs` those of them
     that hold its jobs."""
     root = Path(folder).resolve()
-    return SimpleNamespace(name=root.name, dir=root, config=root / "campaign.json", state=root / "state.json", log=root / "driver.log",
-                           pid=root / "driver.pid", python=root / "python", jobs=[root / name for name in jobs],
-                           **{name: root / name for name in (*folders, *jobs)})
+    return SimpleNamespace(
+        name=root.name,
+        dir=root,
+        config=root / "campaign.json",
+        state=root / "state.json",
+        log=root / "driver.log",
+        pid=root / "driver.pid",
+        python=root / "python",
+        jobs=[root / name for name in jobs],
+        **{name: root / name for name in (*folders, *jobs)},
+    )
 
 
 def now(at=None):
     """`at` (now when None) as Kinex stamps time: 2026-12-01T07:00:26.123Z."""
-    return datetime.fromtimestamp(time.time() if at is None else at, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return (
+        datetime.fromtimestamp(time.time() if at is None else at, UTC)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
 
 
 def seconds(stamp):
@@ -98,12 +109,14 @@ class Stopped(BaseException):
 
 def on_stop():
     """A first SIGTERM or SIGINT stops this process in order; a second one ends it at once."""
+
     def stop(*_):
         STOP.set()
         for number in (signal.SIGTERM, signal.SIGINT):
             signal.signal(number, signal.SIG_DFL)
         for group in list(_groups):
             _kill(group, signal.SIGTERM)
+
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, stop)
 
@@ -179,7 +192,9 @@ def jobs_in(folder):
                 claim, active = json.load(file), locked(file)
         # Read the result last: it may have appeared just before the lock was released.
         result = read_json(dir / "result.json")
-        jobs.append(Job(id, dir, input, claim, result, "finished" if result else "running" if active else "abandoned"))
+        jobs.append(
+            Job(id, dir, input, claim, result, "finished" if result else "running" if active else "abandoned")
+        )
     return jobs
 
 
@@ -201,14 +216,20 @@ def all_jobs(layout):
 
 
 def start_job(layout, folder, prefix, input):
-    """Opens a job folder and starts its process (main.py <mode> job) in a session of its own."""
+    """Opens a job folder and starts its process (kinex <mode> job) in a session of its own."""
     dir = reserve(folder, prefix)
     write_json(dir / "input.json", input)
     # Pass the locked file through exec so the job owns it from the instant it starts.
     with open(dir / "claim.tmp", "x") as claim, open(dir / "job.log", "a") as log:
         fcntl.flock(claim, fcntl.LOCK_EX)
-        child = subprocess.Popen([sys.executable, MAIN, layout.name, "job", dir], start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(claim.fileno(),))
+        child = subprocess.Popen(
+            [*COMMAND, layout.name, "job", dir],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            pass_fds=(claim.fileno(),),
+        )
         _started.append(child)
         json.dump({"pid": child.pid, "startedAt": now()}, claim)
         claim.flush()
@@ -247,9 +268,13 @@ def spent(entries):
     total = dict.fromkeys(("input", "output", "cacheRead", "cacheWrite", "cost"), 0)
     for entry in entries:
         message = entry.get("message") or {}
-        usage = (entry.get("usage") if entry.get("type") in ("usage", "compaction", "branch_summary")
-                 else message.get("usage") if entry.get("type") == "message" and message.get("role") in ("assistant", "toolResult")
-                 else None) or {}
+        usage = (
+            entry.get("usage")
+            if entry.get("type") in ("usage", "compaction", "branch_summary")
+            else message.get("usage")
+            if entry.get("type") == "message" and message.get("role") in ("assistant", "toolResult")
+            else None
+        ) or {}
         for key in total:
             total[key] += (usage.get("cost") or {}).get("total", 0) if key == "cost" else usage.get(key, 0)
     return total

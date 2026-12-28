@@ -4,9 +4,9 @@ import os
 import time
 from dataclasses import dataclass
 
-from jobs import run_group, sessions
-from native import command, turns
-from sandbox import containers_of, remove_containers, sandboxed
+from ..jobs import run_group, sessions
+from .native import command, turns
+from .sandbox import containers_of, remove_containers, sandboxed
 
 
 @dataclass

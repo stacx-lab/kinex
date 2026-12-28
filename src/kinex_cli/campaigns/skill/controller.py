@@ -8,13 +8,14 @@ trial solved is solved once a newer version, with its global payload alone, succ
 one episode on a new starting state (its backtest); a failed backtest reopens the task at
 once. Without the backtest policy, a practice success solves the task. The campaign ends
 when nothing runs and nothing can start."""
+
 import json
 import re
 import time
 
-from driver import RETRIES, Driver, episodes, running, scored, success
-from jobs import jobs_in, last_line, now, read_json, seconds, start_job, write_json
-from library import schedule, versions
+from ..driver import RETRIES, Driver, episodes, running, scored, success
+from ..jobs import jobs_in, last_line, now, read_json, seconds, start_job, write_json
+from .library import schedule, versions
 
 PRACTICE = re.compile(r"V\d+")
 BACKTEST = "back-"
@@ -105,10 +106,18 @@ class Controller(Driver):
         if policy.batches is not None:
             remaining = [task for task in campaign.tasks if task not in state["opened"]]
             since = state.get("batchOpenedAt")
-            distilled = not since or created > since or (gave_up and (outcome.get("endedAt") or last.claim["startedAt"]) > since)
+            distilled = (
+                not since
+                or created > since
+                or (gave_up and (outcome.get("endedAt") or last.claim["startedAt"]) > since)
+            )
             if remaining and distilled and not any(map(running, practised)) and not distilling:
-                ordered = [task for task in plan["next"] if task in remaining] + [task for task in remaining if task not in plan["next"]]
-                opening = ordered[:policy.batches[state["batch"]] if state["batch"] < len(policy.batches) else len(ordered)]
+                ordered = [task for task in plan["next"] if task in remaining] + [
+                    task for task in remaining if task not in plan["next"]
+                ]
+                opening = ordered[
+                    : policy.batches[state["batch"]] if state["batch"] < len(policy.batches) else len(ordered)
+                ]
                 state.update(opened=state["opened"] + opening, batch=state["batch"] + 1, batchOpenedAt=now())
                 write_json(layout.state, state)
                 log(f"batch {state['batch']} opened with {version}: {', '.join(opening)}")
@@ -119,17 +128,41 @@ class Controller(Driver):
         # Held tasks come back with the next version, or when nothing else is left.
         # Nothing practises while a principal runs: its version may already be published, and a trial started on it would
         # keep the next batch shut until it ends.
-        eligible = [] if budget or distilling else unheld if unheld or len(state["opened"]) < len(campaign.tasks) else open_tasks
+        eligible = (
+            []
+            if budget or distilling
+            else unheld
+            if unheld or len(state["opened"]) < len(campaign.tasks)
+            else open_tasks
+        )
 
         # Trials: practice with the newest version, and backtests.
-        own = lambda task, label: [trial for trial in trials if trial.input["task"] == task and trial.input["label"] == label]
+        def own(task, label):
+            return [
+                trial for trial in trials if trial.input["task"] == task and trial.input["label"] == label
+            ]
+
         # A task's trials under a label that left no verdict, and whether it may start another now.
-        unscored = lambda task, label: self.unscored(own(task, label))
-        due = lambda task, label: self.due(unscored(task, label))
+        def unscored(task, label):
+            return self.unscored(own(task, label))
+
+        def due(task, label):
+            return self.due(unscored(task, label))
+
         # A task's trials that took starting states of its own, practice and backtests, and the first state not taken yet: a
         # scored trial took the episodes it ran, a running one all of its own.
-        taken = lambda task: [trial for trial in evidence if trial.input["task"] == task and (running(trial) or scored(trial))]
-        start_of = lambda before: sum(len(trial.result["episodes"]) if scored(trial) else len(trial.input["seeds"]) for trial in before)
+        def taken(task):
+            return [
+                trial
+                for trial in evidence
+                if trial.input["task"] == task and (running(trial) or scored(trial))
+            ]
+
+        def start_of(before):
+            return sum(
+                len(trial.result["episodes"]) if scored(trial) else len(trial.input["seeds"])
+                for trial in before
+            )
 
         wants = []
         for task in eligible:
@@ -138,47 +171,89 @@ class Controller(Driver):
             if any(map(success, mine)) or counted >= policy.maxAttempts or not due(task, version):
                 continue
             before = taken(task)
-            wants += [{"kind": "trial", "task": task, "label": version, "attempt": len(before) + k - counted + 1,
-                       "seeds": seeds_for(campaign, task, start_of(before) + (k - counted) * campaign.episodes.perTrial),
-                       "timeoutS": campaign.worker.timeoutS} for k in range(counted, policy.maxAttempts)]
+            wants += [
+                {
+                    "kind": "trial",
+                    "task": task,
+                    "label": version,
+                    "attempt": len(before) + k - counted + 1,
+                    "seeds": seeds_for(
+                        campaign, task, start_of(before) + (k - counted) * campaign.episodes.perTrial
+                    ),
+                    "timeoutS": campaign.worker.timeoutS,
+                }
+                for k in range(counted, policy.maxAttempts)
+            ]
         # A backtest: one episode with the global payload alone, on the task's next starting state.
         for task in [] if budget or distilling else testing:
             if any(running(trial) or scored(trial) for trial in own(task, back)) or not due(task, back):
                 continue
             before = taken(task)
-            wants.append({"kind": "trial", "task": task, "label": back, "attempt": len(before) + 1,
-                          "seeds": seeds_for(campaign, task, start_of(before))[:1], "timeoutS": campaign.worker.timeoutS})
+            wants.append(
+                {
+                    "kind": "trial",
+                    "task": task,
+                    "label": back,
+                    "attempt": len(before) + 1,
+                    "seeds": seeds_for(campaign, task, start_of(before))[:1],
+                    "timeoutS": campaign.worker.timeoutS,
+                }
+            )
         wants.sort(key=lambda want: want["attempt"])
-        soon = self.open(wants, trials, lambda input: (layout.trials, "t"),
-                         lambda input: f"{input['task']} with {input['label']}, attempt {input['attempt']}")
+        soon = self.open(
+            wants,
+            trials,
+            lambda input: (layout.trials, "t"),
+            lambda input: f"{input['task']} with {input['label']}, attempt {input['attempt']}",
+        )
 
         # The principal, when every eligible task has reported under this version and no practice runs or waits to start.
-        practising = (any(running(trial) and (practice(trial) or backtest(trial)) for trial in trials)
-                      or any(want["label"] in (version, back) for want in wants))
+        practising = any(running(trial) and (practice(trial) or backtest(trial)) for trial in trials) or any(
+            want["label"] in (version, back) for want in wants
+        )
         published = [job for job in principals if job.result and job.result.get("version")]
         distilled_from = {id for job in published for id in job.input["trials"]}
         fresh = [trial for trial in evidence if scored(trial) and trial.id not in distilled_from]
-        reported = lambda task, label=version: any(map(scored, own(task, label))) or len(unscored(task, label)) > RETRIES
+
+        def reported(task, label=version):
+            return any(map(scored, own(task, label))) or len(unscored(task, label)) > RETRIES
 
         # A task waiting for its backtest needs a newer version.
         pending = bool(eligible) or len(state["opened"]) < len(campaign.tasks) or bool(awaiting)
         # After a session that published nothing, another needs evidence that one did not have.
-        news = not last or outcome.get("version") or {trial.id for trial in fresh}.difference(last.input["trials"])
+        news = (
+            not last
+            or outcome.get("version")
+            or {trial.id for trial in fresh}.difference(last.input["trials"])
+        )
         maxed = policy.maxVersions is not None and len(published) >= policy.maxVersions
 
         def start(reason, retry_of=None):
-            input = {"kind": "principal", "base": version, "trials": [trial.id for trial in evidence if scored(trial)],
-                     "fresh": [trial.id for trial in fresh], **({"retryOf": retry_of} if retry_of else {})}
+            input = {
+                "kind": "principal",
+                "base": version,
+                "trials": [trial.id for trial in evidence if scored(trial)],
+                "fresh": [trial.id for trial in fresh],
+                **({"retryOf": retry_of} if retry_of else {}),
+            }
             dir = start_job(layout, layout.principals, "p", input)
-            log(f"{dir.name}: principal on {len(input['trials'])} trials ({len(input['fresh'])} new) from {version}: {reason}")
+            log(
+                f"{dir.name}: principal on {len(input['trials'])} trials ({len(input['fresh'])} new) from {version}: {reason}"
+            )
             return True
 
         started = False
         if not distilling and not maxed and not budget:
             if retry and self.due(failures):
                 started = start(f"retry after {last.id} failed", last.id)
-            elif pending and fresh and news and not practising and all(map(reported, eligible)) \
-                    and all(reported(task, back) for task in testing):
+            elif (
+                pending
+                and fresh
+                and news
+                and not practising
+                and all(map(reported, eligible))
+                and all(reported(task, back) for task in testing)
+            ):
                 started = start("every open task has reported")
 
         # curve.jsonl gains a point whenever the episodes or the tasks solved change.
@@ -189,7 +264,18 @@ class Controller(Driver):
                 file.write(json.dumps({"at": now(), "version": version, **curve}) + "\n")
         if any(map(running, trials)) or distilling or started or wants or self.waiting:
             return None, soon
-        why = (("every task passed its backtest" if policy.backtest else "every task solved") if not unsolved else "deadline reached" if late
-               else "episode budget reached" if budget else "version budget reached" if maxed
-               else f"stalled: nothing left to try for {', '.join(unsolved)} under {version}")
-        return f"{why}: {len(solved)}/{len(campaign.tasks)} tasks after {curve['episodes']} episodes, {len(published)} distilled versions", None
+        why = (
+            ("every task passed its backtest" if policy.backtest else "every task solved")
+            if not unsolved
+            else "deadline reached"
+            if late
+            else "episode budget reached"
+            if budget
+            else "version budget reached"
+            if maxed
+            else f"stalled: nothing left to try for {', '.join(unsolved)} under {version}"
+        )
+        return (
+            f"{why}: {len(solved)}/{len(campaign.tasks)} tasks after {curve['episodes']} episodes, {len(published)} distilled versions",
+            None,
+        )

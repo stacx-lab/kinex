@@ -9,11 +9,12 @@ How a program did is what the simulator said of the episodes it was run in by it
 one a seed. Programs are ranked by the episodes they pass (the task done without a
 collision), then those they succeed in, then the simulator's reward, then by fewer
 collisions, and last by the world time of their successful episodes."""
+
 from pathlib import Path
 
-import store
-from jobs import copy, read_json
-from store import payload
+from .. import store
+from ..jobs import copy, read_json
+from ..store import payload
 
 PROGRAM = "policy.py"
 PARTS = ("programs", "lib", "skills", "memos")
@@ -41,19 +42,30 @@ def problems(root, python):
         return [f"no program: a campaign's is .kinex/programs/{PROGRAM}"]
     sources = [file for file in store.tree(root) if file.endswith(".py") and file.split("/")[0] in CODE]
     parsed = store.parsed(root, sources, python)
-    return [f"{file}: does not compile: {parsed[file]['error']}" for file in sources if "error" in parsed[file]]
+    return [
+        f"{file}: does not compile: {parsed[file]['error']}" for file in sources if "error" in parsed[file]
+    ]
 
 
 def publish(programs, kinex, manifest, python=None):
     """Publishes what the Kinex folder `kinex` keeps as the next version; one that cannot be run says why in its manifest."""
+
     def fill(staging):
         for part in PARTS:
             (payload(staging) / part).mkdir(parents=True)
             if (kinex / part).is_dir():
-                copy(kinex / part, payload(staging) / part, lambda folder, names: [name for name in names
-                     if name == store.CACHE or (folder == str(kinex / "memos") and name == EVALUATIONS)])
+                copy(
+                    kinex / part,
+                    payload(staging) / part,
+                    lambda folder, names: [
+                        name
+                        for name in names
+                        if name == store.CACHE or (folder == str(kinex / "memos") and name == EVALUATIONS)
+                    ],
+                )
         found = problems(payload(staging), python)
         return {"problems": found} if found else {}
+
     return store.publish(programs, "P", fill, manifest)
 
 
@@ -79,7 +91,13 @@ def judged(evaluations, program, seeds, holdout=False):
     found = {}
     for job in evaluations:
         input = job.input
-        if input["program"] == program and bool(input.get("holdout")) == holdout and input["seed"] in seeds and job.result and job.result["scored"]:
+        if (
+            input["program"] == program
+            and bool(input.get("holdout")) == holdout
+            and input["seed"] in seeds
+            and job.result
+            and job.result["scored"]
+        ):
             found[input["seed"]] = {"id": job.id, **job.result["episodes"][-1]}
     return dict(sorted(found.items()))
 
@@ -91,23 +109,43 @@ def _mean(values):
 def score(evaluations, program, seeds, holdout=False):
     """How a program did over `seeds`: reward is its mean over the judged episodes, worldS over the successful ones."""
     episodes = list(judged(evaluations, program, seeds, holdout).values())
-    return {"program": program, "judged": len(episodes), "seeds": len(seeds), "passes": len([episode for episode in episodes if passed(episode)]),
-            "successes": len([episode for episode in episodes if episode["success"]]),
-            "reward": _mean([episode["reward"] for episode in episodes if episode.get("reward") is not None]),
-            "collisions": sum(map(collisions, episodes)),
-            "worldS": _mean([episode["worldS"] for episode in episodes if episode["success"] and episode.get("worldS") is not None])}
+    return {
+        "program": program,
+        "judged": len(episodes),
+        "seeds": len(seeds),
+        "passes": len([episode for episode in episodes if passed(episode)]),
+        "successes": len([episode for episode in episodes if episode["success"]]),
+        "reward": _mean([episode["reward"] for episode in episodes if episode.get("reward") is not None]),
+        "collisions": sum(map(collisions, episodes)),
+        "worldS": _mean(
+            [
+                episode["worldS"]
+                for episode in episodes
+                if episode["success"] and episode.get("worldS") is not None
+            ]
+        ),
+    }
 
 
 def rank(found):
     """Sorts a score before the scores it is better than."""
-    return (-found["passes"], -found["successes"], -(found["reward"] or 0), found["collisions"],
-            float("inf") if found["worldS"] is None else found["worldS"])
+    return (
+        -found["passes"],
+        -found["successes"],
+        -(found["reward"] or 0),
+        found["collisions"],
+        float("inf") if found["worldS"] is None else found["worldS"],
+    )
 
 
 def best(programs, evaluations, seeds):
     """The best program so far, by its score: the first in rank of those judged on a seed, an earlier one before a later
     one that is no better."""
-    scores = [score(evaluations, manifest["version"], seeds) for manifest in manifests(programs) if runnable(manifest)]
+    scores = [
+        score(evaluations, manifest["version"], seeds)
+        for manifest in manifests(programs)
+        if runnable(manifest)
+    ]
     return min([found for found in scores if found["judged"]], key=rank, default=None)
 
 
@@ -125,15 +163,33 @@ def verdict_text(episode):
         return f"not judged: {episode['error']}"
     pressed = collisions(episode)
     pairs = (episode.get("measures") or {}).get("collision_pairs")
-    named = f" ({', '.join(f'{pair} x{count}' for pair, count in pairs.items())})" if pressed and isinstance(pairs, dict) else ""
-    return ", ".join(filter(None, [
-        f"{'success' if episode['success'] else 'failure'}{' (wall time ran out)' if episode.get('timeout') else ''}",
-        None if episode["success"] else episode.get("reason"), episode.get("cause"),
-        None if episode["success"] or episode.get("reward") is None else f"reward {episode['reward']:.2f}",
-        f"{_count(pressed, 'collision')}{named}", f"{_seconds(episode.get('worldS'))} of world time"]))
+    named = (
+        f" ({', '.join(f'{pair} x{count}' for pair, count in pairs.items())})"
+        if pressed and isinstance(pairs, dict)
+        else ""
+    )
+    return ", ".join(
+        filter(
+            None,
+            [
+                f"{'success' if episode['success'] else 'failure'}{' (wall time ran out)' if episode.get('timeout') else ''}",
+                None if episode["success"] else episode.get("reason"),
+                episode.get("cause"),
+                None
+                if episode["success"] or episode.get("reward") is None
+                else f"reward {episode['reward']:.2f}",
+                f"{_count(pressed, 'collision')}{named}",
+                f"{_seconds(episode.get('worldS'))} of world time",
+            ],
+        )
+    )
 
 
 def score_text(found):
-    partly = f" ({found['judged']} of {found['seeds']} seeds judged)" if found["judged"] < found["seeds"] else ""
-    return (f"{found['passes']}/{found['seeds']} passed, {found['successes']} succeeded, {_count(found['collisions'], 'collision')}, "
-            f"{_seconds(found['worldS'])} mean world time of the successes{partly}")
+    partly = (
+        f" ({found['judged']} of {found['seeds']} seeds judged)" if found["judged"] < found["seeds"] else ""
+    )
+    return (
+        f"{found['passes']}/{found['seeds']} passed, {found['successes']} succeeded, {_count(found['collisions'], 'collision')}, "
+        f"{_seconds(found['worldS'])} mean world time of the successes{partly}"
+    )

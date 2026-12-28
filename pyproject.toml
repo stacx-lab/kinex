@@ -28,9 +28,6 @@ exclude = ["**/node_modules/**", "**/*.test.mjs"]
 [tool.hatch.build.targets.wheel.force-include]
 # Keep the program import path independent of the launcher environment.
 "src/kinex" = "kinex_cli/program/kinex"
-"src/campaign" = "kinex_cli/jobs/campaign"
-"src/code-as-skill" = "kinex_cli/jobs/code-as-skill"
-"src/code-as-policy" = "kinex_cli/jobs/code-as-policy"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

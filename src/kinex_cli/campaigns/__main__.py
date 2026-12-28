@@ -1,36 +1,19 @@
-"""`kinex <mode>`, the command of a self-improvement campaign: the process that runs a
-campaign is its driver. It never builds an agent session; its children are headless
-Kinex sessions, each run by a job of its own (`main.py <mode> job <folder>`). A campaign
-belongs to the Kinex workspace it runs in and keeps everything in its .kinex/<mode>/.
+"""Drive campaigns and execute their detached jobs from one installed package."""
 
-What a campaign practises and makes is its mode's, kept in the folder beside this one
-that is named as the mode: its mode.py says what its campaign.json holds, what its loop
-wants each cycle (its Driver), what each kind of its jobs does, and how what it made is
-shown and installed. Everything else is here, once."""
 import argparse
 import fcntl
-import importlib
 import os
 import signal
 import sys
 import traceback
 from pathlib import Path
 
-from driver import driver_pid
-from jobs import STOP, Stopped, all_jobs, campaign_layout, now, on_stop, read_json, stop_job, write_json
-from native import installation
-from sandbox import sandbox_of
-from sim import gpu_pool, list_tasks
-
-MODES = ("code-as-skill", "code-as-policy")
-
-
-def load_mode(name):
-    """The mode named `name`: its folder's mode.py, whose modules import the ones here by name."""
-    if name not in MODES:
-        raise ValueError(f"No campaign is called {name}; there are {', '.join(MODES)}")
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / name))
-    return importlib.import_module("mode")
+from . import load_mode
+from .driver import driver_pid
+from .execution.native import installation
+from .execution.sandbox import sandbox_of
+from .execution.sim import gpu_pool, list_tasks
+from .jobs import STOP, Stopped, all_jobs, campaign_layout, now, on_stop, read_json, stop_job, write_json
 
 
 def workspace():
@@ -57,7 +40,9 @@ def run(mode, source, layout, folder):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise RuntimeError(f"The driver {driver_pid(layout) or 'of another process'} runs this campaign already") from None
+        raise RuntimeError(
+            f"The driver {driver_pid(layout) or 'of another process'} runs this campaign already"
+        ) from None
     os.ftruncate(lock, 0)
     os.write(lock, str(os.getpid()).encode())
     # The campaign as this run started it, which its jobs and `status` read.
@@ -73,7 +58,9 @@ def run(mode, source, layout, folder):
     try:
         # What would fail every job is found before any starts.
         catalog = list_tasks(campaign.sim.command)
-        unknown = list(dict.fromkeys(task.sim for task in campaign.definitions.values() if task.sim not in catalog))
+        unknown = list(
+            dict.fromkeys(task.sim for task in campaign.definitions.values() if task.sim not in catalog)
+        )
         if unknown:
             raise RuntimeError(f"kinex-sim has no task {', '.join(unknown)}")
         if len({catalog[campaign.definitions[task].sim] for task in campaign.tasks}) > 1:
@@ -88,7 +75,9 @@ def run(mode, source, layout, folder):
         seen = {job.id for job in all_jobs(layout) if job.state != "running"}
         driver = mode.Driver(campaign, layout, read_json(layout.state), gpus, sandbox, log, seen)
         on = f" on GPUs {','.join(gpus)}" if gpus else ""
-        log(f"driver {os.getpid()}: {len(campaign.tasks)} tasks, {driver.capacity} {driver.SLOTS} at once{on}, {sandbox} sandbox")
+        log(
+            f"driver {os.getpid()}: {len(campaign.tasks)} tasks, {driver.capacity} {driver.SLOTS} at once{on}, {sandbox} sandbox"
+        )
         while not STOP.is_set():
             # The driver outlives any one cycle's failure; the next cycle reads everything again.
             try:
@@ -109,7 +98,12 @@ def stop(layout, jobs):
     if pid:
         os.kill(pid, signal.SIGTERM)
     stopped = [job.id for job in all_jobs(layout) if stop_job(job)] if jobs else []
-    return " ".join([f"Stopped the driver {pid}." if pid else "No driver runs.", *([f"Stopped {', '.join(stopped) or 'no job'}."] if jobs else [])])
+    return " ".join(
+        [
+            f"Stopped the driver {pid}." if pid else "No driver runs.",
+            *([f"Stopped {', '.join(stopped) or 'no job'}."] if jobs else []),
+        ]
+    )
 
 
 def run_job(mode, dir):

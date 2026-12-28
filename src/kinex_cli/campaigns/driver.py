@@ -4,11 +4,12 @@ and starts jobs; what it decides is its mode's (the mode's controller.py). What 
 mode's loop does is here: jobs that ended are reported and what they left running is
 removed, a job that left no verdict is tried again after a doubling delay, and episodes
 start one per free slot, one a ramp, each on the least occupied GPU."""
+
 import time
 
-from jobs import Job, last_line, locked, now, seconds, start_job
-from sandbox import containers_of, remove_containers
-from sim import recover_simulators
+from .execution.sandbox import containers_of, remove_containers
+from .execution.sim import recover_simulators
+from .jobs import Job, last_line, locked, now, seconds, start_job
 
 # A job that left no verdict (the simulator, the sandbox or the model API failed) is retried this many times, after a
 # doubling delay from RETRY_S. Each run of the driver retries afresh: a stop or an outage does not use a job up.
@@ -28,7 +29,11 @@ def success(job):
 
 
 def episodes(jobs):
-    return sum(len([episode for episode in job.result["episodes"] if not episode.get("error")]) for job in jobs if scored(job))
+    return sum(
+        len([episode for episode in job.result["episodes"] if not episode.get("error")])
+        for job in jobs
+        if scored(job)
+    )
 
 
 def driver_pid(layout):
@@ -49,7 +54,14 @@ class Driver:
     SLOTS = "episodes"
 
     def __init__(self, campaign, layout, state, gpus, sandbox, log, seen):
-        self.campaign, self.layout, self.state, self.gpus, self.sandbox, self.log = campaign, layout, state, gpus, sandbox, log
+        self.campaign, self.layout, self.state, self.gpus, self.sandbox, self.log = (
+            campaign,
+            layout,
+            state,
+            gpus,
+            sandbox,
+            log,
+        )
         self.capacity = campaign.capacity or max(len(gpus), 1)
         # When the last episode started, for the ramp; the jobs whose end has been logged; when this run of the driver
         # started: the jobs it retries are its own; whether a retry waits for its delay.
@@ -63,21 +75,33 @@ class Driver:
             # A killed job leaves its Docker child running: bubblewrap's dies with its parent, a container does not.
             if job.state == "abandoned" and job.claim and self.sandbox == "docker":
                 remove_containers(containers_of(job.claim["pid"]))
-            outcome = "abandoned: its process is gone without a result" if job.state == "abandoned" else last_line(job.dir / "job.log")
+            outcome = (
+                "abandoned: its process is gone without a result"
+                if job.state == "abandoned"
+                else last_line(job.dir / "job.log")
+            )
             self.log(f"{job.id} ended: {outcome}")
         for outcome in recover_simulators(jobs, self.campaign.sim.command):
             self.log(outcome)
 
     def unscored(self, jobs, verdict=scored):
         """Those of `jobs` that this run of the driver started and that ended without a verdict."""
-        return [job for job in jobs if not running(job) and not verdict(job) and (job.claim or {}).get("startedAt", "") >= self.started]
+        return [
+            job
+            for job in jobs
+            if not running(job)
+            and not verdict(job)
+            and (job.claim or {}).get("startedAt", "") >= self.started
+        ]
 
     def due(self, failures):
         """Whether what left `failures`, its earlier jobs without a verdict, may be tried again now: not after RETRIES of
         them, and not before its delay."""
         if len(failures) > RETRIES:
             return False
-        ended = max([0] + [seconds((job.result or {}).get("endedAt") or job.claim["startedAt"]) for job in failures])
+        ended = max(
+            [0] + [seconds((job.result or {}).get("endedAt") or job.claim["startedAt"]) for job in failures]
+        )
         ready = not failures or time.time() - ended >= RETRY_S * 2 ** (len(failures) - 1)
         self.waiting = self.waiting or not ready
         return ready
@@ -90,7 +114,10 @@ class Driver:
         free = self.capacity - len([job for job in jobs if running(job)])
         ramp = self.campaign.sim.rampS
         while wants and free > 0 and time.time() - self.last_start >= ramp:
-            load = lambda gpu: len([job for job in jobs if running(job) and job.input.get("gpu") == gpu])
+
+            def load(gpu):
+                return len([job for job in jobs if running(job) and job.input.get("gpu") == gpu])
+
             gpu = min(self.gpus, key=load, default=None)
             input = {**wants.pop(0), **({"gpu": gpu} if gpu else {})}
             dir = start_job(self.layout, *place(input), input)

@@ -6,10 +6,10 @@ import json
 import os
 import shutil
 import sys
-from pathlib import Path
 
 from kinex_cli.agent import control
 from kinex_cli.agent.commands import program_args, record_args, recording
+from kinex_cli.campaigns import COMMAND, MODES
 from kinex_cli.core.runtime.environment import Environment
 from kinex_cli.core.runtime.runtime import Runtime
 from kinex_cli.core.workspace.workspace import Workspace
@@ -117,10 +117,8 @@ def controls(ws, args):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in ("code-as-policy", "code-as-skill"):
-        root = Path(__file__).parent
-        jobs = root / "jobs" if (root / "jobs").exists() else root.parent
-        os.execv(sys.executable, [sys.executable, str(jobs / "campaign/main.py"), *argv])
+    if argv and argv[0] in MODES:
+        os.execv(sys.executable, [*COMMAND, *argv])
     command, args = options(argv)
     try:
         ws = Workspace(args.workspace)

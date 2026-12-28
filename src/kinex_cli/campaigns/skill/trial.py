@@ -2,20 +2,21 @@
 first success. Each episode is a fresh simulator episode and a fresh worker
 conversation; what a worker left in its workspace carries over to the next episode,
 which learns only that the previous one did not succeed."""
+
 import re
 from pathlib import Path
 from string import Template
 
-from controller import BACKTEST
-from episode import keep, run_episode, snapshot
-from jobs import copy, entries, finish_job, raise_if_stopped, read_json
-from library import install
-from sandbox import sandbox_of
+from ..execution.episode import keep, run_episode, snapshot
+from ..execution.sandbox import sandbox_of
+from ..jobs import copy, entries, finish_job, raise_if_stopped, read_json
+from .controller import BACKTEST
+from .library import install
 
-WORKER = Path(__file__).with_name("worker.txt").read_text()
+WORKER = (Path(__file__).with_name("prompts") / "worker.txt").read_text()
 # A backtest's whole prompt: kinex-eval task06's RoboDojo template (robodojo-native-instruction.md), as an evaluation
 # episode states it, so that a backtest is tried as the evaluation will be.
-BACKTEST_PROMPT = Template(Path(__file__).with_name("backtest.txt").read_text())
+BACKTEST_PROMPT = Template((Path(__file__).with_name("prompts") / "backtest.txt").read_text())
 # What kinex-sim exports into each episode's workspace; everything else there is the worker's and carries over. What a
 # worker may keep beyond what it was given (episode.KEPT) includes programs and tools, though it is told to save no programs.
 EXPORTED = {"workspace.yaml", "devices", "kinex.json", "python"}
@@ -31,17 +32,33 @@ def _carry(source, target):
 
 
 def _prompt(input, k, instruction, read):
-    fill = {"ATTEMPT": str(input["attempt"]), "EPISODE": str(k), "EPISODES": str(len(input["seeds"])), "TIMEOUT": str(input["timeoutS"]),
-            "PREVIOUS": f" Episode {k - 1} of this trial did not succeed; this one may not start as that one did." if k > 1 else "",
-            "READ": f"\n\nBefore you act, read the skill{'s' if len(read) > 1 else ''} {' and '.join(f'`{name}`' for name in read)}." if read else ""}
+    fill = {
+        "ATTEMPT": str(input["attempt"]),
+        "EPISODE": str(k),
+        "EPISODES": str(len(input["seeds"])),
+        "TIMEOUT": str(input["timeoutS"]),
+        "PREVIOUS": f" Episode {k - 1} of this trial did not succeed; this one may not start as that one did."
+        if k > 1
+        else "",
+        "READ": f"\n\nBefore you act, read the skill{'s' if len(read) > 1 else ''} {' and '.join(f'`{name}`' for name in read)}."
+        if read
+        else "",
+    }
     return f"{instruction}\n\n" + re.sub(r"\$([A-Z]+)", lambda match: fill[match[1]], WORKER.strip())
 
 
 def _memo(episode):
     """The memo a worker ends its last reply with."""
-    words = next((entry["text"] for entry in reversed(read_json(episode / "history.json") or []) if entry.get("role") == "assistant" and entry.get("text")), "")
+    words = next(
+        (
+            entry["text"]
+            for entry in reversed(read_json(episode / "history.json") or [])
+            if entry.get("role") == "assistant" and entry.get("text")
+        ),
+        "",
+    )
     found = re.search(r"^#+\s*For the library", words, re.I | re.M)
-    return words[found.start():].strip() if found else None
+    return words[found.start() :].strip() if found else None
 
 
 class Trial:
@@ -66,17 +83,38 @@ class Trial:
                 _carry(previous, workspace)
             else:
                 self.shipped = snapshot(workspace)
-            return (BACKTEST_PROMPT.substitute(goal=sim.goal, execution_mode="stepped") if self.backtest
-                    else _prompt(input, k, sim.instruction, read))
+            return (
+                BACKTEST_PROMPT.substitute(goal=sim.goal, execution_mode="stepped")
+                if self.backtest
+                else _prompt(input, k, sim.instruction, read)
+            )
 
-        about = {"id": f"{self.dir.name} e{k}", "task": input["task"], "shipped": f"Library: {input['label']}"}
-        return run_episode(self.campaign, self.layout, self.dir, input, k, seed, self.task.sim, self.sandbox, self.campaign.worker, fill, about)
+        about = {
+            "id": f"{self.dir.name} e{k}",
+            "task": input["task"],
+            "shipped": f"Library: {input['label']}",
+        }
+        return run_episode(
+            self.campaign,
+            self.layout,
+            self.dir,
+            input,
+            k,
+            seed,
+            self.task.sim,
+            self.sandbox,
+            self.campaign.worker,
+            fill,
+            about,
+        )
 
     def run(self):
         episodes, memos, instruction, error = [], [], None, None
         for k, seed in enumerate(self.input["seeds"], 1):
             try:
-                judged, stated = self.episode(k, seed, self.dir / f"e{k - 1}" / "workspace" if k > 1 else None)
+                judged, stated = self.episode(
+                    k, seed, self.dir / f"e{k - 1}" / "workspace" if k > 1 else None
+                )
             except Exception as cause:
                 raise_if_stopped()
                 error = f"episode {k}: {cause}"
@@ -94,8 +132,13 @@ class Trial:
             keep(self.dir / f"e{len(episodes)}" / "workspace", self.shipped, record)
         (record / "memo.md").write_text("\n\n".join(memos) or "No episode left a memo.")
         judged = [episode for episode in episodes if not episode.get("error")]
-        return {"scored": bool(judged), "success": any(episode["success"] for episode in judged), "episodes": episodes,
-                **({"instruction": instruction} if instruction else {}), **({"error": error} if error else {})}
+        return {
+            "scored": bool(judged),
+            "success": any(episode["success"] for episode in judged),
+            "episodes": episodes,
+            **({"instruction": instruction} if instruction else {}),
+            **({"error": error} if error else {}),
+        }
 
 
 def trial_job(campaign, layout, dir, input):

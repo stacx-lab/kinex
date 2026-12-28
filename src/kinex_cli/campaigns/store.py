@@ -1,6 +1,7 @@
 """What a campaign makes is kept as versions, <letter><n>, in one folder: a version is
 published by renaming a complete staging folder and is never edited. Its payload/ uses
 Kinex's own folder names, so installing it into a workspace is a copy."""
+
 import fcntl
 import json
 import os
@@ -11,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from jobs import copy, entries, now, write_json
+from .jobs import copy, entries, now, write_json
 
 CACHE = "__pycache__"
 NOT_CACHE = shutil.ignore_patterns(CACHE)
@@ -23,7 +24,10 @@ def payload(version):
 
 
 def versions(folder, letter):
-    return sorted((name for name in entries(folder) if re.fullmatch(rf"{letter}\d+", name)), key=lambda name: int(name[1:]))
+    return sorted(
+        (name for name in entries(folder) if re.fullmatch(rf"{letter}\d+", name)),
+        key=lambda name: int(name[1:]),
+    )
 
 
 def publish(folder, letter, fill, manifest, version=None):
@@ -41,7 +45,9 @@ def publish(folder, letter, fill, manifest, version=None):
             if version is None:
                 last = versions(folder, letter)
                 version = f"{letter}{int(last[-1][1:]) + 1 if last else 0}"
-            write_json(staging / "manifest.json", {**manifest, **found, "version": version, "createdAt": now()})
+            write_json(
+                staging / "manifest.json", {**manifest, **found, "version": version, "createdAt": now()}
+            )
             staging.rename(folder / version)
             return version
         finally:
@@ -70,5 +76,7 @@ def parsed(root, sources, python):
     The workers' interpreter parses, where `python`, their environment, has one: the syntax is theirs."""
     own = [python / bin for bin in (".pixi/envs/default/bin/python3", ".venv/bin/python3")] if python else []
     interpreter = next((bin for bin in own if bin.exists()), sys.executable)
-    run = subprocess.run([interpreter, "-I", DEFINED, *sources], cwd=root, capture_output=True, text=True, check=True)
+    run = subprocess.run(
+        [interpreter, "-I", DEFINED, *sources], cwd=root, capture_output=True, text=True, check=True
+    )
     return json.loads(run.stdout)

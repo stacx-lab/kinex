@@ -1,11 +1,12 @@
 """The simulator seam: kinex-sim is run as the command a user runs by hand, never imported."""
+
 import json
 import os
 import re
 import subprocess
 import time
 
-from jobs import raise_if_stopped, read_json, write_json
+from ..jobs import raise_if_stopped, read_json, write_json
 
 
 def _command(line):
@@ -19,7 +20,9 @@ def kinex_sim(command, *args):
     """kinex-sim's JSON reply to `args`; a failed command may still print the JSON error it failed with."""
     program, env = command
     try:
-        run = subprocess.run([*program, *map(str, args), "--json"], capture_output=True, text=True, env={**os.environ, **env})
+        run = subprocess.run(
+            [*program, *map(str, args), "--json"], capture_output=True, text=True, env={**os.environ, **env}
+        )
         failure = run.returncode and (run.stderr.strip() or f"exited {run.returncode}")
         line = run.stdout.strip().split("\n")[-1]
     except OSError as error:
@@ -43,7 +46,9 @@ def gpu_pool(gpus):
         return gpus
     # A host without nvidia-smi has no GPU to share.
     try:
-        listed = subprocess.run(["nvidia-smi", "--query-gpu=index", "--format=csv,noheader"], capture_output=True, text=True).stdout
+        listed = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index", "--format=csv,noheader"], capture_output=True, text=True
+        ).stdout
     except OSError:
         listed = ""
     return [line.strip() for line in listed.split("\n") if line.strip().isdigit()]
@@ -74,13 +79,30 @@ def _instruction(description, task, headed=True):
     stated = description.get("instruction")
     if not isinstance(stated, str) or not stated.strip():
         return re.sub(r"[-_]", " ", task.split("/")[1] if "/" in task else task)
-    more = [f"{name[:1].upper()}{name[1:].replace('_', ' ')}:\n{value.strip()}" if headed else value.strip() for name, value in description.items()
-            if name not in ("task", "seed", "instruction") and isinstance(value, str) and value.strip()]
+    more = [
+        f"{name[:1].upper()}{name[1:].replace('_', ' ')}:\n{value.strip()}" if headed else value.strip()
+        for name, value in description.items()
+        if name not in ("task", "seed", "instruction") and isinstance(value, str) and value.strip()
+    ]
     return "\n\n".join([stated.strip(), *more])
 
 
 # What an episode record says of the episode itself; anything else in it is a measure of the simulator's own.
-RECORDED = {"task", "seed", "step", "time_s", "reward", "success", "first_success_step", "done", "early_stop", "reason", "cause", "error", "episode"}
+RECORDED = {
+    "task",
+    "seed",
+    "step",
+    "time_s",
+    "reward",
+    "success",
+    "first_success_step",
+    "done",
+    "early_stop",
+    "reason",
+    "cause",
+    "error",
+    "episode",
+}
 
 
 class Sim:
@@ -93,16 +115,46 @@ class Sim:
             env |= {"CUDA_VISIBLE_DEVICES": gpu, **({"MUJOCO_EGL_DEVICE_ID": gpu} if gpu.isdigit() else {})}
         self.command, self.lease = (program, env), lease
         seeds = ["--seed", seed]
-        run = kinex_sim(self.command, "launch", task, "--execution-mode", "stepped", "--early-stop", "--detach", *seeds, *launch)
+        run = kinex_sim(
+            self.command,
+            "launch",
+            task,
+            "--execution-mode",
+            "stepped",
+            "--early-stop",
+            "--detach",
+            *seeds,
+            *launch,
+        )
         self.id = run["id"]
         write_json(lease, {"id": self.id})
         try:
             # setup takes the launch's --config, so that the workspace it exports is the one the launch serves.
-            at = next((index for index, option in enumerate(launch) if option == "--config" or option.startswith("--config=")), None)
-            config = [] if at is None else launch[at:at + (2 if launch[at] == "--config" else 1)]
-            kinex_sim(self.command, "setup", task, *seeds, *config, "--directory", workspace, "--domain-id", run["domain_id"])
+            at = next(
+                (
+                    index
+                    for index, option in enumerate(launch)
+                    if option == "--config" or option.startswith("--config=")
+                ),
+                None,
+            )
+            config = [] if at is None else launch[at : at + (2 if launch[at] == "--config" else 1)]
+            kinex_sim(
+                self.command,
+                "setup",
+                task,
+                *seeds,
+                *config,
+                "--directory",
+                workspace,
+                "--domain-id",
+                run["domain_id"],
+            )
             described = self._description(run["domain_id"])
-            self.instruction, self.goal = _instruction(described, task), _instruction(described, task, headed=False)
+            self.instruction, self.goal = (
+                _instruction(described, task),
+                _instruction(described, task, headed=False),
+            )
         except BaseException:
             self.stop()
             raise
@@ -129,10 +181,24 @@ class Sim:
         recorded of the episode under names of its own, such as a backend's count of collisions."""
         episode = kinex_sim(self.command, "judge", self.id)["episodes"][-1]
         # An episode the simulator ended on an error of its own has that error's first line as its cause.
-        cause = episode.get("cause") or (next((part.strip() for part in (episode.get("error") or "").split("\n") if part.strip()), "")[:300]
-                                         if episode.get("reason") == "error" else None)
-        verdict = {"success": episode.get("success", False), "steps": episode.get("step"), "reason": episode.get("reason"), "cause": cause}
+        cause = episode.get("cause") or (
+            next((part.strip() for part in (episode.get("error") or "").split("\n") if part.strip()), "")[
+                :300
+            ]
+            if episode.get("reason") == "error"
+            else None
+        )
+        verdict = {
+            "success": episode.get("success", False),
+            "steps": episode.get("step"),
+            "reason": episode.get("reason"),
+            "cause": cause,
+        }
         if measures:
             more = {name: value for name, value in episode.items() if name not in RECORDED}
-            verdict |= {"worldS": episode.get("time_s"), "reward": episode.get("reward"), "measures": more or None}
+            verdict |= {
+                "worldS": episode.get("time_s"),
+                "reward": episode.get("reward"),
+                "measures": more or None,
+            }
         return {key: value for key, value in verdict.items() if value is not None and value != ""}
