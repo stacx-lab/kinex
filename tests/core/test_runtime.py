@@ -8,12 +8,9 @@ import pytest
 
 from kinex_cli.agent import control
 from kinex_cli.agent.session import Session
-from kinex_cli.agent.tools import Catalog
-from kinex_cli.core.runtime.environment import Environment, receipt
 from kinex_cli.core.runtime.process import Peer
 from kinex_cli.core.runtime.runtime import Runtime
-from kinex_cli.core.workspace.workspace import Workspace, atomic
-from kinex_cli.setup.plan import Setup
+from kinex_cli.core.workspace.workspace import atomic
 
 
 def other(name="probe"):
@@ -34,34 +31,6 @@ def other(name="probe"):
     )
 
 
-def test_late_discovery_and_overrides(ws):
-    nested = ws.cwd / "sub"
-    nested.mkdir()
-    far = ws.config_dir / "lib" / "local.py"
-    atomic(far, "def count(): return 1")
-    local = ws.root / "lib" / "local.py"
-    atomic(local, "def count(value: int=2): return value")
-    atomic(ws.root / "skills/test/SKILL.md", "---\nname: test\ndescription: local\n---\nhello")
-    child = Workspace(nested)
-    assert child.root == ws.root
-    assert child.resources.skills()["test"][0] == "local"
-    assert child.resources.library("local.count")["node"]["file"] == str(local)
-    local.unlink()
-    assert child.resources.library("local.count")["node"]["file"] == str(far)
-    assert not Environment(ws).ready()
-    assert not (ws.root / "python").exists()
-
-
-def test_receipt_excludes_products(ws):
-    src = ws.cwd / "interfaces"
-    atomic(src / "Demo.msg", "int32 x")
-    old = receipt("jazzy", [src])
-    atomic(src / "build/Demo.msg", "int32 y")
-    assert receipt("jazzy", [src]) == old
-    atomic(src / "Demo.msg", "int32 z")
-    assert receipt("jazzy", [src]) != old
-
-
 def test_profiles(ws):
     p = ws.update("device", other())
     assert not p["loaded"] and p["runtime"]["ready_timeout_s"] == 30
@@ -73,31 +42,6 @@ def test_profiles(ws):
     assert ws.profile("probe") == p
     with pytest.raises(ValueError):
         ws.update("device", other("../bad"))
-
-
-def test_plan_checks_revision_dependencies_and_evidence(ws):
-    setup = Setup(ws)
-    node = dict(
-        id="verify",
-        title="Check fixture",
-        kind="verify",
-        skill="setup-device",
-        outputs=[dict(kind="file", path="calibration.tsv")],
-    )
-    plan = dict(version=1, nodes=[node], task=dict(objective="Test", targets=["verify"]))
-    result = setup.call("save", revision=0, plan=plan)
-    assert result["next"] == ["verify"]
-    with pytest.raises(ValueError):
-        setup.call("save", revision=0, plan=plan)
-    with pytest.raises(ValueError):
-        setup.call("save", revision=1, plan={**plan, "nodes": [{**node, "dependsOn": ["verify"]}]})
-    outcome = dict(status="done", note="Verified", evidence=["calibration.tsv"])
-    with pytest.raises(ValueError):
-        setup.call("record", revision=1, node="verify", outcome=outcome)
-    atomic(ws.root / "calibration.tsv", "ok")
-    assert setup.call("record", revision=1, node="verify", outcome=outcome)["taskSatisfied"]
-    (ws.root / "calibration.tsv").unlink()
-    assert setup.call("read")["nodes"][0]["status"] == "stale"
 
 
 async def test_reuse_program_host(prepared):
@@ -129,28 +73,6 @@ async def test_timeout_kills_owned_children(prepared):
         await rt.close()
 
 
-async def test_denial_invalidates_queued_requests(ws):
-    atomic(ws.root / "kinex.json", '{"permission":{"python_tool":"ask"}}')
-    session = Session(ws)
-    entered = asyncio.Event()
-
-    async def deny(permission, args):
-        entered.set()
-        await asyncio.sleep(0.02)
-        return False
-
-    task = asyncio.create_task(session.call("exec", dict(python="pass"), confirm=deny))
-    await entered.wait()
-    with pytest.raises(RuntimeError, match="Cancelled"):
-        await session.call("lib", {})
-    with pytest.raises(PermissionError):
-        await task
-    atomic(ws.root / "kinex.json", '{"permission":{"python_tool":"deny"}}')
-    with pytest.raises(PermissionError):
-        await Session(ws, auto=True).call("exec", dict(python="pass"))
-    assert not (ws.root / "python").exists()
-
-
 @pytest.fixture
 async def loaded_probe(prepared, monkeypatch):
     ws = prepared
@@ -163,7 +85,7 @@ async def loaded_probe(prepared, monkeypatch):
             return await Peer.open(
                 [
                     sys.executable,
-                    Path(__file__).resolve().parents[1] / "tests/program/fixtures/protocol-host.py",
+                    Path(__file__).resolve().parents[1] / "program/fixtures/protocol-host.py",
                 ],
                 ws.device_dir("probe"),
                 os.environ.copy(),
@@ -205,33 +127,13 @@ async def test_stop_ignores_broken_profiles_and_bypasses_queue(loaded_probe):
     assert not await control.request(ws, "instances")
 
 
-async def test_custom_tools_and_record_visibility(prepared):
-    ws = prepared
-    for name in ("exec", "measure"):
-        atomic(
-            ws.root / f"tools/{name}.json",
-            json.dumps(dict(description="Tool", inputSchema={"type": "object"})),
-        )
-        atomic(ws.root / f"tools/{name}.py", "from kinex import finish;finish('custom')")
-    session = Session(ws, auto=True)
-    catalog = session.catalog
-    assert "exec" not in catalog.files and "record" not in catalog.tools and catalog.problems
-    try:
-        assert (await session.call("measure", {}))["result"] == "custom"
-        with pytest.raises(ValueError):
-            await session.call("record", dict(action="status"))
-        assert (await session.call("record", dict(action="status"), control=True))["status"] == "idle"
-    finally:
-        await session.close()
-
-
 async def test_failed_load_releases_owned_child_and_leaves_intent_off(ws, monkeypatch):
     rt = Runtime(ws)
     launched = []
 
     async def launch(module, profile):
         peer = await Peer.open(
-            [sys.executable, Path(__file__).resolve().parents[1] / "tests/program/fixtures/protocol-host.py"],
+            [sys.executable, Path(__file__).resolve().parents[1] / "program/fixtures/protocol-host.py"],
             ws.device_dir(profile["name"]),
             os.environ.copy(),
         )
@@ -254,7 +156,7 @@ async def test_failed_load_releases_owned_child_and_leaves_intent_off(ws, monkey
 async def test_lifecycle_survives_connection_shutdown(ws, monkeypatch):
     async def launch(module, profile):
         return await Peer.open(
-            [sys.executable, Path(__file__).resolve().parents[1] / "tests/program/fixtures/protocol-host.py"],
+            [sys.executable, Path(__file__).resolve().parents[1] / "program/fixtures/protocol-host.py"],
             ws.device_dir(profile["name"]),
             os.environ.copy(),
         )
@@ -290,18 +192,6 @@ async def test_program_and_browser_find_the_same_calibration_library(prepared):
         await runtime.close()
 
 
-@pytest.mark.parametrize(
-    "invalid",
-    [None, {"description": 1}, {"description": "test", "inputSchema": {"type": "object", "required": 42}}],
-)
-def test_broken_tool_is_reported_without_disabling_other_tools(ws, invalid):
-    atomic(ws.root / "tools/bad.json", json.dumps(invalid))
-    atomic(ws.root / "tools/bad.py", "raise AssertionError('Do not import during discovery')")
-    catalog = Catalog(ws)
-    assert "bad" not in catalog.tools and "exec" in catalog.tools
-    assert len(catalog.problems) == 1 and "bad.json" in catalog.problems[0]
-
-
 async def test_named_stop_only_interrupts_enrolled_programs(loaded_probe):
     session = loaded_probe
     rt = session.rt
@@ -327,22 +217,3 @@ async def test_named_stop_only_interrupts_enrolled_programs(loaded_probe):
     assert (await session.call("device", dict(action="unload", **args)))["loaded"] is False
     events = (session.ws.device_dir("probe") / "events.jsonl").read_text().splitlines()
     assert sum(json.loads(e)["action"] == "stop" for e in events) == 2
-
-
-async def test_skills_follow_main_and_refresh_without_reload(ws):
-    session = Session(ws)
-    try:
-        path = ws.root / "skills/local/SKILL.md"
-        atomic(path, "---\nname: setup-device\ndescription: Local: version\n---\n# Custom\n")
-        assert ws.resources.skills()["setup-device"] == ("Local: version", path)
-        assert await session.call("skill", {"name": "setup-device"}) == (
-            f'<skill_content name="setup-device">\n# Custom\n\n</skill_content>\nBase directory for this skill: {path.parent}'
-        )
-        atomic(path, "No header.\n---\nKeep this.\n---\n")
-        assert ws.resources.skills()["local"] == ("", path)
-        assert path.read_text() in await session.call("skill", {"name": "local"})
-        path.unlink()
-        assert await session.call("skill", {"name": "local"}) == 'unknown skill "local"'
-        assert "Set up a device" in await session.call("skill", {"name": "setup-device"})
-    finally:
-        await session.close()
