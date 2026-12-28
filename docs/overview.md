@@ -1,92 +1,24 @@
-# Project overview
+# Using Kinex
 
-The operational ROS contract is described in [communication](communication.md).
+Open the terminal in the project that owns your robot. The nearest
+`.kinex` contains its workspace manifest, devices and programs.
 
-Kinex composes a robotics runtime and optional setup features with a Pi-powered
-standalone agent. For the device, tool and skill abstractions, start with
-[architecture](architecture.md). Paths in the ownership table are relative to the
-repository root.
+1. Run `kinex doctor` to see interpreter and host availability. Use
+   `kinex devices` to inspect saved profiles without connecting.
+2. Run `kinex` for standalone or select a host with `--host`. Keep the agent's
+   usual sign-in, trust checks and key bindings.
+3. Standalone receives live context automatically. External hosts start
+   with saved device profiles, operations, skills and reusable functions.
+   Ask for the device's status to check its current connection.
+4. Ask for the registration, onboarding or calibration workflow when needed.
+   A new device stays inactive until you request a load.
+5. Save a useful script under `.kinex/programs` and run it again with
+   `kinex exec`. This command needs no model or agent installation.
 
-## Ownership and composition
+A new session reconnects devices marked loaded. A failed connection leaves
+the user's intent in place. Fix the problem and request a load. Unload a
+device to keep it inactive across launches.
 
-| Location | Owns |
-| --- | --- |
-| `packages/core` | Device management, ROS communication and supervision, schemas, runtime Python, `custom_interfaces`, operational tools, setup-device and device guides with reference nodes. No setup, agent or UI dependency. |
-| `packages/setup` | Onboarding and calibration workflows, tools, skills and evidence. Device preparation, including ROS, uses core's setup-device. Imports core through package exports. |
-| `src`, `src/integration` | Standalone CLI, storage, product policy, Kinex tool rendering and bundled Pi extensions. Published Pi SDKs supply providers, coding tools, agent loops and TUI. |
-| `../kinex-plugins` | Plugins for Pi, Claude Code and Codex using a shared MCP adapter and explicit packed core/setup snapshots. |
-
-`KinexContribution` exposes tools, skills, commands and namespaced context. Hosts
-compose contributions explicitly; new interaction or lifecycle semantics need
-host adaptation. Standalone selects an `ApplicationComposition` before runtime
-creation, carrying roots, reservations and factories across workspace/session
-changes. Defaults include setup; custom compositions replace those defaults.
-Duplicate contribution identifiers are errors.
-
-Core alone can provision, register, remove and operate devices. Setup borrows its
-runtime through tracked operations and tool execution, sharing cancellation,
-permissions and recording attribution without a separate resource lifecycle.
-Registration leaves devices unloaded. The model's `profile_write` tool preserves
-activation intent; trusted host profile APIs can write it directly. Core owns
-the profile facts; setup owns the procedures that obtain them and the record of
-what was done.
-
-## Runtime, discovery and lifecycle
-
-Construction is inert. Bound operations share a workspace resource scope;
-`warmLoaded()` reserves initialization lanes. Runtimes isolate memory while disk
-state belongs to the workspace. Disposal cancels and waits for tracked work,
-finalizes recordings and releases owned processes through the core process helper.
-Borrowed services are never terminated.
-
-The nearest `.kinex/` directory owns the workspace's `workspace.yaml` assembly
-and `devices/<name>/` inventory, each a `profile.yaml` with its node sources and
-URDFs. It also holds `lib/`, the workspace's part of the `kinex.lib` function
-library, importable by programs and nodes, `programs/` for saved exec programs,
-`kinex.json` configuration, the `python/` environment, `recordings/` and the
-`flow/` charts `/visualize` writes. Without
-one, the workspace path is `<working-directory>/.kinex`; reads do not create it.
-Reusable content discovery searches nearest project → ancestors → global →
-packaged assets, with concrete device provisioning instances before type
-templates. Read-only discovery must not create a nearer workspace or initialize
-Python.
-
-Custom JS/TS tools live in `.kinex/tools/`. Reusable Python functions live in
-`.kinex/lib/` as modules of `kinex.lib`, at any depth; a nearer root's module
-replaces a farther or builtin one of the same name, as Python resolves the
-package's search path. Saved programs live in `.kinex/programs/` by convention and
-are run by path.
-Custom skills use `.kinex/skills/<name>/SKILL.md`, searched recursively. Device
-guides use `.kinex/device/<name>/DEVICE.md` for instances and
-`.kinex/device/templates/<type>/DEVICE.md` for types. Global configuration uses
-the same `tools/`, `lib/`, `skills/` and `device/` directories. Packaged assets use
-their internal `builtin/skill` and `builtin/device` paths and the `kinex/lib`
-Python package. Programs and library functions need no discovery entry or manifest.
-
-Core lazily prepares `.kinex/python`: independent Pixi/RoboStack Jazzy by default,
-Humble when workspace configuration selects `ros-humble`, or uv with `uv`. Exec,
-the function library, ROS clients, tf2 and recording use Kinex Python, independent of device
-load state. Only device processes may select separate SDK interpreters.
-Concurrent first use waits for preparation; incomplete bootstraps retry. Existing
-prepared environments run without synchronization until their ROS distribution or
-interface sources change; `python.prepare()` explicitly synchronizes dependencies and rebuilds
-interfaces from clean. Host shells retain their environment. The `kinex` root and
-`kinex.lib` form the exec API, which reaches devices only through
-`kinex.communication`; `kinex.node` serves device nodes, `kinex.common` holds shared
-internals and `kinex.host` the processes the runtime launches.
-
-User commands and permission-checked model tools control lifecycle; Python
-cannot. The host records the devices each Python invocation commands: a failed,
-timed-out or cancelled invocation stops them, and a device stop cancels the
-invocations that commanded it (see
-[commands and cleanup](communication.md#commands-and-cleanup)). `loaded` is
-intent, not readiness; ordinary calls never restart failed services. Lifecycle
-transitions fence resource users before releasing connections.
-Unregister holds that fence through deactivation and deletion, works on unloaded
-devices without starting nodes, and preserves files on required cleanup failure.
-Shared URDF parsing allows caller-local cancellation; disposal cancels the parser.
-
-See the [core runtime API](../packages/core/README.md#public-runtime) and
-[setup composition API](../packages/setup/README.md#composition) for interfaces.
-
-[Design index](README.md)
+The default workspace provider is ROS Jazzy. Follow
+[ROS environment setup](communication.md#kinex-python) to select Humble,
+add interfaces or use the plain uv provider.

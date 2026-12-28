@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from native import reported, turns
+
 MAIN = Path(__file__).with_name("main.py")
 
 
@@ -255,11 +257,17 @@ def spent(entries):
 
 def usage(dir):
     """What the job's sessions spent: its own and those of the helpers its session started."""
-    files = []
+    totals = spent([])
     for root, folders, names in os.walk(dir):
-        folders[:] = [folder for folder in folders if folder != "workspace"]
-        files += [os.path.join(root, "session.jsonl")] if "session.jsonl" in names else []
-    return spent(entry for file in files for entry in sessions(file))
+        folders[:] = [folder for folder in folders if folder not in ("workspace", ".host")]
+        if "session.jsonl" in names:
+            records = [spent(sessions(Path(root) / "session.jsonl"))]
+        else:
+            records = [reported(turn) for turn in turns(Path(root))]
+        for record in records:
+            for key, value in record.items():
+                totals[key] = totals.get(key, 0) + value
+    return totals
 
 
 def finish_job(dir, result):
@@ -267,4 +275,8 @@ def finish_job(dir, result):
 
 
 def cost(jobs):
-    return sum(((job.result or {}).get("usage") or usage(job.dir)).get("cost", 0) for job in jobs)
+    amounts = [(job.result or {}).get("usage") or usage(job.dir) for job in jobs]
+    total = sum(u.get("cost", 0) for u in amounts)
+    return (
+        f"${total:.2f} reported + unknown" if any(u.get("unknownCost") for u in amounts) else f"${total:.2f}"
+    )

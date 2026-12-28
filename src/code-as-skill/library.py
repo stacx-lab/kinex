@@ -11,7 +11,7 @@ from pathlib import Path
 
 import store
 from jobs import copy, entries, read_json
-from sandbox import package
+from kinex_cli.resources import PROGRAM
 from store import NOT_CACHE, payload, tree
 
 PARTS = ("skills", "lib")
@@ -108,9 +108,8 @@ def _code(payload, python):
 
 
 def builtin_modules():
-    """The builtin kinex.lib modules, Kinex's and setup's, which a library may not replace."""
-    roots = [package("@kinex/core") / "assets/python/kinex/lib", package("@kinex/setup") / "assets/lib"]
-    return {name.removesuffix(".py") for root in roots for name in entries(root)}
+    """A library may not replace built-in kinex.lib modules."""
+    return {name.removesuffix(".py") for name in entries(PROGRAM / "lib")}
 
 
 def check(library, python=None, tasks=None):

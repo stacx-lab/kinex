@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from jobs import copy, raise_if_stopped, run_group, write_json
-from sandbox import KINEX, NODE
+from native import KINEX
 from session import model_error, run_session
 from sim import Sim
 from transcript import write_transcript
@@ -41,7 +41,7 @@ def prepare_python(layout, workspace):
                 raise_if_stopped()
                 time.sleep(1)
         with tempfile.TemporaryFile() as output:
-            if run_group([NODE, KINEX, layout.name, "prepare-python", workspace], stdout=output, stderr=output):
+            if run_group([*KINEX, "prepare", "--workspace", workspace], stdout=output, stderr=output):
                 output.seek(0)
                 raise RuntimeError(f"Kinex could not prepare its Python: {output.read().decode(errors='replace').strip()}")
     finally:

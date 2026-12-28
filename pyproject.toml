@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kinex"
+version = "2.0.0.dev0"
+description = "Python robotics runtime for native coding agents"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.30,<2", "PyYAML>=6,<7", "jsonschema>=4.21,<5", "json5>=0.9"]
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.txt"]
+
+[project.scripts]
+kinex = "kinex_cli.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.11"]
+
+[tool.hatch.build]
+exclude = ["**/node_modules/**"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kinex_cli"]
+exclude = ["**/node_modules/**", "**/*.test.mjs"]
+
+[tool.hatch.build.targets.wheel.force-include]
+# Keep the program import path independent of the launcher environment.
+"src/kinex" = "kinex_cli/program/kinex"
+"src/campaign" = "kinex_cli/jobs/campaign"
+"src/code-as-skill" = "kinex_cli/jobs/code-as-skill"
+"src/code-as-policy" = "kinex_cli/jobs/code-as-policy"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["src/kinex_cli/data", "tests/program", "tests/calibration"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]

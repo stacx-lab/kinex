@@ -39,7 +39,7 @@ def status(campaign, layout):
     first = best(layout.programs, evaluations, seeds)
     leader = f"{first['program']} ({score_text(first)})" if first else "none run yet"
     lines = [heading(layout),
-             f"Best program: {leader}; cost ${cost(trials + evaluations):.2f}.",
+             f"Best program: {leader}; cost {cost(trials + evaluations)}.",
              "Programs, best first (a program passes an episode it succeeds in without a collision):"]
     scores = sorted(((manifest, score(evaluations, manifest["version"], seeds)) for manifest in manifests(layout.programs)),
                     key=lambda found: (not found[1]["judged"], rank(found[1])))
@@ -75,4 +75,4 @@ def install(campaign, layout, folder, version, options):
         raise RuntimeError(f"{version} has no program to install: {'; '.join(found[version]['problems'])}")
     more = len(install_program(layout.programs / version, folder)) - 1
     return (f"Installed {version} into {folder / '.kinex'}: programs/{PROGRAM} and {more} more file{'' if more == 1 else 's'}. "
-            f"Run it with /exec .kinex/programs/{PROGRAM}.")
+            f"Run it with kinex exec .kinex/programs/{PROGRAM}.")

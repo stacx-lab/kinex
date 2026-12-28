@@ -1,0 +1,358 @@
+[
+  {
+    "name": "skill",
+    "description": "Loads a skill by name and returns its full instructions. Skills are listed in the\nkinex_context inventory; load one when its description matches the\ncurrent task, then follow its instructions.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "name of the skill to load"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "device",
+    "description": "Manage one device's lifecycle: deviceID and action. load starts the device and waits until it is ready, unload releases it, and status reports readiness without starting anything.\nPrograms in exec read and command devices.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deviceID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "load",
+            "unload",
+            "status"
+          ]
+        }
+      },
+      "required": [
+        "deviceID",
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "device_stop",
+    "description": "Stop the named device, or every loaded device with a stop operation when deviceID\nis omitted, and cancel running scripts that commanded a stopped device. Stops use\neach node's declared behavior and affected-device scope. No approval is required.\nResults report each device's acknowledgment or failure; inspect failures before resuming.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "deviceID": {
+          "description": "device to stop; omit to stop every loaded device with a stop operation",
+          "type": "string"
+        },
+        "reason": {
+          "description": "why the stop was triggered",
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "record",
+    "description": "Record typed device topics, explicit snapshots, and session events.\n\n- start {devices: {\"arm\": 10, \"camera\": 2}, instruction?}\n  Observe all declared topics until stop or the size limit. A value can also be\n  {rate: 10, operations: [\"joint_state\", \"joint_target\"]} to select operations, or\n  give an operation its own rate or format: {rate: 10, operations: {depth: 2}}\n  records every topic at 10 Hz and depth at 2 Hz, and {operations: {image: 10,\n  depth: {rate: 2}}} only those two. Depth is the bulk of a camera recording:\n  lower its rate, or leave it out, when it is not needed.\n  Output rates are maximum Hz in world time; input command topics, clock and TF\n  are retained without rate filtering. Recording never advances world time or\n  invokes a device service. Devices and the world clock must already be loaded.\n- snap {devices: [\"arm\", \"camera\"], instruction?}\n  Capture each device's configured observation once, including request/response\n  observations. During recording this marks a moment; otherwise it saves a\n  standalone snapshot. Returns paths and data without image attachments.\n- stop {outcome?, summary?}\n  Finalize topic bags and save manifests. Outcome labels are annotations.\n- status {}\n  Flush metadata and report running/recent recordings, paths, counts and errors.\n\nEach device writes stream/bag/ (rosbag2 MCAP with zstd, CDR), operations.json and\nsamples.jsonl. An image operation of 8-bit color is stored as H.264 video,\nstream/<operation>.mp4, which is lossy and far smaller; {format: \"bag\"} on that\noperation keeps its exact pixels instead, as calibration needs. Depth and every\nother topic stay complete typed messages in the bag. The index records world\ntime, reset epoch, acquisition time when present, and receipt time, and for a\nvideo frame its file and position; a video's own timeline is nominal. The clock\nand TF are recorded once for all devices, under tf/. Playback uses receipt\norder across resets; acquisition stamps remain unchanged. No frames are invented\nwhile the world is paused. rosbag2_py is required in the configured ROS environment.\n\nRecording continues between turns. A device unload drains that device's stream.\nThe quota stops the recording. See recording.json, timeline.jsonl and the stream directories\nunder .kinex/recordings/<id>. Model recording requires --enable-recording.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "snap",
+            "start",
+            "stop",
+            "status"
+          ]
+        },
+        "verbose": {
+          "default": true,
+          "description": "keep all result fields; false omits empty optional annotations and bookkeeping",
+          "type": "boolean"
+        },
+        "devices": {
+          "description": "snap: device names; start: device → maximum Hz, or {rate?, operations?}. A rate records all declared topics; operations as a list selects, as a map {operation: Hz | {rate?, format?}} gives an operation its own.",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "rate": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "operations": {
+                        "anyOf": [
+                          {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "anyOf": [
+                                {
+                                  "type": "number",
+                                  "exclusiveMinimum": 0
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "rate": {
+                                      "type": "number",
+                                      "exclusiveMinimum": 0
+                                    },
+                                    "format": {
+                                      "type": "string",
+                                      "enum": [
+                                        "video",
+                                        "bag"
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "instruction": {
+          "description": "snap: label for the moment; start: the task being attempted",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "stop: how the task ended",
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "partial"
+          ]
+        },
+        "summary": {
+          "description": "stop: one-paragraph account of what happened",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "profile_write",
+    "description": "Persist profile facts in the workspace. Invalid updates are not saved; errors name the fields and the device guide to consult.\n- robot: partial workspace manifest; identity needs id, name and kind (arm, mobile, quadruped, humanoid or other) on first write.\n- device: partial profile with its name; type and description on first write. Follow setup-device and the device guide for its fields.\n\nPatches deep-merge; arrays replace wholesale. To replace a top-level section, supply it whole and list it in replace; null there removes an optional section. Changing a device's type or rgb layout replaces its profile, so supply all of it. Unknown facts stay ???; null means absent or inapplicable, never unknown. Set source to where the data came from.\n\nActivation is not a profile fact: new devices are unloaded, and loading uses the device tool (action=\"load\"). Unload a device before changing its type, runtime or operations.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "robot",
+            "device"
+          ]
+        },
+        "replace": {
+          "default": [],
+          "description": "Supplied top-level sections to replace instead of merge; null removes optional sections",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "data": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {},
+          "description": "partial workspace manifest for kind=robot, or partial device profile with its name for kind=device"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ]
+    }
+  },
+  {
+    "name": "exec",
+    "description": "Run a Python program in the workspace's Kinex Python, given as python source or a saved file. Python cannot load or unload devices or control recording.\nA program is a complete script that ends with finish:\n  import asyncio\n  from kinex import args, device, finish, lib, world\n\n  async def side(arm, gripper, above, lifted):\n      await arm.action(\"move\")(pose=above)\n      grip = await gripper.action(\"grasp\")()  # this gripper reports holding\n      if not grip[\"holding\"]:\n          return grip\n      return await arm.action(\"move\")(pose=lifted)\n\n  async def main():\n      left = side(device(\"left_arm\"), device(\"left_gripper\"), *args()[\"left\"])\n      right = side(device(\"right_arm\"), device(\"right_gripper\"), *args()[\"right\"])\n      results = await asyncio.gather(left, right)\n      state = await device(\"left_arm\").topic(\"joint_state\").next()\n      finish({\"results\": results, \"positions\": state.position})\n\n  asyncio.run(main())\nfinish(result=None, file=None) is the only way to return. result is JSON data: messages, arrays, poses and times are converted. file attaches the images you must see: an image message or path, or a list of them. Printed text is returned too; keep it short.\ndevice(name) is a device: .describe() is its description with its operations' descriptions and interfaces, .profile its whole profile. Reach a loaded device's operations by their declared names; each has .describe() for its own.\n- On output topics, await topic.next() returns the next unread message. topic.latest is the last received message or None. Check timestamps when freshness matters. On inputs, await topic.publish(message) sends a command.\n- service(op)(**fields): await it for the response; a rejection raises kinex.OperationError.\n- goal = device(name).action(op)(**fields) sends the goal immediately and returns a Goal object. result = await goal waits for completion and returns the device's result on success. During execution, read goal.status and the latest goal.feedback, or await goal.cancel() to request cancellation. Rejection, abort, cancellation or an unknown outcome raises kinex.RPCError. Abort and cancellation preserve goal.result. Await every goal before finish.\nFor Json operations use the fields in the operation description. Check the measured result before relying on an effect such as a grasp.\nA pose field takes kinex.pose(value) or [x, y, z, qx, qy, qz, qw]; a time field takes seconds.\nworld provides world time. await world.now() returns (time_s, used_s, max_s) in seconds, with None for unavailable budget values. await world.wait(seconds) waits for a duration and returns the world time reached. Multiple tasks can wait concurrently. Use await goal for action completion and async for now in world.rate(hz) for periodic control. Use world time for control instead of asyncio.sleep or time.sleep.\nIndependent devices can run goals concurrently. Send both goals, then await asyncio.gather(a, b), which raises on the first failure. For sequential execution, await each goal before sending the next.\nSending is not arrival: after a topic command, wait, then read fresh feedback. Bound every loop.\nlib holds reusable functions: find them with the lib tool, call lib.module.function(...).\nIf exec fails, times out or is canceled, Kinex stops the devices the program commanded. Successful completion leaves ongoing motion untouched.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "Short lowercase description of the task, for display",
+          "type": "string"
+        },
+        "python": {
+          "description": "Source of a complete program; provide exactly one of python or file",
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "description": "Path of a saved program, relative to the working directory or absolute",
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "default": {},
+          "description": "Values the program reads with kinex.args()",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "argv": {
+          "default": [],
+          "description": "The program's command-line arguments",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timeout_s": {
+          "default": 120,
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 2147483
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "lib",
+    "description": "Browse kinex.lib, the reusable Python functions that exec programs call, one level at a time. Read-only: it starts neither Python nor a device.\n- No path: the modules, each with its origin (workspace, global or builtin) and a one-line summary.\n- A module, such as images: its docstring, submodules and public function names.\n- A function, such as images.camera_frame: its signature, docstring, source file and line.\nA workspace module replaces a builtin of the same name; problems lists files that cannot be imported. In a program: await lib.images.camera_frame(\"camera\").\n",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "path": {
+          "default": "",
+          "description": "Dotted path of a module or function, such as images or images.camera_frame; omit for the library's modules",
+          "type": "string",
+          "pattern": "^(?:[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*)?$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "setup_plan",
+    "description": "Track setup work: the agent-authored DAG of preparation, calibration and verification\nnodes in .kinex/setup/plan.json, with what was done and its evidence. It orders setup\nwork, is not the frame graph, and never gates device operations.\n- read: the current task's open nodes; full:true adds every node, the procedure\n  descriptors and the plan format.\n- save {plan}: replace the nodes and the optional task.\n- select {task}: choose the objective and its target nodes; only their dependency\n  closure is required now, and null defers all calibration.\n- record {node, outcome}: store a node's outcome with its evidence files. done needs the\n  node's facts, outputs and prerequisites; a failed solver result cannot complete a node.\nsave, select and record take the revision last read; reread after a conflict.\nMeasure a node in exec programs with lib.calibration: start a run with the node's skill\nand bindings (the skill's `run`), and record its result's evidence path. Existing\nfactory, model or calibration facts can complete a node without new measurement.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "save",
+            "select",
+            "record"
+          ]
+        },
+        "full": {
+          "default": false,
+          "description": "read: every node, the procedure descriptors and the plan format",
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "save, select, record: the revision last read",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "plan": {
+          "description": "save: {version: 1, nodes, task?}",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "task": {
+          "description": "select: {objective, targets, facts?}, or null",
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "node": {
+          "description": "record: the node's ID",
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+        },
+        "outcome": {
+          "description": "record: {status, note, evidence}",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

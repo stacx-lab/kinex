@@ -1,35 +1,83 @@
 name: ci
-
-on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-  workflow_dispatch:
-
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
-
 jobs:
   test:
-    # release.yml already checks Ubuntu on v* tags. macOS runs independently of publishing.
-    runs-on: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'macos-latest' || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: astral-sh/setup-uv@v7
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - uses: actions/setup-python@v6
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.12'
-      - name: Install Python test dependencies
-        run: python3 -m pip install -r packages/core/test/requirements.txt -r packages/setup/test/requirements.txt
-      # macOS's default TMPDIR lies under /var, a symlink to /private/var; tests compare
-      # temporary paths with the real paths that child processes report. Resolve it,
-      # keeping it outside $HOME, which the TUI footer shows as ~.
-      - if: runner.os == 'macOS'
-        run: echo "TMPDIR=$(cd "${TMPDIR:-/tmp}" && pwd -P)" >> "$GITHUB_ENV"
-      - run: npm ci
-      - run: npm run check
+          node-version: "22.19.0"
+      - run: uv sync --locked
+      - run: npm ci --prefix src/kinex_cli/pi --ignore-scripts
+      - run: node --test src/kinex_cli/pi/*.test.mjs
+      - run: uv run ruff check src/kinex_cli tests
+      - run: uv run pytest
+      - name: Test the program API and calibration library
+        if: matrix.python == '3.12'
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: |
+          uv run --with-requirements tests/calibration/requirements.txt python -m pytest -q \
+            tests/program/{async_tools,camera_geometry,camera_images,describe,joint_model,kinematics,motion,reference_nodes,stereo_camera}.py \
+            tests/calibration/{calibration,camera_calibration,camera_intrinsics}.py
+      - run: uv build
+      - name: Check installed wheel in a clean environment
+        run: |
+          uv venv /tmp/kinex-wheel
+          uv pip install --python /tmp/kinex-wheel/bin/python dist/*.whl
+          version=$(cat VERSION)
+          test "$(/tmp/kinex-wheel/bin/kinex --version)" = "kinex $version"
+          test "$(/tmp/kinex-wheel/bin/python -c 'from importlib.metadata import version; print(version("kinex"))')" = "$version"
+          cd /tmp
+          /tmp/kinex-wheel/bin/kinex doctor
+          python=/tmp/kinex-wheel/bin/python
+          "$python" -I -c 'import importlib.util as u; assert u.find_spec("kinex") is None'
+          program=$("$python" -I -c 'from kinex_cli.resources import PROGRAM; print(PROGRAM.parent)')
+          PYTHONPATH="$program" "$python" -PS - <<'PY'
+          import importlib.util
+          from kinex import lib
+          assert lib.calibration.__file__
+          assert importlib.util.find_spec("kinex_cli") is None
+          PY
+          /tmp/kinex-wheel/bin/kinex code-as-policy --help
+          /tmp/kinex-wheel/bin/kinex code-as-skill --help
+      - name: Package tagged release
+        if: matrix.python == '3.12' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+          cd dist
+          sha256sum *.whl *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        if: matrix.python == '3.12' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: kinex-packages
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: kinex-packages
+          path: dist
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --generate-notes dist/*.whl dist/*.tar.gz dist/SHA256SUMS

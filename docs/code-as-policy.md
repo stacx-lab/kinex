@@ -1,11 +1,14 @@
 # Self-improvement: `kinex code-as-policy`
 
+The worker and principal may choose a native CLI with `host`. See
+[campaign environments](distribution.md#campaign-environments).
+
 `kinex code-as-policy run campaign.json` practises one simulated task over the
 episodes of a few seeds until one program does it by itself:
 `.kinex/programs/policy.py`, which `exec` runs from the start of a fresh episode.
 The command's process is the campaign's loop, in code, with no model in it. It
 starts two kinds of children, both stock headless Kinex sessions
-(`kinex run --yolo`) in a sandbox:
+(`kinex run --auto`) in a sandbox:
 
 ```
 kinex code-as-policy run campaign.json   the driver
@@ -80,7 +83,7 @@ least occupied GPU.
   `lib/` code that is not the base's, what it leaves is the next version.
 - **Every program that can be run is run by itself on every seed**, as soon as
   it exists: an evaluation installs it in a fresh workspace of a fresh episode
-  and sends the child Kinex `/exec --timeout <program.timeoutS>
+  and sends the child Kinex `kinex exec --timeout <program.timeoutS>
   .kinex/programs/policy.py`. No model is called, and the simulator's verdict is
   the result.
 - **The next round** opens once the round's trials have ended and every program
@@ -105,8 +108,8 @@ stalled; running it again retries.
 
 `kinex code-as-policy install P<n>` copies the program's `payload/` into the
 workspace's `.kinex/`: `programs/`, `lib/`, `skills/` and `memos/`. Files of the
-same name are replaced. Run it with `/exec .kinex/programs/policy.py`, or
-`kinex run '/exec --timeout 1800 .kinex/programs/policy.py'` from a shell.
+same name are replaced. Run it with `kinex exec .kinex/programs/policy.py`, or
+`kinex exec --timeout 1800 .kinex/programs/policy.py` from a shell.
 `status` names the best program.
 
 ## The campaign's files

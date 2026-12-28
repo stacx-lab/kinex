@@ -1,9 +1,8 @@
 # ROS operations and Python workflows
 
-Core owns operational ROS infrastructure and device supervision. Setup owns
+The runtime supervises devices and their ROS connections. Setup owns
 onboarding and calibration procedures. A device profile retains typed physical
-facts and adds `runtime` and `operations`. Core does not import ROS during
-discovery or activate Python in ordinary shells.
+facts and adds `runtime` and `operations`. Discovery runs without ROS imports. Ordinary shells keep their Python environment.
 
 ## Device definition
 
@@ -69,16 +68,17 @@ operations; profiles cannot declare them. `stop` calls the declared
 command topics and worlds, for their waits, must declare one. Loading checks interface
 readiness; normal calls never restart failed nodes.
 
-Unload before changing definitions. Core fingerprints runtime fields, profile
+Unload before changing definitions. The runtime fingerprints runtime fields, profile
 facts, node entrypoint source and the URDF; changed definitions require explicit
-reload. The `core.devices` context section lists devices, operation descriptions
+reload. Standalone context lists devices, operation descriptions
 and typed ROS interfaces. It omits the world's standard `now`, `wait` and `stop`
 services. In a program, `device(name).describe()` includes all declared operations
 even before loading. `device(name).profile` gives the full profile. A loaded device's
 operation handle, such as `device("arm").topic("joint_state")`, has `describe()`
 for its own description and interface. Interfaces come from installed definitions without
 ROS init; none of these load a device or advance time. Devices are not exported as
-per-operation model tools. The host TypeScript API retains `runtime.devices.operations()`.
+per-operation model tools. External hosts receive the declared operations
+at startup. Use the `device` tool with action `status` for current readiness.
 
 Device and operation descriptions are required strings and may be empty. Typed
 templates guide setup; they recommend operation names without enforcing them and
@@ -95,14 +95,13 @@ plain uv (`uv`) or extra interfaces:
 ```
 
 Interface source paths resolve relative to `.kinex`. Hosts prepare it explicitly
-with the TypeScript `runtime.python.prepare()`, which installs the independent
+with `kinex prepare`, which installs the independent
 Pixi/RoboStack Python 3.12 environment for the selected distribution (`ros-jazzy`
-or `ros-humble`) and builds core and configured interfaces there. The provider is
+or `ros-humble`) and builds built-in and configured interfaces there. The provider is
 selected from workspace configuration,
 independent of device load state. Discovery does not install or create an
 environment. First approved use prepares a missing environment, or one whose
-distribution or interface sources changed; explicit preparation always runs, and each preparation
-rebuilds the interfaces from clean.
+distribution or interface sources changed. ROS builds replace the generated interface tree.
 ROS processes source only their own overlays; host shells remain unchanged.
 A simulator, such as
 one run by [kinex-sim](https://github.com/stacx-lab/kinex-sim), keeps its own
@@ -406,7 +405,7 @@ inside a scope stops its world.
 Releasing a scope ends the program's subscriptions and the processes it left running,
 and leaves the runtime's clients as they were. A program that does not end within a
 second of its cancellation is ended with its runtime, and the host stops its devices.
-Any host stop of a device, through `device_stop`, `/stop` or the runtime API, also
+Any host stop of a device, through `device_stop` or `kinex control stop`, also
 cancels running invocations that commanded it. Uncertain commands are not retried.
 Unload releases owned nodes and stops according to the declared device contract, without
 terminating borrowed services. Disposal unloads the device hosts one at a time,
@@ -509,7 +508,7 @@ to a model device. Pass an image to `finish(file=...)` to attach it for the mode
 `custom_interfaces` defines only the `Json`, `Now` and `Wait` services and the `Json`
 action; commands and observations use standard ROS messages, and other actions standard
 ROS actions such as those of `control_msgs`, which Kinex Python installs. The ROS
-providers build it from `packages/core/assets/ros`; build that directory in any
+providers build it from `src/kinex_cli/data/ros`; build that directory in any
 other ROS environment that uses them.
 [kinex-sim](https://github.com/stacx-lab/kinex-sim) serves `Wait` and `Json`
 from its own byte-identical copy of the package, so neither project needs the

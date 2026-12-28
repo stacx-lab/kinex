@@ -43,7 +43,7 @@ def status(campaign, layout):
     solved = {task for task, (stood, _) in found.items() if stood == "solved"}
     awaiting = [task for task, (stood, _) in found.items() if stood == "due"]
     lines = [heading(layout),
-             f"{'Passed the backtest:' if campaign.policy.backtest else 'Solved'} {len(solved)}/{len(campaign.tasks)} tasks after {episodes(studied(trials))} episodes; cost ${cost(trials + principals):.2f}. "
+             f"{'Passed the backtest:' if campaign.policy.backtest else 'Solved'} {len(solved)}/{len(campaign.tasks)} tasks after {episodes(studied(trials))} episodes; cost {cost(trials + principals)}. "
              f"Unsolved: {', '.join(task for task in campaign.tasks if task not in solved) or 'none'}"
              + (f"; solved, backtest due: {', '.join(awaiting)}" if awaiting else ""),
              f"Versions {', '.join(versions(layout.libraries))}; successes per version:"]

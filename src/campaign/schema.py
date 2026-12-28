@@ -40,7 +40,15 @@ THINKING = ("one of off, minimal, low, medium, high, xhigh, max", lambda value: 
 
 def agent(**more):
     """A child's agent: the model it runs on and how hard that thinks, with the mode's own settings for it."""
-    return {"model": (("a model name", lambda value: isinstance(value, str) and value != ""), REQUIRED), "thinking": (THINKING, None), **more}
+    return {
+        "host": (
+            ("pi, codex, claude or antigravity", lambda h: h in ("pi", "codex", "claude", "antigravity")),
+            "pi",
+        ),
+        "model": (("a model name", lambda value: isinstance(value, str) and value != ""), REQUIRED),
+        "thinking": (THINKING, None),
+        **more,
+    }
 
 
 WORKER = (agent(timeoutS=(COUNT, 3600)), REQUIRED)

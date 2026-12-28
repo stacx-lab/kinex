@@ -10,7 +10,7 @@ from sandbox import sandbox_of
 def command(timeout_s):
     """exec gives a program two minutes of wall time unless told otherwise, less than a whole task takes: the program
     has the evaluation's own limit, and the job ends its child at the same."""
-    return f"/exec --timeout {timeout_s} .kinex/programs/{PROGRAM}"
+    return f"exec --timeout {timeout_s} .kinex/programs/{PROGRAM}"
 
 
 def evaluation_job(campaign, layout, dir, input):

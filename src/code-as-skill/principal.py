@@ -1,6 +1,5 @@
 """A principal: one Kinex session that turns the campaign's trial records into the next
-version, in a workspace of its own. It runs no trials. Its helpers are pi-subagents'
-`delegate`, which only its workspace loads. A library the gate refuses gets short repair
+version, in a workspace of its own. It runs no trials. It can use native helpers. A library the gate refuses gets short repair
 turns in the same conversation.
 
 What it reads: every scored trial's record with an index (runs/), and what a worker's
@@ -13,9 +12,11 @@ import time
 from pathlib import Path
 
 from controller import standing
-from jobs import MAIN, copy, finish_job, jobs_in, now, raise_if_stopped, read_json, write_json
+from jobs import MAIN, copy, finish_job, jobs_in, now, raise_if_stopped, read_json
 from library import NOT_CACHE, check, memory, publish
-from sandbox import PYTHON, package, sandbox_of
+from sandbox import PYTHON, sandbox_of
+
+from kinex_cli.resources import DATA, PROGRAM
 from session import model_error, run_session
 
 FRAME, NOTICE, PROTOCOL, REFERENCE, REPAIR, RULES = (Path(__file__).with_name(f"{name}.txt").read_text()
@@ -50,7 +51,7 @@ def write_runs(campaign, runs, trials, fresh):
         copy(trial.dir / "record", runs / trial.id)
         for episode in trial.result["episodes"]:
             source = trial.dir / f"e{episode['k']}"
-            copy(source, runs / trial.id / source.name, lambda folder, names: ["workspace", "session.jsonl"] if folder == str(source) else [])
+            copy(source, runs / trial.id / source.name, lambda folder, names: ["workspace", "session.jsonl", ".host", "output.log"] if folder == str(source) else [])
     index = [{"trial": trial.id, "task": trial.input["task"], "version": trial.input["label"], "attempt": trial.input["attempt"],
               "success": trial.result["success"], "episodes": [{key: episode[key] for key in EPISODE if key in episode} for episode in trial.result["episodes"]],
               "cost": round(trial.result["usage"]["cost"], 2), "new": trial.id in fresh} for trial in trials]
@@ -86,9 +87,8 @@ def _part(campaign, task):
 def write_reference(folder, trials, tasks, python):
     """Kinex's reference, the `kinex` Python package, the robot workspace a worker starts in, the tasks and the gate."""
     folder.mkdir(parents=True, exist_ok=True)
-    core = package("@kinex/core")
-    copy(core / "README.md", folder / "kinex-core.md")
-    copy(core / "assets/python/kinex", folder / "python-kinex", NOT_CACHE)
+    copy(DATA / "robotics.txt", folder / "kinex-core.md")
+    copy(PROGRAM, folder / "python-kinex", NOT_CACHE)
     rig = trials[-1].dir / "e1/workspace/.kinex" if trials else None
     if rig and (rig / "devices").exists():
         for part in ("workspace.yaml", "devices"):
@@ -113,16 +113,6 @@ def _prepare(campaign, layout, workspace, input, trials):
         notices.append(fill(NOTICE, {"SESSION": input["retryOf"], "ERROR": failed.get("error") or "its process was gone"}).strip())
     if notices:
         (workspace / "NOTICE.md").write_text("# Notice from the controller\n\n" + "\n\n".join(notices) + "\n")
-    # Only this workspace loads pi-subagents, with its builtin `delegate` alone.
-    write_json(workspace / ".kinex/agent/settings.json", {"packages": [str(package("pi-subagents"))]})
-    delegate = {"disabled": False, **({"thinking": campaign.principal.thinking} if campaign.principal.thinking else {})}
-    write_json(workspace / ".pi/settings.json", {"subagents": {"disableBuiltins": True, "agentOverrides": {"delegate": delegate}}})
-    # pi-subagents' own configuration, which the sandbox shows it in place of the user's: no helper's session is shared
-    # outside the campaign or runs on another machine, and one call runs at most the campaign's helpers at once.
-    write_json(workspace.parent / "subagent/config.json", {"disabledFeatures": ["session-sharing", "external-machines"],
-                                                           "globalConcurrencyLimit": campaign.principal.helpers})
-
-
 def _run(campaign, layout, dir, input):
     workspace = dir / "workspace"
     trials = [trial for trial in jobs_in(layout.trials) if trial.id in input["trials"]]
@@ -131,7 +121,7 @@ def _run(campaign, layout, dir, input):
     deadline = time.time() + campaign.principal.hours * 3600
     def turn(prompt, resume):
         ended = run_session(campaign.principal, workspace, dir / "record", prompt, deadline + GRACE_S,
-                            sandbox, layout.python, resume, dir / "subagent")
+                            sandbox, layout.python, resume)
         if error := model_error(dir / "record"):
             raise RuntimeError(f"the model call failed: {error}")
         return ended

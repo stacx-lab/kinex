@@ -8,7 +8,8 @@ import base64
 import json
 import re
 
-from jobs import sessions, spent
+from jobs import sessions, spent, usage
+from native import turns
 
 INPUT_CHARS, OUTPUT_CHARS = 1200, 2000
 
@@ -43,7 +44,7 @@ def _read(record):
             answered["error"] = True
         for block in [{"type": "text", "text": content}] if isinstance(content, str) else content:
             if block.get("type") == "toolCall":
-                call = {"call": len(calls) + 1, "name": block.get("name", ""), "input": block.get("arguments"), "output": "", "error": False, "images": []}
+                call = {"call": len(calls) + 1, "name": block.get("name", "").removeprefix("mcp__kinex__"), "input": block.get("arguments"), "output": "", "error": False, "images": []}
                 calls[block.get("id") or f"call {call['call']}"] = call
                 entries.append(call)
             elif block.get("type") == "text" and (block.get("text") or "").strip():
@@ -60,6 +61,24 @@ def _read(record):
                     answered["images"].append(name)
                 else:
                     entries.append({"role": message["role"], "text": "", "images": [name]})
+    if not records:
+        entries.append(dict(role="user", text=(record / "prompt.md").read_text(), images=[]))
+        evidence = record / ".host" / "tools.jsonl"
+        for index, call in enumerate(sessions(evidence), 1):
+            entries.append(dict(call, call=index, images=[]))
+        for turn in turns(record):
+            entries.append(
+                dict(role="assistant", text=turn.get("answer") or turn.get("error") or "", images=[])
+            )
+        if not turns(record):
+            entries.append(
+                dict(
+                    role="program",
+                    text=(record / "output.log").read_text(errors="replace")[-8192:],
+                    images=[],
+                )
+            )
+        return entries, usage(record)
     return entries, spent(records)
 
 
