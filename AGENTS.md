@@ -3,12 +3,14 @@
 Read [the architecture](docs/architecture.md), [device contracts](docs/devices.md)
 and [program API](docs/program-api.md) before changing runtime behavior.
 
-- Implement launcher, workspace, setup and MCP logic in Python under
-  `src/kinex_cli`. Keep native client setup in `hosts` and only Pi SDK glue in `pi/`.
-- Keep the program API and calibration library in `src/kinex`. Keep ROS
-  definitions, device templates, skills and procedure descriptors in `src/kinex_cli/data`.
-- Keep job leases, process isolation, host evidence and episode execution in
-  `src/campaign`. Keep mode-specific schedules and prompts in their own folders.
+- Keep Python orchestration in `src/kinex_cli`. Core handles workspaces and
+  robot execution. Setup uses core. Agent sessions combine both. Keep host
+  configuration and transports in `hosts/` and Pi SDK glue in `pi/`.
+- Keep the program API and calibration library in `src/kinex`. Keep shared
+  assets in `src/kinex_cli/data` and setup procedures in `src/kinex_cli/setup/procedures`.
+- Keep job leases, sandboxing, evidence and episode execution in
+  `src/kinex_cli/campaigns`. Mode-specific schedules and prompts belong in
+  its `policy/` and `skill/` packages.
 - Keep workspace discovery lazy, operator commands distinct from model grants,
   stop independent of other requests, and recordings opt-in for the model.
   Close owned children and preserve borrowed simulators.

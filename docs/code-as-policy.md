@@ -16,14 +16,13 @@ kinex code-as-policy run campaign.json   the driver
  └─ evaluation e0007   one program run by itself in one episode of one seed; no model
 ```
 
-It is a campaign as [`kinex code-as-skill`](code-as-skill.md) is, and shares
-that command's implementation (`src/campaign/`): the driver and its lock, jobs
-that outlive it, the sandbox and [what it does not isolate](code-as-skill.md#isolation),
-the simulator seam with its leases, capacity, ramp and GPUs, and the retry of a
-job that left no verdict. `src/code-as-policy/` holds only what this campaign
-alone does: its rounds, its two jobs, its programs and how they are ranked, and
-its worker's prompt. No other Kinex session gains a tool, command or context
-from it.
+Policy shares the [campaign driver](../src/kinex_cli/campaigns/) with
+[Code as Skill](code-as-skill.md). They share detached jobs,
+[sandbox isolation](code-as-skill.md#isolation), simulator leases, GPU
+capacity and retries for jobs without a verdict. The
+[policy package](../src/kinex_cli/campaigns/policy/) owns the rounds,
+trials, evaluations, program ranking and worker prompt. Other Kinex
+sessions keep their existing tools, commands and context.
 
 | Command | Effect |
 | --- | --- |

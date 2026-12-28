@@ -23,8 +23,9 @@ No other Kinex session gains a tool, command or context from it.
 task and one program.
 
 `kinex code-as-skill` uses the launcher's Python interpreter (3.11 or later).
-`src/campaign/main.py` and its sibling modules implement shared job handling.
-`src/code-as-skill/` supplies the improvement loop, library and prompts.
+The [campaign driver](../src/kinex_cli/campaigns/) handles jobs for both modes.
+The [skill package](../src/kinex_cli/campaigns/skill/) supplies the improvement
+loop, library and prompts.
 Workers run the selected agent host. Robot programs use the workspace's
 separate Python environment.
 
