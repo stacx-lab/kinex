@@ -18,7 +18,7 @@ jobs:
           node-version: "22.19.0"
       - run: uv sync --locked
       - run: npm ci --prefix src/kinex_cli/pi --ignore-scripts
-      - run: node --test src/kinex_cli/pi/*.test.mjs
+      - run: node --test src/kinex_cli/pi/tests/*.test.mjs
       - run: uv run ruff check src/kinex_cli tests
       - run: uv run pytest
       - name: Test the program API and calibration library

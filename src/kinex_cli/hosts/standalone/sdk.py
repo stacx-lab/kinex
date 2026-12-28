@@ -23,10 +23,16 @@ def sdk():
         return SOURCE
     base = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache") / "kinex" / "pi"
     identity = hashlib.sha256(platform.machine().encode())
-    files = sorted(p for p in SOURCE.iterdir() if p.is_file())
+    # Only ship runtime files. Never descend into node_modules or tests.
+    files = sorted(
+        p.relative_to(SOURCE)
+        for folder in (SOURCE, SOURCE / "ui", SOURCE / "session")
+        for p in folder.iterdir()
+        if p.suffix in (".ts", ".mjs") or p.name in ("package.json", "package-lock.json")
+    )
     for file in files:
-        identity.update(file.name.encode())
-        identity.update(file.read_bytes())
+        identity.update(str(file).encode())
+        identity.update(hashlib.sha256((SOURCE / file).read_bytes()).digest())
     root = base / identity.hexdigest()[:24]
     if root.is_dir():
         return root
@@ -39,7 +45,9 @@ def sdk():
             raise ValueError("Install Node.js >=22.19 with npm to prepare the standalone Pi SDK")
         with TemporaryDirectory(dir=base) as directory:
             for file in files:
-                shutil.copyfile(file, Path(directory) / file.name)
+                target = Path(directory) / file
+                target.parent.mkdir(exist_ok=True)
+                shutil.copyfile(SOURCE / file, target)
             subprocess.run(
                 [
                     "npm",

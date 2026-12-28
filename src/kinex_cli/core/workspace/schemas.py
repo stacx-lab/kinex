@@ -9,7 +9,7 @@ from kinex_cli.paths import DATA
 
 @cache
 def schema(name):
-    return json.loads((DATA / f"{name}.json").read_text())
+    return json.loads((DATA / "schemas" / f"{name}.json").read_text())
 
 
 def validate(name, value):

@@ -61,8 +61,8 @@ class Connection:
                 instructions=instructions(),
                 mode=session.permissions.mode,
                 devices=session.ws.names(),
-                unattended=(DATA / "unattended-answer.txt").read_text().strip(),
-                yolo=(DATA / "yolo-answer.txt").read_text().strip(),
+                unattended=(DATA / "prompts/unattended-answer.txt").read_text().strip(),
+                yolo=(DATA / "prompts/yolo-answer.txt").read_text().strip(),
             )
         if op == "mode":
             session.permissions.reset(name)

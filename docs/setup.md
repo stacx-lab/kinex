@@ -57,7 +57,7 @@ once as `python.provider` in `.kinex/kinex.json`: `ros-jazzy` (the default) or
 `ros-humble`, alongside interface sources. Vendor packages, sourcing and builds use
 that distribution; the first approved exec prepares Kinex Python, which is never
 activated in ordinary shells. See the
-[setup-device skill](../src/kinex_cli/data/skills/setup-device/SKILL.md).
+[setup-device skill](../src/kinex_cli/setup/procedures/setup-device/SKILL.md).
 
 See [architecture](architecture.md) for module boundaries and the
 [setup API](calibration.md) for workflows and composition.

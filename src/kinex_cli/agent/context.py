@@ -2,7 +2,7 @@
 
 from kinex_cli.paths import DATA
 
-GUIDANCE = (DATA / "robotics.txt").read_text()
+GUIDANCE = (DATA / "prompts/robotics.txt").read_text()
 
 
 def inventory(ws, devices, **extra):

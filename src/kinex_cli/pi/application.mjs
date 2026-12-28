@@ -8,12 +8,12 @@ import {
   SessionManager,
   resolveCliModel,
 } from "@earendil-works/pi-coding-agent"
-import { paths, sessionDirectory, settings } from "./settings.ts"
-import { resolveSession } from "./sessions.ts"
+import { paths, sessionDirectory, settings } from "./session/settings.ts"
+import { resolveSession } from "./session/sessions.ts"
 import { defaultExtensionPaths } from "./default-extensions.ts"
 import { integration } from "./extension.mjs"
 import { connect } from "./client.mjs"
-import { toolRenderers } from "./render.ts"
+import { toolRenderers } from "./ui/render.ts"
 
 // Also used by the evaluation harness. There is only one SDK session per application.
 export async function createApplication(options) {

@@ -40,7 +40,7 @@ asyncio_default_fixture_loop_scope = "function"
 [tool.ruff]
 line-length = 110
 target-version = "py311"
-extend-exclude = ["src/kinex_cli/data", "tests/program", "tests/calibration"]
+extend-exclude = ["src/kinex_cli/data", "src/kinex_cli/setup/procedures", "tests/program", "tests/calibration"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "B", "UP"]

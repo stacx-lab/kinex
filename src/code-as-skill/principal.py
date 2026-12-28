@@ -87,7 +87,7 @@ def _part(campaign, task):
 def write_reference(folder, trials, tasks, python):
     """Kinex's reference, the `kinex` Python package, the robot workspace a worker starts in, the tasks and the gate."""
     folder.mkdir(parents=True, exist_ok=True)
-    copy(DATA / "robotics.txt", folder / "kinex-core.md")
+    copy(DATA / "prompts/robotics.txt", folder / "kinex-core.md")
     copy(PROGRAM, folder / "python-kinex", NOT_CACHE)
     rig = trials[-1].dir / "e1/workspace/.kinex" if trials else None
     if rig and (rig / "devices").exists():

@@ -55,7 +55,7 @@ Keep that diff in its own repository. Existing images retain their old versions.
 
 ```sh
 uv sync --locked
-node --test src/kinex_cli/pi/*.test.mjs
+node --test src/kinex_cli/pi/tests/*.test.mjs
 KINEX_NATIVE_TESTS=1 uv run --locked pytest -q
 uv build
 git diff --check HEAD

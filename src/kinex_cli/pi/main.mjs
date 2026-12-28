@@ -1,6 +1,6 @@
 import { initTheme, InteractiveMode, runPrintMode } from "@earendil-works/pi-coding-agent"
 import { createApplication } from "./application.mjs"
-import { selectSession } from "./sessions.ts"
+import { selectSession } from "./session/sessions.ts"
 
 async function main() {
   const options = JSON.parse(process.env.KINEX_STANDALONE)

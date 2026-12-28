@@ -8,7 +8,7 @@ from graphlib import TopologicalSorter
 from kinex_cli.core.workspace.profiles import read_yaml
 from kinex_cli.core.workspace.schemas import validate
 from kinex_cli.core.workspace.workspace import atomic, now
-from kinex_cli.paths import DATA
+from kinex_cli.paths import SETUP
 
 
 def known(value):
@@ -203,7 +203,8 @@ class Setup:
             view = self.view(self.read())
             if full:
                 view.update(
-                    procedures=list(self.skills.values()), format=(DATA / "setup_plan_format.txt").read_text()
+                    procedures=list(self.skills.values()),
+                    format=(SETUP / "prompts" / "setup_plan_format.txt").read_text(),
                 )
             return view
         self.path.parent.mkdir(parents=True, exist_ok=True)

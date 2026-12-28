@@ -5,7 +5,7 @@ from kinex_cli.paths import DATA
 
 
 def instructions():
-    return (DATA / "instructions.txt").read_text().strip() + "\n\n" + GUIDANCE.strip()
+    return (DATA / "prompts/instructions.txt").read_text().strip() + "\n\n" + GUIDANCE.strip()
 
 
 def snapshot(session):

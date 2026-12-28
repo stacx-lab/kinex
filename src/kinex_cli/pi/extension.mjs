@@ -1,8 +1,8 @@
 import { Text } from "@earendil-works/pi-tui"
 import { registerCommands } from "./commands.mjs"
 import { registerTools } from "./tools.mjs"
-import { footerIndicator } from "./footer.ts"
-import { formatElapsed, sessionTime, sessionTimeEntry } from "./session-time.ts"
+import { footerIndicator } from "./ui/footer.ts"
+import { formatElapsed, sessionTime, sessionTimeEntry } from "./session/session-time.ts"
 
 // All access decisions live in Python. This is the Pi dialog for one pending request.
 const dialog = (ctx, signal) => async (permission, subject) => {

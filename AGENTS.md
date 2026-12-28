@@ -15,5 +15,5 @@ and [program API](docs/program-api.md) before changing runtime behavior.
 - Keep the independent plugin repository and pinned versions separate.
 
 Run `npm ci --prefix src/kinex_cli/pi --ignore-scripts`, `uv run pytest`,
-`node --test src/kinex_cli/pi/*.test.mjs` and `uv build`. See [testing](docs/distribution.md#testing)
+`node --test src/kinex_cli/pi/tests/*.test.mjs` and `uv build`. See [testing](docs/distribution.md#testing)
 for the ROS suite. Include the affected host or simulator checks in the handoff.

@@ -9,4 +9,5 @@ PROGRAM = ROOT / "program/kinex"
 if not PROGRAM.is_dir():
     PROGRAM = ROOT.parent / "kinex"
 
-BUILTINS = {"lib": PROGRAM / "lib", "skills": DATA / "skills", "device": DATA / "device"}
+SETUP = ROOT / "setup"
+BUILTINS = {"lib": PROGRAM / "lib", "skills": SETUP / "procedures", "device": DATA / "device"}

@@ -6,7 +6,7 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import path from "node:path"
 import { tmpdir } from "node:os"
-import { createApplication } from "./application.mjs"
+import { createApplication } from "../application.mjs"
 
 async function fakeProvider(t, root) {
   const requests = []

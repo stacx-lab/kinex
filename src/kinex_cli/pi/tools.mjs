@@ -1,6 +1,6 @@
 import { Type, Unsafe } from "typebox"
 import { images } from "./client.mjs"
-import { toolRenderers } from "./render.ts"
+import { toolRenderers } from "./ui/render.ts"
 
 const choices = Type.Array(Type.Object({ label: Type.String(), description: Type.Optional(Type.String()) }))
 const questions = Type.Array(

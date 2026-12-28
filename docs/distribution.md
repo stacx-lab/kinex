@@ -47,7 +47,7 @@ pass. Updating a host dependency alone leaves the Kinex version unchanged.
 ```sh
 uv sync --locked
 npm ci --prefix src/kinex_cli/pi --ignore-scripts
-node --test src/kinex_cli/pi/*.test.mjs
+node --test src/kinex_cli/pi/tests/*.test.mjs
 uv run pytest
 uv build
 ```

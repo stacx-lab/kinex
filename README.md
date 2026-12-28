@@ -224,7 +224,7 @@ their own runtime snapshots.
 uv sync --locked
 npm ci --prefix src/kinex_cli/pi --ignore-scripts
 uv run pytest
-node --test src/kinex_cli/pi/*.test.mjs
+node --test src/kinex_cli/pi/tests/*.test.mjs
 uv build
 ```
 

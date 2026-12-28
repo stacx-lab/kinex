@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { stripTerminalSequences, truncateToWidth, visibleWidth, getCapabilities, setCapabilities } from '@earendil-works/pi-tui'
 import { initTheme } from '@earendil-works/pi-coding-agent'
-import { commandRow, toolRenderers } from './render.ts'
-import { kinexFooter } from './footer.ts'
+import { commandRow, toolRenderers } from '../ui/render.ts'
+import { kinexFooter } from '../ui/footer.ts'
 
 const theme = { fg: (_color, text) => text, bold: text => text, italic: text => text }
 const context = { expanded: false, args: {}, isError: false }

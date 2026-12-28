@@ -113,7 +113,7 @@ class Environment:
             if not self.distro:
                 project = p / "pyproject.toml"
                 if not project.exists():
-                    atomic(project, (DATA / "project.txt").read_text())
+                    atomic(project, (DATA / "environments/project.txt").read_text())
                 incomplete = p / ".uv-incomplete"
                 incomplete.touch()
                 await run(["uv", "sync", "--project", p], p, self.env)
@@ -122,7 +122,10 @@ class Environment:
             stamp = p / "ros-ready.json"
             stamp.unlink(missing_ok=True)
             manifest = p / "pixi.toml"
-            atomic(manifest, (DATA / "ros-project.txt").read_text().replace("{{distro}}", self.distro))
+            atomic(
+                manifest,
+                (DATA / "environments/ros-project.txt").read_text().replace("{{distro}}", self.distro),
+            )
             signature = receipt(self.distro, self.interfaces)
             await run(["pixi", "install", "--manifest-path", manifest], p, self.env)
             build = p / "ros"

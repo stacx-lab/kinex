@@ -1,6 +1,6 @@
 import { images } from "./client.mjs"
-import { commandProgress } from "./progress.ts"
-import { commandRow } from "./render.ts"
+import { commandProgress } from "./ui/progress.ts"
+import { commandRow } from "./ui/render.ts"
 
 const heading = ({ name, args }) => "User ran /" + [name, args].filter(Boolean).join(" ") + ":\n"
 
