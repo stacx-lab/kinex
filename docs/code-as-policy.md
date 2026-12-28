@@ -1,14 +1,14 @@
 # Self-improvement: `kinex code-as-policy`
 
-The worker and principal may choose a native CLI with `host`. See
+Set `worker.host` to select the agent that improves the program. Evaluation
+runs the saved program directly without a model. See
 [campaign environments](distribution.md#campaign-environments).
 
 `kinex code-as-policy run campaign.json` practises one simulated task over the
 episodes of a few seeds until one program does it by itself:
 `.kinex/programs/policy.py`, which `exec` runs from the start of a fresh episode.
-The command's process is the campaign's loop, in code, with no model in it. It
-starts two kinds of children, both stock headless Kinex sessions
-(`kinex run --auto`) in a sandbox:
+The driver starts sandboxed trials with `kinex run --auto` and evaluations
+with `kinex exec`.
 
 ```
 kinex code-as-policy run campaign.json   the driver
@@ -43,6 +43,7 @@ campaign does, and `run` keeps a copy of the `campaign.json` it was given. Only
 | `task` | | the one kinex-sim task id |
 | `episodes.seeds` | `[0, 1, 2]` | every program is run by itself on each; a round's workers practise on them in turn |
 | `episodes.holdout` | `[]` | seeds no worker practises on and no program is chosen by: the best program is run on them at the end. A seed that is also in `seeds` is not held out |
+| `worker.host` | `pi` | `pi`, `codex`, `claude` or `antigravity` |
 | `worker.model`, `.thinking`, `.timeoutS` | 3600 s | the workers' model and wall time per trial |
 | `program.timeoutS` | 1800 | the wall time a program has when it is run by itself |
 | `sim.command`, `.launch`, `.gpus`, `.rampS` | as code-as-skill | how kinex-sim is run, and on which GPUs |

@@ -88,7 +88,8 @@ permissions, calibration and campaign execution.
 
 ## What's new
 
-- The Python CLI now supports [four hosts](#choose-a-host). See the
+- **Kinex v1.3.0** adds a Python CLI with [four hosts](#choose-a-host).
+  Campaigns can select a host per role. See the
   [migration guide](docs/distribution.md) for changes since 1.2.3.
 - [Kinex v1.2.0](https://github.com/stacx-lab/kinex/releases/tag/v1.2.0) introduced [self-improvement](#self-improvement) in simulation.
 - [Kinex v1.1.0](https://github.com/stacx-lab/kinex/releases/tag/v1.1.0) moved devices to ROS 2 nodes.

@@ -58,7 +58,7 @@ def options(argv):
         if command == "mcp":
             parser.add_argument("--evidence", help=argparse.SUPPRESS)
         if command != "mcp":
-            parser.add_argument("--version", action="version", version="%(prog)s 2.0.0.dev0")
+            parser.add_argument("--version", action="version", version="%(prog)s 1.3.0")
             parser.add_argument("-p", "--print", action="store_true", default=command == "run")
             parser.add_argument("--mode", choices=("json", "text"), default="text")
             parser.add_argument("--job-result", help=argparse.SUPPRESS)

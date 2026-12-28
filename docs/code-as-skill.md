@@ -1,6 +1,7 @@
 # Self-improvement: `kinex code-as-skill`
 
-The worker and principal may choose a native CLI with `host`. See
+Choose `worker.host` and `principal.host` independently. Each role uses
+its host's native model names and sign-in. See
 [campaign environments](distribution.md#campaign-environments).
 
 `kinex code-as-skill run campaign.json` practises simulated tasks and distills
@@ -49,6 +50,7 @@ running again with an edited one changes the campaign. Only `tasks`,
 | `library` | none | a published version's folder (another campaign's `libraries/V<n>`) to start from, payload and memory; versions go on from its number |
 | `episodes.perTrial` | 3 | episodes a trial runs at most; it stops at its first success |
 | `episodes.seeds` | `[0]` | starting states, for every task or as `{task: [...]}`: a task's episodes take them in order, each trial from where its earlier trials stopped, cyclically |
+| `worker.host`, `principal.host` | `pi` each | `pi`, `codex`, `claude` or `antigravity` |
 | `worker.model`, `.thinking`, `.timeoutS` | 3600 s | the workers' model and wall time per episode |
 | `principal.model`, `.thinking`, `.hours`, `.helpers` | 2.5 h, 8 | the principal's model, session length and helpers at once |
 | `principal.notice` | none | text every principal finds in its `NOTICE.md` |

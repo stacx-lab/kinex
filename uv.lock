@@ -345,7 +345,7 @@ wheels = [
 
 [[package]]
 name = "kinex"
-version = "2.0.0.dev0"
+version = "1.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "json5" },
