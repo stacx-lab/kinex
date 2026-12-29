@@ -1,0 +1,4 @@
+interface:
+  display_name: "Update Kinex Hosts"
+  short_description: "Upgrade and verify the four Kinex hosts"
+  default_prompt: "Use $bump-hosts to update the Kinex hosts to their latest stable versions and verify compatibility."

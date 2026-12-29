@@ -1,11 +1,14 @@
 # Self-improvement: `kinex code-as-policy`
 
+Set `worker.host` to select the agent that improves the program. Evaluation
+runs the saved program directly without a model. See
+[campaign environments](distribution.md#campaign-environments).
+
 `kinex code-as-policy run campaign.json` practises one simulated task over the
 episodes of a few seeds until one program does it by itself:
 `.kinex/programs/policy.py`, which `exec` runs from the start of a fresh episode.
-The command's process is the campaign's loop, in code, with no model in it. It
-starts two kinds of children, both stock headless Kinex sessions
-(`kinex run --yolo`) in a sandbox:
+The driver starts sandboxed trials with `kinex run --auto` and evaluations
+with `kinex exec`.
 
 ```
 kinex code-as-policy run campaign.json   the driver
@@ -13,14 +16,13 @@ kinex code-as-policy run campaign.json   the driver
  └─ evaluation e0007   one program run by itself in one episode of one seed; no model
 ```
 
-It is a campaign as [`kinex code-as-skill`](code-as-skill.md) is, and shares
-that command's implementation (`src/campaign/`): the driver and its lock, jobs
-that outlive it, the sandbox and [what it does not isolate](code-as-skill.md#isolation),
-the simulator seam with its leases, capacity, ramp and GPUs, and the retry of a
-job that left no verdict. `src/code-as-policy/` holds only what this campaign
-alone does: its rounds, its two jobs, its programs and how they are ranked, and
-its worker's prompt. No other Kinex session gains a tool, command or context
-from it.
+Policy shares the [campaign driver](../src/kinex_cli/campaigns/) with
+[Code as Skill](code-as-skill.md). They share detached jobs,
+[sandbox isolation](code-as-skill.md#isolation), simulator leases, GPU
+capacity and retries for jobs without a verdict. The
+[policy package](../src/kinex_cli/campaigns/policy/) owns the rounds,
+trials, evaluations, program ranking and worker prompt. Other Kinex
+sessions keep their existing tools, commands and context.
 
 | Command | Effect |
 | --- | --- |
@@ -40,6 +42,7 @@ campaign does, and `run` keeps a copy of the `campaign.json` it was given. Only
 | `task` | | the one kinex-sim task id |
 | `episodes.seeds` | `[0, 1, 2]` | every program is run by itself on each; a round's workers practise on them in turn |
 | `episodes.holdout` | `[]` | seeds no worker practises on and no program is chosen by: the best program is run on them at the end. A seed that is also in `seeds` is not held out |
+| `worker.host` | `pi` | `pi`, `codex`, `claude` or `antigravity` |
 | `worker.model`, `.thinking`, `.timeoutS` | 3600 s | the workers' model and wall time per trial |
 | `program.timeoutS` | 1800 | the wall time a program has when it is run by itself |
 | `sim.command`, `.launch`, `.gpus`, `.rampS` | as code-as-skill | how kinex-sim is run, and on which GPUs |
@@ -80,7 +83,7 @@ least occupied GPU.
   `lib/` code that is not the base's, what it leaves is the next version.
 - **Every program that can be run is run by itself on every seed**, as soon as
   it exists: an evaluation installs it in a fresh workspace of a fresh episode
-  and sends the child Kinex `/exec --timeout <program.timeoutS>
+  and sends the child Kinex `kinex exec --timeout <program.timeoutS>
   .kinex/programs/policy.py`. No model is called, and the simulator's verdict is
   the result.
 - **The next round** opens once the round's trials have ended and every program
@@ -105,8 +108,8 @@ stalled; running it again retries.
 
 `kinex code-as-policy install P<n>` copies the program's `payload/` into the
 workspace's `.kinex/`: `programs/`, `lib/`, `skills/` and `memos/`. Files of the
-same name are replaced. Run it with `/exec .kinex/programs/policy.py`, or
-`kinex run '/exec --timeout 1800 .kinex/programs/policy.py'` from a shell.
+same name are replaced. Run it with `kinex exec .kinex/programs/policy.py`, or
+`kinex exec --timeout 1800 .kinex/programs/policy.py` from a shell.
 `status` names the best program.
 
 ## The campaign's files

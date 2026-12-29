@@ -1,110 +1,94 @@
 # Architecture
 
-Kinex connects coding agents to physical robots and simulators through three layers:
+Kinex ships one Python distribution. The launcher runs `kinex_cli`. Robot
+programs import `kinex` in a separate workspace interpreter.
 
-- **Devices** expose typed interfaces to hardware, simulators and services.
-- **Tools** execute operations that combine device access, computation and control.
-- **Skills** guide the agent through tasks using reusable procedures.
+```text
+kinex
+  ├─ Pi SDK terminal ───── private pipes ── hosts/standalone/bridge.py
+  ├─ external host CLI ─── stdio MCP ────── hosts/external/mcp.py
+  └─ direct commands ────────────────────── cli.py
+                                                 │
+                                   agent/session.py
+                                                 │
+                                   agent/dispatch.py
+                                      ├─ setup/plan.py
+                                      └─ core/runtime/ ── workspace Python
+```
 
-![Kinex architecture: a coding agent loads skills, runs Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models.](../assets/architecture-day.svg)
+## Source map
 
-The agent loads skills as needed, manages device lifecycle through `device`, and
-runs Python programs through `exec` that read and command devices: written for the
-moment or saved as files, and built from the function library.
-These paths return results and selected images to the agent and preserve the
-runtime's permission checks. The host owns the agent loop, sessions and permission
-decisions.
+Paths below are relative to [src/kinex_cli](../src/kinex_cli/).
 
-A useful analogy is a coding-agent harness:
+| Directory | Responsibility |
+| --- | --- |
+| [core/workspace](../src/kinex_cli/core/workspace/) | Discover workspaces, validate profiles and schemas, find skills and inspect library source. |
+| [core/runtime](../src/kinex_cli/core/runtime/) | Prepare Python and ROS, own child processes and live device handles, execute programs and record streams. |
+| [setup](../src/kinex_cli/setup/) | Check plan dependencies, task selection and evidence. Share workflows, prompts and procedures across hosts. |
+| [agent](../src/kinex_cli/agent/) | Manage sessions, permissions, tool discovery and dispatch, workspace context and operator controls. |
+| [hosts](../src/kinex_cli/hosts/) | Launch the selected client and adapt its instructions, communication and native events. |
+| [pi](../src/kinex_cli/pi/) | Bind the Pi SDK to the Python bridge. Terminal views live in `ui/` and session helpers in `session/`. |
+| [campaigns](../src/kinex_cli/campaigns/) | Drive jobs, run isolated episodes and manage policy and skill versions. |
+| [data](../src/kinex_cli/data/) | Ship schemas, shared prompts, environment templates, device guides, ROS interfaces and the flow viewer. |
 
-| Layer | Coding-agent analogy | Kinex example |
-| --- | --- | --- |
-| Devices | System resources such as disks and GPUs. OS and driver interfaces provide basic operations such as storage reads/writes or GPU computation. | Cameras, actuators and model services expose operations through device nodes. |
-| Tools | `bash` executes commands; `grep` searches text. These tools turn resource access into useful operations. | `exec` runs Python with device access; a program can combine a camera image, a detector's boxes and depth to estimate a position. |
-| Skills | A debugging procedure guides the agent to reproduce a failure, inspect code, make a fix and run tests using available tools. | A calibration procedure guides sampling, computation and verification. |
+`paths.py` locates resources in both a checkout and a wheel. The wheel places
+[src/kinex](../src/kinex/) under `kinex_cli/program` so a workspace interpreter can
+load the program API, ROS hosts and `lib/calibration` without adding the launcher's
+site-packages to its search path.
 
-In both cases, resources provide capabilities, tools execute operations, and
-skills guide the agent's decisions. Coding tools normally access hardware through
-OS interfaces and libraries rather than calling hardware drivers directly.
+## Dependency boundaries
 
-## Devices
+Core owns robot operations independently of agent sessions and setup. Setup
+uses core to inspect workspace evidence. The agent layer connects them. Host
+adapters use the same agent implementation. [Architecture tests](../tests/test_architecture.py)
+check these import boundaries and keep the two campaign modes independent.
 
-A device is a named resource with a type, a profile and a communication interface.
-The type describes physical or computational facts: builtin types cover the world,
-joint mechanisms such as arms and hands, grippers, suction tools, locomotion
-bases, rgb and rgbd cameras, IMUs, force/torque sensors and models, with `other`
-as the fallback. Its operation catalog declares arbitrary typed ROS topics and
-services; nodes implement those interfaces through a hardware SDK, simulator API
-or computational service. A device can start several owned nodes or expose a
-subset of endpoints from an existing shared node. Core owns only the nodes
-declared in that device's runtime; external nodes retain their own lifecycle.
-Every workspace has a world device, which owns time. Hardware and simulators
-share these contracts; [kinex-sim](https://github.com/stacx-lab/kinex-sim) runs
-simulators as Kinex ROS graphs and exports their workspaces.
+Workspace resources resolve in workspace, ancestor, user and built-in order.
+Library browsing reads Python signatures and docstrings without importing
+modules. The runtime prepares the workspace interpreter lazily and keeps
+live handles separate from saved activation intent.
 
-Examples include:
+## Requests and cancellation
 
-- A camera publishes images on ROS topics; a joint device takes motion commands
-  and returns measured state. A sent command does not establish arrival: verify
-  feedback.
-- A detection or policy model exposes inference as a device through JSON
-  services. Controller tools decide how to apply its output to the robot.
-- A `world` device exposes environment time through its `now` and `wait`
-  services, the same in every world. Tools schedule work through these operations for hardware or
-  simulation.
+- `agent/lifecycle.py` handles startup, teardown, attachments and evidence.
+  `agent/session.py` serializes requests and handles cancellation.
+  `device_stop` reaches live handles directly, even during startup or a
+  pending approval. Recording drains before device teardown.
+- `agent/tools.py` discovers and validates tools. `agent/permissions.py`
+  checks model requests against live workspace rules. A tool source or
+  permission mode change expires pending approvals and session grants.
+  `agent/dispatch.py` executes validated calls. Programs cannot initiate model calls.
+- `agent/commands.py` handles trusted operator input. `agent/control.py`
+  exposes status, stop and recording to the local operator.
 
-See [device contracts](devices.md) for frames, motion and node behavior.
+## Host behavior
 
-## Tools
+`hosts/launch.py` starts the selected client and handles signals, timeouts and
+results. Each host owns its sessions. `agent/context.py` provides the shared
+workspace inventory and ROS operation descriptions.
 
-Tools are executable operations with names, descriptions and input schemas. They
-perform computation or sequences of device calls without requiring the agent to
-choose every intermediate step. The `exec` tool runs a complete Python program
-with runtime access, given as source or as a saved file. A program can compose
-perception and control functions, wait on the world clock, check measured
-feedback in bounded loops, and end with `finish`, which returns a structured
-result and the images it names. The agent interprets those observations before
-choosing the next action.
+- Standalone installs the pinned SDK through `hosts/standalone/sdk.py`.
+  Each Pi workspace keeps a single Python child across same-directory
+  session switches and reloads. `pi/extension.mjs` binds lifecycle events.
+  `pi/tools.mjs` and `pi/commands.mjs` use `pi/ui/render.ts` for display.
+  Images cross the private pipe as paths and become bytes at the SDK.
+- Standalone reads live schemas from device handles and sends changed
+  context sections. Pi owns compaction. After a committed summary the
+  bridge refreshes facts before continuation. A failed refresh blocks
+  work until a successful retry. Tools refresh at turn boundaries.
+- External hosts share `hosts/external/instructions.py`. It reads saved
+  profiles and resolves declared interfaces in one call to the prepared
+  workspace Python. The Codex, Claude Code and Antigravity modules apply
+  that initial snapshot using the client's own configuration mechanism.
+- `hosts/external/mcp.py` handles MCP framing, elicitation and image blocks.
+  It checks for tool changes on list requests and once a second after the
+  first listing. Only changed definitions or bindings trigger
+  `notifications/tools/list_changed`.
 
-The function library is the `kinex.lib` package: builtin modules plus the
-workspace's `.kinex/lib`. A public function's signature and docstring are its
-interface; no manifest or registration exists. Programs and library functions
-reach devices as objects, `device(name)` with its topics, services and actions,
-and time through `world`, so functions call each other as ordinary Python and
-ordinary branching and asyncio task groups define the workflow. A program
-attaches to the workspace's Python runtime, which keeps the loaded devices'
-operations between programs. The agent browses the library level by level with the `lib` tool;
-the user runs a saved program with `/exec`, without the agent. Perception and
-control share one execution approval. What a program
-made ends with it; model state persists in devices.
+## Campaigns
 
-`lib.frames` queries tf2; camera geometry comes from profile intrinsics or the
-camera node's geometry services.
-
-`exec` preserves permissions and cancellation, and a failed
-invocation stops the devices it commanded; Python cannot load or unload devices.
-Programs own their stopping conditions and must explicitly stop motion when
-successful completion requires it.
-The agent-facing `device` tool and trusted user commands provide lifecycle
-control. Other tools support profile updates and calibration. See
-[tools and skills](tools-and-skills.md) for execution guidance and
-[agent integration](agent-integration.md) for host responsibilities.
-
-## Skills
-
-A skill is a discoverable `SKILL.md` containing task instructions, optionally
-supported by references, scripts or procedure metadata. The agent loads it to
-choose operations, interpret results and decide next steps. Loading a skill does
-not execute the procedure or grant additional permissions.
-
-For example, `setup-device` guides device node provisioning, profile creation and
-interface verification. A camera calibration skill guides the agent to collect
-observations through sampling tools, compute a calibration, and apply accepted
-results through `profile_write`. The devices supply measurements, tools perform
-the computation, and the skill specifies the procedure and required evidence.
-See [setup and calibration](setup.md) for prerequisite and evidence contracts.
-
-For package ownership, discovery and runtime lifecycle, see the
-[project overview](overview.md).
-
-[Design index](README.md)
+`kinex code-as-policy` and `kinex code-as-skill` launch the same
+`kinex_cli.campaigns` module. The driver starts detached jobs. Shared
+`execution/` code manages sandboxes, simulator leases, sessions and evidence.
+Each mode owns its schedules, prompts and artifact checks in `policy/` or
+`skill/`. The on-disk campaign directories keep their CLI names.

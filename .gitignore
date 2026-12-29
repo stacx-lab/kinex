@@ -9,3 +9,8 @@ __pycache__/
 .env.*
 *.log
 .DS_Store
+
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.local/

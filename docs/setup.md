@@ -14,7 +14,7 @@ observation, camera samples read the native `image` topic and, for RGBD, the equ
 stamped `depth`, or a stereo camera's `left_image` and `right_image`; every file is
 archived before the sample is appended. Profile writes are validated; unrelated
 calibration never gates all operations. See the
-[setup evidence contracts](../packages/setup/README.md#plan-and-evidence-contracts).
+[setup evidence contracts](calibration.md#plan-and-evidence-contracts).
 
 For calibration motion, explicitly wait through the loaded world's declared `wait`
 and check fresh measured feedback before sampling; if simulation needs more time,
@@ -22,10 +22,10 @@ advance it explicitly before sampling.
 
 ## ROS integration
 
-Core owns ROS node supervision, communication and interfaces. Setup owns
+The runtime supervises ROS nodes and manages communication and interfaces. Setup owns
 onboarding and calibration procedures. New integrations declare explicit
 `runtime` and `operations` fields in device profiles; see
-[ROS communication](communication.md). Registration uses core's `setup-device`,
+[ROS communication](communication.md). Registration uses the built-in `setup-device`,
 preferring compatible installed packages and binaries before source builds.
 
 Simulator workspaces come from [kinex-sim](https://github.com/stacx-lab/kinex-sim):
@@ -48,7 +48,7 @@ Speed limits come from the hardware (vendor, controller or URDF). Onboarding and
 nodes never preset more conservative velocity caps; an additional cap uses a value
 the user chose when asked.
 
-Core owns the async protocol API and the world-clock client. ROS activation stays
+The program API provides asynchronous operations and the world-clock client. ROS activation stays
 within owned subprocesses; shared host packages and overlays are never rolled back on unload.
 
 Dependency installation uses the host's permission-checked shell. Onboarding
@@ -57,9 +57,9 @@ once as `python.provider` in `.kinex/kinex.json`: `ros-jazzy` (the default) or
 `ros-humble`, alongside interface sources. Vendor packages, sourcing and builds use
 that distribution; the first approved exec prepares Kinex Python, which is never
 activated in ordinary shells. See the
-[setup-device skill](../packages/core/assets/builtin/skill/setup-device/SKILL.md).
+[setup-device skill](../src/kinex_cli/setup/procedures/setup-device/SKILL.md).
 
-See [project overview](overview.md) for the core/setup boundary and the
-[setup API](../packages/setup/README.md) for workflows and composition.
+See [architecture](architecture.md) for module boundaries and the
+[setup API](calibration.md) for workflows and composition.
 
 [Design index](README.md)

@@ -1,2 +1,0 @@
-Manage one device's lifecycle: deviceID and action. load starts the device and waits until it is ready, unload releases it, and status reports readiness without starting anything.
-Programs in exec read and command devices.

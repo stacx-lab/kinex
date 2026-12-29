@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "identity": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "arm",
+            "mobile",
+            "quadruped",
+            "humanoid",
+            "other"
+          ]
+        },
+        "model": {
+          "default": "???",
+          "description": "make/model, e.g. UR5e, Panda",
+          "$ref": "#/$defs/__schema1"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
+    "devices": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/__schema0"
+        }
+      }
+    },
+    "safety": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "keep_out_zones": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "min": {
+                "$ref": "#/$defs/__schema2"
+              },
+              "max": {
+                "$ref": "#/$defs/__schema2"
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ]
+          }
+        }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "created_at",
+        "updated_at"
+      ]
+    }
+  },
+  "required": [
+    "identity",
+    "meta"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "default": "unknown",
+      "type": "string",
+      "enum": [
+        "user",
+        "calibration",
+        "introspected",
+        "default",
+        "unknown"
+      ]
+    },
+    "__schema1": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "string",
+          "const": "???"
+        }
+      ]
+    },
+    "__schema2": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "items": false,
+      "minItems": 3,
+      "maxItems": 3
+    }
+  }
+}

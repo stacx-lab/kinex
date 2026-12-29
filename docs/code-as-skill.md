@@ -1,16 +1,20 @@
 # Self-improvement: `kinex code-as-skill`
 
+Choose `worker.host` and `principal.host` independently. Each role uses
+its host's native model names and sign-in. See
+[campaign environments](distribution.md#campaign-environments).
+
 `kinex code-as-skill run campaign.json` practises simulated tasks and distills
 what the attempts teach into a library of skills and `kinex.lib` code that later
 attempts start from. The command's process is the campaign's loop, rsi's H13
 controller in code, with no model in it. It starts two kinds of children, both
-stock headless Kinex sessions (`kinex run --yolo`) in a sandbox:
+stock headless Kinex sessions (`kinex run --auto`) in a sandbox:
 
 ```
 kinex code-as-skill run campaign.json   the driver
  ├─ trial t0042       one task, up to N episodes in order, until the first success
  └─ principal p0003   while no trial practises: distills the records into the next version
-      └─ helpers      pi-subagents `delegate`, loaded by the principal's workspace alone
+      └─ helpers      optional native helpers
 ```
 
 No other Kinex session gains a tool, command or context from it.
@@ -18,20 +22,17 @@ No other Kinex session gains a tool, command or context from it.
 [`kinex code-as-policy`](code-as-policy.md) is a campaign of the same kind, for one
 task and one program.
 
-The command is a Python program (Python 3.10 or later, standard library only):
-`src/campaign/main.py` with its sibling modules, which hold what every
-self-improvement campaign does, and `src/code-as-skill/` with what only this one
-does, its loop's policy, its jobs, its library and its prompts. `kinex
-code-as-skill` becomes the `python3` on `PATH`, and its children run Kinex on the
-Node that `kinex` ran on; edits to it need no build. Building the
-Kinex Python environment that trials share is core's work, so it stays in Kinex:
-before each worker starts, the trial runs `kinex code-as-skill prepare-python
-<workspace>`.
+`kinex code-as-skill` uses the launcher's Python interpreter (3.11 or later).
+The [campaign driver](../src/kinex_cli/campaigns/) handles jobs for both modes.
+The [skill package](../src/kinex_cli/campaigns/skill/) supplies the improvement
+loop, library and prompts.
+Workers run the selected agent host. Robot programs use the workspace's
+separate Python environment.
 
 | Command | Effect |
 | --- | --- |
 | `kinex code-as-skill run <campaign.json>` | Run the campaign until it ends; run it again to continue it. |
-| `kinex code-as-skill status` | Tasks solved, episodes, cost (what every session recorded, as Pi's `/session` counts it), versions and principals. |
+| `kinex code-as-skill status` | Tasks solved, episodes, reported cost, versions and principals. |
 | `kinex code-as-skill stop [--jobs]` | Stop the driver; with `--jobs`, its trials and principal too. |
 | `kinex code-as-skill install <version> [--task <id>]` | Install a version into the workspace, as a trial ships it. |
 | `kinex code-as-skill check <library> [--tasks <json>] [--python <dir>]` | The gate, as the controller runs it. |
@@ -50,6 +51,7 @@ running again with an edited one changes the campaign. Only `tasks`,
 | `library` | none | a published version's folder (another campaign's `libraries/V<n>`) to start from, payload and memory; versions go on from its number |
 | `episodes.perTrial` | 3 | episodes a trial runs at most; it stops at its first success |
 | `episodes.seeds` | `[0]` | starting states, for every task or as `{task: [...]}`: a task's episodes take them in order, each trial from where its earlier trials stopped, cyclically |
+| `worker.host`, `principal.host` | `pi` each | `pi`, `codex`, `claude` or `antigravity` |
 | `worker.model`, `.thinking`, `.timeoutS` | 3600 s | the workers' model and wall time per episode |
 | `principal.model`, `.thinking`, `.hours`, `.helpers` | 2.5 h, 8 | the principal's model, session length and helpers at once |
 | `principal.notice` | none | text every principal finds in its `NOTICE.md` |
@@ -141,13 +143,9 @@ principal's) and `notes/`. Its prompt is H13's distillation prior with Kinex's
 folder names; it is told to leave `runs/` and `reference/` as they are, which are
 its own copies.
 
-Its helpers are pi-subagents' `delegate`, started as the `subagent` tool's
-description and the `pi-subagents` skill say: the prompt adds only the agent,
-how many may run at once and where they write. A headless Kinex waits for them,
-and each result comes back to the principal as it finishes. pi-subagents reads
-the configuration the campaign writes beside the workspace (`subagent/`) in place
-of the user's: no helper's session is shared outside the campaign or runs on
-another machine, and one call runs at most `principal.helpers` at once.
+The principal can use native helpers when available. The prompt specifies
+the maximum number requested and where to write notes. On hosts without
+delegation the principal handles the analysis directly.
 
 ## The gate
 
@@ -156,7 +154,7 @@ running it. It reports, for the global payload and each task's part as a worker
 would see them: anything but `skills/` and `lib/` (an evaluation installs only
 these), a missing `skills/playbook/SKILL.md`, skill frontmatter, names that are
 their folders' and unique (a task's skill may replace a global one), a `lib/`
-module named like a builtin `kinex.lib` module (setup's included), Python that
+module named like a builtin `kinex.lib` module (including calibration), Python that
 does not parse, a skill naming what its `lib/` module does not define, a task part
 or schedule entry for a task the campaign lacks
 (with `--tasks`), and rows in `memory/rows/` that are not JSON objects.
@@ -165,31 +163,13 @@ never change.
 
 ## Isolation
 
-Children run only in a sandbox built from an empty root: bubblewrap's, or a
-Docker container's where bubblewrap cannot run. A child sees the system, Node,
-Python, Kinex, the campaign's shared Python environment with the interpreter it
-links to (read-only, so a job builds it before its child starts) and Kinex's
-configuration, including settings, skills and extensions, read-only.
-It writes its workspace and record. Its Pi sessions and the
-missions pi-subagents keeps for a principal's helpers are its own, empty when it
-starts, so no session reads another's. kinex-sim runs outside, in
-the trial's own process, so a worker can neither stop its simulator nor change
-its verdict; a trial's lease names its running episode, which the driver stops
-if the trial dies first.
-
-The sandbox does not isolate everything:
-
-- A child can read and update credentials. On the first campaign run, Kinex
-  puts the existing credential file in `agent/credentials/` under its data
-  directory. The original `agent/auth.json` path links to it. Only the
-  credential directory is shared writable so Pi can create and remove its
-  refresh lock beside the file.
-- A child inherits the driver's environment, and can read the credentials it
-  uses.
-- A child shares the host's network, which DDS and the model API need: the
-  internet and other trials' ROS domains are reachable.
-
-Start a driver from a shell without secrets you would not give the model.
+Each child uses bubblewrap or Docker with the system, selected host,
+Kinex and its workspace interpreter mounted read-only. The job writes
+its workspace and private session state. Host credentials are mounted
+read-only when present. Native agents may also use the selected provider's
+API environment variables. The child can read these credentials and
+shares the network for DDS and inference. Only run trusted programs.
+The simulator and its verdict stay outside the child's filesystem.
 
 ## Installing a version
 

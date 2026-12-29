@@ -1,135 +1,84 @@
-# Agent integration and context
+# Agent integration
 
-## Tools and device guidance
+| Host | How Kinex attaches |
+| --- | --- |
+| Pi | Kinex standalone owns the Pi SDK session and registers short tool names with a Python child. |
+| Codex | Kinex registers a per-process MCP server, enables `mcp_tool_list_changed` and adds `mcp__kinex` to `features.code_mode.direct_only_tool_namespaces`. Codex exposes Kinex tool definitions directly and forwards image results automatically. Other namespaces retain their configured behavior. |
+| Claude Code | `--mcp-config` carries inline JSON. The native tool search may defer schemas. |
+| Antigravity | `agy` reads an isolated home overlay. It links to existing state and gets a temporary copy of the MCP configuration with Kinex added. The parent process removes the overlay on exit. |
 
-Tools declare input schemas. Contribution
-composition preserves permissions and recording attribution. Device templates own
-setup guidance only, and agents read device and operation descriptions from
-profiles; see [device contracts](devices.md#profiles).
-Workspace keep-out zones remain manifest data, outside robot context.
+See [tested host versions](../README.md#quick-start). Use `/login` in
+standalone. Sign in through the external CLI for other hosts. In Antigravity, existing
+files and directories linked through the overlay retain changes. New files
+written directly to an isolated directory may disappear on exit. The project
+directory remains the real working directory.
 
-`exec` is a core tool alongside the `device` lifecycle tool. It runs a complete program,
-given as source or as a file, in the Python runtime that programs share, returning
-the printed output and either the JSON-ready result the program finished with or an
-error; an uncaught exception's traceback appears once, in the error. Its optional `description` is
-the display subject; standalone shows the highlighted inline source or the file
-beneath it, then the printed output followed by the result or the failure. `lib`
-is read-only and asks no permission: it returns one module or function of the
-function library per call, read from source without starting Python.
-The host's shell and file tools retain their own execution paths and permissions.
+## Robot context
 
-Tool results can carry image attachments as `{mime, data}` (base64) or
-`{mime, path}`. Hosts must forward both as image content in attachment order.
-exec attaches the PNG, JPEG, GIF or WebP images its program names in
-`finish(..., file=[...])`.
+Standalone updates its hidden context as the robot changes. For external
+hosts the Python launcher builds one `<kinex_context>` block from the
+workspace files before starting the client. It includes the robotics
+guidance alongside the block in the host's native instructions.
 
-## Sessions and permissions
+- Codex receives `developer_instructions` with any existing text from
+  the user configuration followed by the Kinex prompt.
+- Claude Code receives `--append-system-prompt`.
+- Antigravity receives temporary `always_on` rules in the isolated home.
+  The host's combined rules budget applies.
 
-Hosts own approval UI, session identity and cancellation, keeping trusted commands
-separate from model calls. Missing permission callbacks deny; stop never asks. Standalone
-retains connections across same-workspace sessions while cancelling old calls,
-resetting grants and ending recordings; workspace replacement/quit disposes them.
-Robotics/question batches execute sequentially; denial/cancellation stops later
-calls without rolling back completed work. Pure coding batches remain parallel.
-Standalone labels each user command result it adds to the conversation with the
-command that produced it.
+The block includes Python paths and readiness. For typed operations the
+launcher runs `python -P -m kinex.common.interfaces` once in the prepared
+workspace environment with its ROS overlays. This supplies `interfaces`
+and nested `types` even for unloaded devices. Missing definitions appear in
+`problems`. An unprepared workspace keeps the operation descriptions and
+type names. The launcher never installs packages or connects to devices.
 
-`exec` requests `python_tool` approval once per invocation; its device reads and
-commands share that approval, and Python cannot change device lifecycle or control
-recording. Library functions run inside that invocation and add no approval of
-their own; the user's `/exec` command is its own approval. A failed, timed-out or cancelled
-invocation stops the devices it commanded, and a device stop cancels the invocations
-that commanded it; see [commands and cleanup](communication.md#commands-and-cleanup).
-Hosts route `exec` through core's tool API so the Python runner applies this
-cleanup.
+The MCP process owns device startup and execution. It provides no
+context tool or updates in tool results.
+Resuming a conversation can reuse its original instructions. Start a new
+conversation for a fresh inventory, or use the device and library tools
+to query current state. Running a bare stdio server skips prompt injection.
 
-A program's `subagent` call is a host capability, `host.subagent(request, signal)`
-in the runtime options: core passes the instruction, the shown text and image files
-and an optional model name, and takes back the reply and the model that gave it.
-Core never calls a model. The call is covered by the invocation's approval, is
-aborted with it, and gives the subagent no tools. A host without the capability
-leaves it unset and programs receive `subagent_unavailable`.
+## Permissions
+
+Use trusted workspaces. Resolving interfaces runs the workspace interpreter
+and its setup scripts. Starting a profile can run its node sources. Python
+execution is general code execution. Native shell access has the same
+filesystem and ROS access as the user running the agent.
+
+Kinex respects the host's tool approval UI. Pi adds confirmation for programs,
+custom Python tools, lifecycle changes and recording. A headless Pi job needs
+an invocation grant or a workspace allowance for these operations. The same checks protect shell, write and edit actions. Direct
+stdio clients can answer MCP elicitation when supported.
+
+```json
+{"permission":{"python_tool":"ask","device_act":"deny","profile_write":"allow"}}
+```
+
+Use `--allow python_tool` to grant a particular permission for one launch.
+`--auto` grants Kinex permissions for that invocation. Explicit workspace
+denials remain in effect. An explicit `ask` requires a grant or MCP
+elicitation. Missing approval fails the request. A native host may still
+review a tool call, including when Kinex runs with `--auto`. The other
+rule names are `device_read`, `record` and
+`setup_plan`. Direct program and control commands are operator actions.
+
+Stop uses a separate path with no model approval or profile refresh. Use
+`kinex control stop` from a second terminal to bypass a busy agent.
+With no device name, this command and standalone’s `/stop` also interrupt
+startup, pending approvals and programs that have yet to command a device.
+Host permissions and the control socket are software controls. Always keep
+the hardware safety system available.
 
 ## Recording
 
-Manual recording is available; model recording is opt-in. Continuous capture
-observes declared topic operations in a separate owned process for each device,
-plus one for the domain's world clock and TF, which every device's observations
-are read against. It saves manifests, timelines, profile snapshots, a per-sample
-index and each kind of data in the form that suits it:
+A selected device must already be active. A world device supplies the clock.
+An operator recording can run without exposing any model recording tool.
+The model sees `record` only with `--enable-recording`. Quota is set by
+`record.max_mb` in `kinex.json` and defaults to 4096.
 
-| Data | Stored as | |
-|---|---|---|
-| 8-bit color images (`rgb8`, `bgr8`, `rgba8`, `bgra8`, `mono8`) | H.264 video, `stream/<operation>.mp4` | lossy; two to three orders smaller than the pixels |
-| Depth and other images | typed messages in the bag | lossless; a 16-bit depth frame keeps under a third of its size |
-| Joint states and commands, grippers, IMU, wrenches, odometry | typed messages in the bag | lossless |
-| World clock and TF | typed messages in `tf/bag/` | once for all devices |
-
-Bags are rosbag2 MCAP with zstd chunks and CDR messages; an environment without
-the MCAP plugin writes SQLite, and `stream.storage` in the manifest names which.
-Output rates are capped in world time; input commands and frame/clock data are
-not rate-filtered. Recording never calls world waits or advances simulation.
-Paused time produces no repeated frames.
-
-`recording.start({specs: {arm: {rate: 10}}, sessionID})` captures all of a
-device's declared topics at one rate. `operations` as a list selects operations:
-`{rate: 10, operations: ["joint_state", "joint_target"]}`. As a map it gives an
-operation its own rate or format, `{rate: 10, operations: {depth: 2}}`, and
-selects only when the device has no rate: `{operations: {image: 10, depth: {rate: 2}}}`.
-The format of an operation is `"video"` or `"bag"`: `{image: {rate: 10, format: "bag"}}`
-keeps a color stream's exact pixels, as calibration needs. Without one, an image
-operation goes to video when its frames are 8-bit color and `ffmpeg` is present,
-and to the bag otherwise. The manifest's `sampling` records each operation's rate
-in `rates` and the formats asked for in `formats`. Service-only devices can be
-captured with explicit snapshots using their configured observation; continuous
-capture requires topic operations.
-
-`devices/<name>/stream/bag/` holds the bag, `operations.json` its catalog, and
-`samples.jsonl` the operation, acquisition stamp, world time, reset epoch and
-receipt time for each recorded message, with the `file` and `frame` of one stored
-as video. A video holds its frames in arrival order at a nominal rate, as
-fragmented MP4 that stays readable if capture dies; read a frame's time from
-the index, never from the video's timeline. A frame of another size or encoding
-starts the operation's next file, `<operation>.1.mp4`. Full payloads stay in the
-bag or video rather than crossing the host JSON channel. Bags use monotonic
-receipt order across world resets; message stamps are unchanged. Ordinary
-host-observed requests/responses retain invocation attribution separately.
-
-Queue losses and errors are counted. Rate-filtered output samples are counted
-separately from losses. Unload/disposal finalize owned capture processes;
-borrowed publishers remain running. Quotas permit limited overshoot. Hosts supply
-transcript references; outcomes and summaries are annotations, not verification.
-
-## Context and compaction
-
-Tools/skills refresh within tasks. Stable prompt prefixes exclude dynamic state;
-only changed minimal context sections append to the active history tail. Core's
-stable robotics instructions cover the `.kinex` workspace layout, devices, Python,
-principles and tools; setup adds none, as its tools, workflows and skills carry
-their own guidance.
-The `core.devices` section lists devices, operation descriptions and typed ROS
-interfaces. It omits the world's standard clock services because `exec` describes
-`kinex.world`. The catalog changes with profiles, stays out of the stable prefix and
-tool list, and leaves readiness to the device tool's `status`.
-Exec instructions and examples are workspace-independent. Compaction restores
-the same minimal sections before the next request, stopping if recovery fails.
-Images enter history as bytes; recording traces keep only conversation messages,
-omitting system entries, image bytes and opaque reasoning. Active time uses a
-monotonic clock, excludes idle/input dialogs and persists outside model context;
-shutdown clears footer timers/subscriptions.
-
-## Pi resources and credentials
-
-Standalone uses Kinex storage and a managed auth link so SDK child sessions share
-credentials and OAuth locks; conflicts are never overwritten. Pi owns `/reload`;
-programmatic core `devices.reload()` remains available. Standalone bundles upstream
-web-search/BTW extensions, loaded through Pi with explicit packages taking
-precedence. BTW children use upstream coding tools and credentials without Kinex
-runtime or permission hooks. Package management uses Pi APIs without starting
-sessions, loading extensions or initializing robotics. Project declarations live
-under `.kinex/agent`, resources under `.pi`; version/ref pins survive updates.
-
-See [project overview](overview.md) for contribution ownership and
-[device contracts](devices.md) for node lifecycle and observation interfaces.
-
-[Design index](README.md)
+Each capture owns a folder in `.kinex/recordings` with a manifest,
+a timeline, profile snapshots, per-device streams and a shared clock and TF
+bag. A snapshot records the returned files and structured data. Unloading
+a device drains its stream. Normal shutdown closes the remaining writers
+before releasing device hosts. Native chat logs stay with their host.

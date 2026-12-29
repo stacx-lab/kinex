@@ -1,6 +1,6 @@
 <p align="center">
-  <img src="assets/banner-day.svg#gh-light-mode-only" alt="Kinex: one agent for any robot." width="100%">
-  <img src="assets/banner-night.svg#gh-dark-mode-only" alt="Kinex: one agent for any robot." width="100%">
+  <img src="assets/banner-day.svg#gh-light-mode-only" alt="Kinex, one agent for any robot." width="100%">
+  <img src="assets/banner-night.svg#gh-dark-mode-only" alt="Kinex, one agent for any robot." width="100%">
 </p>
 
 <p align="center">
@@ -9,92 +9,101 @@
 
 <p align="center">
   <a href="https://github.com/stacx-lab/kinex/releases"><img src="https://img.shields.io/github/v/release/stacx-lab/kinex?style=for-the-badge&amp;label=release&amp;color=6159D6&amp;labelColor=17171C" alt="Latest release"></a>
-  <a href="https://kinex-agent.org/docs/"><img src="https://img.shields.io/badge/docs-get%20started-1F77BD?style=for-the-badge&amp;labelColor=17171C" alt="Read the documentation"></a>
+  <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-get%20started-1F77BD?style=for-the-badge&amp;labelColor=17171C" alt="Read the documentation"></a>
   <a href="https://arxiv.org/abs/2612.12448"><img src="https://img.shields.io/badge/report-arXiv%202612.12448-B31B1B?style=for-the-badge&amp;labelColor=17171C" alt="Technical report on arXiv"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-118462?style=for-the-badge&amp;labelColor=17171C" alt="License: Apache 2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-118462?style=for-the-badge&amp;labelColor=17171C" alt="Apache 2.0 license"></a>
 </p>
 
 <p align="center">
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="#environments">Environments</a> ·
   <a href="https://kinex-agent.org/">Website</a> ·
-  <a href="https://kinex-agent.org/docs/">Documentation</a> ·
+  <a href="docs/README.md">Documentation</a> ·
   <a href="https://huggingface.co/spaces/stacx-lab/kinex-benchmark">Benchmark</a> ·
   <a href="https://arxiv.org/abs/2612.12448">Report</a>
 </p>
 
 ## What's New
 
-- **2026.12.07**: Kinex v1.2.0 is released, with [self-improvement](#self-improvement) in simulation. See the [release notes](https://github.com/stacx-lab/kinex/releases/tag/v1.2.0).
-- **2026.11.04**: Kinex v1.1.0 is released: devices run as ROS 2 nodes. See the [release notes](https://github.com/stacx-lab/kinex/releases/tag/v1.1.0).
-- **2026.10.15**: Kinex v1.0.0 is released. Visit the [website](https://kinex-agent.org/).
+- **Kinex v1.3.0** moves the runtime to Python. Run Kinex standalone with the Pi SDK
+  or bring the same robot tools into Codex, Claude Code or Antigravity.
+  See [Quick start](#quick-start) and [upgrading from npm](docs/distribution.md#moving-from-123).
+- [Kinex v1.2.0](https://github.com/stacx-lab/kinex/releases/tag/v1.2.0) introduced [self-improvement](#self-improvement) in simulation.
+- [Kinex v1.1.0](https://github.com/stacx-lab/kinex/releases/tag/v1.1.0) moved devices to ROS 2 nodes.
 
 ## How it works
 
-Three layers let a coding agent program any robot:
+A coding agent uses the same three building blocks in simulation and on real robots.
 
-- **Devices** decompose the robot: each arm, camera, base or neural model is a
-  typed ROS 2 interface.
-- **Programs** compose them: asynchronous Python the agent runs with `exec`,
-  awaiting several devices at once.
-- **Skills** are Markdown know-how, loaded when a task calls for it.
+- **Skills** describe how to carry out a task. The agent reads them when needed.
+- **Programs** run asynchronous Python through `exec`. One program can move an
+  arm, wait for it to settle and return a camera image.
+- **Devices** expose arms, cameras, mobile bases and neural models through typed ROS 2 interfaces.
 
 <p align="center">
-  <img src="assets/architecture-day.svg#gh-light-mode-only" alt="Kinex architecture: a coding agent loads skills, runs asynchronous Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models." width="100%">
-  <img src="assets/architecture-night.svg#gh-dark-mode-only" alt="Kinex architecture: a coding agent loads skills, runs asynchronous Python programs through exec and calls devices; programs operate devices and receive their observations; devices exchange commands and feedback with hardware, simulators and neural models." width="100%">
+  <img src="assets/architecture-day.svg#gh-light-mode-only" alt="Standalone Pi and three MCP hosts share Kinex skills, Python execution and ROS 2 devices. Devices exchange commands and observations with hardware, simulators and neural models." width="100%">
+  <img src="assets/architecture-night.svg#gh-dark-mode-only" alt="Standalone Pi and three MCP hosts share Kinex skills, Python execution and ROS 2 devices. Devices exchange commands and observations with hardware, simulators and neural models." width="100%">
 </p>
 
-The same devices, programs and skills work in simulation and on real robots. See
-the [architecture guide](https://kinex-agent.org/docs/architecture/).
+Standalone updates the agent's workspace context as devices change. Codex,
+Claude Code and Antigravity get a snapshot at launch and can query live
+device status over MCP. See [how hosts connect](docs/agent-integration.md)
+and [how Kinex runs programs](docs/architecture.md).
 
 ## Quick start
 
-**1. Install** on Linux x86-64 or macOS. Kinex needs Node.js ≥22.19; if it is
-missing or older, the installer offers a private copy that needs no root.
+**1. Install Kinex.** On Linux or macOS, install Python 3.11+ and
+[uv](https://docs.astral.sh/uv/), then run these commands from the Kinex repository root.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/stacx-lab/kinex/main/install.sh | bash
+uv tool install .
+kinex doctor
 ```
 
-**2. Start Kinex** in your workspace.
+For ROS 2 workspaces, use Linux and install [Pixi](https://pixi.sh/).
+If you previously installed Kinex with npm, check `command -v kinex` and
+follow the [migration guide](docs/distribution.md).
 
-```sh
-cd /path/to/workspace
-kinex
-```
+`kinex doctor` lists the available hosts. On a fresh checkout, `"ready": false`
+means the current workspace still needs its own Python environment.
+Run `kinex prepare` from the robot workspace to create it.
 
-**3. Connect a model** with `/login`, then choose one with `/model`.
+**2. Start a session.** Change into a trusted robot workspace. Startup can
+run local setup scripts and reconnect devices marked as loaded. To inspect
+saved profiles first, run `kinex devices`.
 
-Running Python programs also needs [Pixi](https://pixi.sh), or uv without ROS;
-the installer offers to put the missing ones in `~/.local/bin`. Kinex creates
-the workspace's isolated Python environment on first use, with ROS 2 Jazzy by
-default on Linux x86-64. No system ROS install is needed. See
-[environment setup](docs/communication.md#kinex-python).
+Run `kinex` for the built-in terminal. To use your usual coding agent,
+sign in with its CLI and select it with `--host`.
 
-From the shell:
+| Host | Launch | Requires | Tested version |
+| --- | --- | --- | --- |
+| Standalone (Pi SDK) | `kinex` | Node.js 22.19+ and npm | Pi SDK 1.12.0 |
+| Codex | `kinex --host codex` | `codex` on your PATH | 0.180.0 |
+| Claude Code | `kinex --host claude` | `claude` on your PATH | 2.1.358 |
+| Antigravity | `kinex --host antigravity` | `agy` on your PATH | 1.6.4 (rules and MCP registration) |
 
-```sh
-kinex "Inspect the workspace"          # Start with a prompt
-kinex run "Describe the scene"         # Run a task and exit
-kinex --continue                       # Resume the latest project session
-kinex update                           # Update Kinex
-kinex doctor                           # Check why a workspace would not run
-kinex --help                           # All commands and options
-```
+Standalone installs the Pi SDK on first use. Sign in with `/login`
+and select a model with `/model`. External hosts keep their own interface,
+session history and approvals. To change the default, set
+`KINEX_DEFAULT_HOST` to `pi`, `codex`, `claude` or `antigravity`.
 
-See the [CLI](https://kinex-agent.org/docs/cli/) and
-[slash command](https://kinex-agent.org/docs/slash-commands/) references.
+**3. Check the connection.** Try this request in any host.
+
+> Which devices are configured here? Check their current status without moving anything.
+
+See the [command reference](docs/commands.md) or
+[try a Python program without a robot](docs/overview.md#run-a-program-without-a-robot).
 
 ## Environments
 
 ### Simulators
 
 [Kinex-Sim](https://github.com/stacx-lab/kinex-sim) turns eight public benchmarks
-into ready-made workspaces: 8 simulators, 892 tasks, one device contract. Each
-task has its own workspace, the world pauses while the agent thinks, and the
-episode is judged natively, out of the agent's sight.
+into ready-made workspaces. The counts below exclude task variants. Each
+task has its own workspace. In stepped mode the world pauses while the agent
+thinks. The simulator keeps its verdict private.
 
-| Simulator | Robot | Tasks | Example task |
+| Simulator | Robot | Base tasks | Example task |
 | --- | --- | --- | --- |
 | [ABC](https://github.com/stacx-lab/kinex-sim/blob/main/docs/abc.md) | YAM ×2 | 33 | `abc/ball-tray-balancing` |
 | [LIBERO](https://github.com/stacx-lab/kinex-sim/blob/main/docs/libero.md) | Franka Panda | 130 | `libero/libero-spatial-01` |
@@ -105,148 +114,147 @@ episode is judged natively, out of the agent's sight.
 | [HandsOn](https://github.com/stacx-lab/kinex-sim/blob/main/docs/handson.md) | ROKAE AR5 ×2 + Wuji hands | 66 | `handson/t24-place-ball-in-bowl` |
 | [BiDex-100](https://github.com/stacx-lab/kinex-sim/blob/main/docs/bidex.md) | FR3v2 ×2 or Astribot S1, + Sharpa hands | 106 | `bidex/make-espresso` |
 
-Export a task's workspace, launch it on the same ROS domain, and open Kinex there:
+After [preparing LIBERO](https://github.com/stacx-lab/kinex-sim/blob/main/docs/libero.md),
+export a task workspace and launch the simulator on the same ROS domain.
 
 ```sh
 kinex-sim tasks list --simulator libero
 kinex-sim setup libero/libero-spatial-01 --directory ~/kinex-libero --domain-id 83
 kinex-sim launch libero/libero-spatial-01 --execution-mode stepped --domain-id 83
-cd ~/kinex-libero && kinex             # In another terminal: give the agent the task
-kinex-sim judge --json                 # The simulator's own verdict
 ```
 
-See [run your first simulated task](https://kinex-agent.org/docs/simulators/).
+In another terminal, prepare the workspace so Kinex can read the ROS
+interface definitions before the agent starts. Use any launch command
+from [Quick start](#quick-start).
+
+```sh
+cd ~/kinex-libero
+kinex prepare
+kinex
+```
+
+Give the agent LIBERO's instruction for this task.
+
+> Pick up the black bowl between the plate and the ramekin and place it on the plate.
+
+After the episode, run `kinex-sim judge RUN_ID --json` with the run ID printed
+by `kinex-sim launch`. See [run your first simulated task](https://kinex-agent.org/docs/simulators/).
 
 ### Real robots
 
-**Any real robot, onboarded by the agent.** `/onboarding` builds the devices from
-your SDKs and URDFs, and `/calibrate` measures the cameras and mounts. Open
-Kinex in your robot workspace, describe the hardware and the task, then give
-the task in plain language:
+Open your robot workspace and point the agent to your SDKs, URDFs or
+existing ROS 2 Jazzy or Humble drivers. Start with a request in any host.
 
-```text
-/onboarding Set up my arm, gripper and overhead camera to pick objects from the table.
-/calibrate camera-to-arm transform for picking
-/ping all
-Pick up the cube and put it in the bowl.
-```
+> Use the Kinex onboarding workflow to set up my arm, gripper and overhead
+> camera. Show me the device profiles and ask before moving the robot.
 
-Already on ROS 2 Jazzy or Humble? Your native drivers stay in place.
+Once the devices are ready, ask for the measurement your task needs.
 
-| Command | Use |
-| --- | --- |
-| `/devices` | Inspect the workspace |
-| `/load <device>` | Connect a device |
-| `/ping all` | Check connections |
-| `/calibrate <scope>` | Calibrate further |
-| `/stop` | Cancel the response and stop the actuators |
-| `/unload <device>` | Release a device |
+> Calibrate the overhead camera relative to the arm so I can pick up objects
+> from the table. Show me the plan before taking measurements.
 
-See [connect a real robot](https://kinex-agent.org/docs/real-robots/) and
-[onboard & calibrate](https://kinex-agent.org/docs/onboarding/).
+Standalone also accepts `/onboarding <goal>` and `/calibrate <scope>`.
+In Codex, Claude Code and Antigravity, the agent reads the same procedures
+with the `workflow` tool. See [device setup](docs/setup.md) and
+[calibration](docs/calibration.md).
+
+From a second terminal in the same workspace, use `kinex control status`
+to inspect live devices or `kinex control stop` to interrupt a running program
+and request an actuator stop.
+If several sessions are running, use `kinex control instances` and pass
+`--instance ID`. Standalone also provides `/devices`, `/ping all` and `/stop`.
 
 > [!CAUTION]
-> You are responsible for safe operation. Always supervise real robots, keep a
-> physical emergency stop within reach, and verify motion limits before running
-> tasks. `/stop` does not replace a hardware emergency stop.
+> Always supervise real robots, keep a physical emergency stop within reach,
+> and verify motion limits before running tasks. Software controls cannot
+> replace a hardware emergency stop.
 
 ## Results
 
-### Zero-shot: no demonstrations, no training
+### RoboDojo benchmark
 
-On RoboDojo's 42 bimanual tasks in Isaac Sim, Kinex drives the robot zero-shot,
-with only joint targets and RGB cameras and no privileged state. Every episode,
-recording and trace is in the
-[Kinex benchmark](https://huggingface.co/spaces/stacx-lab/kinex-benchmark).
-The episodes run with [Kinex-Eval](https://github.com/stacx-lab/kinex-eval), which
-pins each benchmark's tasks, seeds and step limits, starts every episode with a
-fresh Kinex session, and scores it with the benchmark's own evaluator.
+[Table 1 of the Kinex paper](https://arxiv.org/pdf/2612.12448#page=10)
+compares zero-shot control on 42 bimanual tasks in Isaac Sim. The interactive
+agents below used GPT-6.2 Astra on the same two layouts per task, for
+**84 episodes per configuration**. Each column pair shows the success rate
+and average API cost at one reasoning effort level.
+
+| Harness | `medium` success | USD/episode | `xhigh` success | USD/episode |
+| --- | ---: | ---: | ---: | ---: |
+| OpenRUA | 52.38% | 1.59 | 75.00% | 2.72 |
+| ORA† | 44.05% | 1.17 | 53.57% | 2.15 |
+| Robo-Harness K1† | 42.86% | 7.06 | — | — |
+| uni-robot-agent | **71.43%** | 5.08 | 73.81% | 5.31 |
+| **Kinex (Basic)** | 47.62% | **0.96** | 77.38% | **1.11** |
+| **Kinex (Code-as-Skill)** | 70.24% | 1.24 | **79.76%** | 1.55 |
+
+† ORA and Robo-Harness K1 use depth or external perception models. K1 was
+evaluated only at `medium` effort.
+
+Both Kinex configurations control arm and gripper joints using RGB cameras.
+Basic starts with an empty library. Code-as-Skill adds reusable Python tools
+and Markdown skills learned through practice. At `medium` effort, the library
+raised success from 47.62% to 70.24% for an additional $0.28 per episode.
+
+Explore [episodes and traces](https://huggingface.co/spaces/stacx-lab/kinex-benchmark)
+or see the [evaluation harness](https://github.com/stacx-lab/kinex-eval).
 
 ### In the real world
 
-Every clip in the [gallery](https://kinex-agent.org/#gallery) is zero-shot: no demonstrations and
-no task-specific training, just a one-line instruction. On bimanual arms, a
+Every clip in the [gallery](https://kinex-agent.org/#gallery) starts with a one-line instruction and uses
+no demonstrations or task-specific training. On bimanual arms, a
 mobile robot and a legged base with an arm, the agent moves its cameras for a
 closer look, plans its moves, and tries again when a grasp slips.
 
 ## Self-improvement
 
-**Self-improvement through its own practice.** With
-[Code-as-Skill](https://kinex-agent.org/docs/self-improvement/), agents practice tasks in
+With [Code-as-Skill](https://kinex-agent.org/docs/self-improvement/), agents practice tasks in
 simulation, and a separate agent distills what worked into a shared library of
 Python tools and Markdown skills. Over 10 rounds on RoboCasa, the library took a
 fresh agent in unseen kitchens from 41.0% to 82.0% success, in fewer turns.
 
 ```sh
-kinex code-as-skill run campaign.json    # Practise tasks into a library of tools and skills
-kinex code-as-policy run campaign.json   # Practise one task into a program that does it by itself
+kinex code-as-skill run campaign.json    # Build reusable tools and skills across tasks
+kinex code-as-policy run campaign.json   # Develop a program for one task
 ```
 
-See [run Code-as-Skill](https://kinex-agent.org/docs/run-self-improvement/), and in this repository
-[code-as-skill](docs/code-as-skill.md) and [code-as-policy](docs/code-as-policy.md).
-
-## Ecosystem
-
-### Pi packages
-
-Kinex is built on [Pi](https://pi.dev) and runs [Pi packages](https://pi.dev/packages):
-extensions, skills, prompt templates and themes.
-[pi-web-search](https://www.npmjs.com/package/pi-web-search) and
-[pi-btw](https://www.npmjs.com/package/pi-btw) are bundled.
-
-```sh
-kinex install npm:pi-web-search         # From npm, Git or a local folder; -l for this project only
-kinex list                             # Show installed and bundled packages
-kinex update --extensions              # Update packages
-kinex remove npm:pi-web-search          # Remove a package
-```
-
-Restart Kinex after changing packages.
-
-### Other harnesses
-
-**Stay in your own agent.** Kinex also runs inside **Pi, Claude Code and Codex**
-through the plugins in [kinex-plugins](https://github.com/stacx-lab/kinex-plugins).
-Install the plugin for your harness and keep your tools, sessions and approvals;
-then open your robot workspace and ask it to “Start Kinex.” See
-[using Kinex from other harnesses](https://kinex-agent.org/docs/plugins/#using-kinex-from-other-harnesses).
+Each campaign role can use a different host. See the [walkthrough](https://kinex-agent.org/docs/run-self-improvement/)
+and the configuration guides for [Code-as-Skill](docs/code-as-skill.md) and
+[Code-as-Policy](docs/code-as-policy.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [AGENTS.md](AGENTS.md) for contribution
-rules. To develop from source, with Node ≥22.19, Python 3 and a POSIX host:
+Start with the [source map](docs/architecture.md#source-map). The Python
+runtime lives in `src/kinex_cli`, the robot program API in `src/kinex` and
+the Pi SDK integration in `src/kinex_cli/pi`. Run the checks from the repository root.
 
 ```sh
-git clone https://github.com/stacx-lab/kinex.git
-cd kinex
-npm ci
-npm run build
-npm run dev
+uv sync --locked
+npm ci --prefix src/kinex_cli/pi --ignore-scripts
+uv run ruff check src/kinex_cli tests
+uv run pytest
+node --test src/kinex_cli/pi/tests/*.test.mjs
+uv build
 ```
 
-Before submitting code changes, run the full check:
-
-```sh
-python3 -m pip install -r packages/core/test/requirements.txt -r packages/setup/test/requirements.txt
-npm run check
-```
+See [testing](docs/distribution.md#testing) for native CLI, ROS and calibration checks.
+For host upgrades, use the [`$bump-hosts` skill](.agents/skills/bump-hosts/SKILL.md).
 
 ## Acknowledgements
 
-Kinex builds on [Pi](https://github.com/earendil-works/pi), whose SDKs provide the
+Kinex standalone builds on [Pi](https://github.com/earendil-works/pi), whose SDKs provide the
 model integrations, coding tools, agent loop and terminal UI. Thanks to the Pi
 maintainers and community.
 
 ## License
 
 Kinex is licensed under the [Apache License, Version 2.0](LICENSE) and provided
-"AS IS", without warranties. Third-party components retain their own licenses;
-see the [third-party notices](THIRD_PARTY_NOTICES.txt).
+"AS IS", without warranties. Third-party components retain their own licenses. See the [third-party notices](THIRD_PARTY_NOTICES.txt).
 
 ## Citation
 
 If you use Kinex in your research, please cite the
-[technical report](https://arxiv.org/abs/2612.12448):
+[technical report](https://arxiv.org/abs/2612.12448).
 
 ```bibtex
 @article{gao2026kinex,

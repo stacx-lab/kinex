@@ -40,7 +40,7 @@ device.
 Builtin DEVICE.md files are setup templates with profile examples; most ship
 reference nodes beside them. They help authors write device/operation
 descriptions and register nodes. They have no usage section, and no type or
-instance usage text enters runtime context. The `core.devices` section includes
+instance usage text enters runtime context. Standalone context includes
 device descriptions and operations except the world's standard `now`, `wait` and
 `stop` services. Put world-specific behavior in the device description.
 `device(name).describe()` lists all operations even on unloaded profiles.
