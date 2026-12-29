@@ -7,7 +7,7 @@
 | Claude Code | `--mcp-config` carries inline JSON. The native tool search may defer schemas. |
 | Antigravity | `agy` reads an isolated home overlay. It links to existing state and gets a temporary copy of the MCP configuration with Kinex added. The parent process removes the overlay on exit. |
 
-See [tested host versions](../README.md#choose-a-host). Use `/login` in
+See [tested host versions](../README.md#quick-start). Use `/login` in
 standalone. Sign in through the external CLI for other hosts. In Antigravity, existing
 files and directories linked through the overlay retain changes. New files
 written directly to an isolated directory may disappear on exit. The project

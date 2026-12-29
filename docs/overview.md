@@ -22,3 +22,23 @@ device to keep it inactive across launches.
 The default workspace provider is ROS Jazzy. Follow
 [ROS environment setup](communication.md#kinex-python) to select Humble,
 add interfaces or use the plain uv provider.
+
+## Run a program without a robot
+
+You can check the Python runtime without ROS, a model or a host CLI. Run
+these commands in a new directory to keep the example separate from any
+robot workspace.
+
+```sh
+mkdir .kinex
+echo '{"python":{"provider":"uv"}}' > .kinex/kinex.json
+cat > hello.py <<'PY'
+from kinex import args, finish
+
+finish({"hello": args()["name"]})
+PY
+kinex exec hello.py name=world
+```
+
+The result includes `{"hello": "world"}`. See the [program API](program-api.md)
+for device calls, files and images.
