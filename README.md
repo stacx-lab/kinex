@@ -185,6 +185,16 @@ kinex code-as-policy run campaign.json   # Practise one task into a program that
 See [run Code-as-Skill](https://kinex-agent.org/docs/run-self-improvement/), and in this repository
 [code-as-skill](docs/code-as-skill.md) and [code-as-policy](docs/code-as-policy.md).
 
+### Did the new library help on the first try?
+
+[![Published RoboCasa365 agent results on 50 target tasks](https://img.shields.io/badge/RoboCasa365%20%C2%B7%20agents-50%20target%20tasks-305A99)](https://physicalysis.com/rankings/agents/kitchens#chart "View the results on Physicalysis")
+
+A [practice trial](docs/code-as-skill.md#campaignjson) can take up to three episodes by default and stops at the first success.
+To compare first attempts, reserve the same tasks and seeds for both versions. Run each task once per seed with each version.
+
+[Install each version](docs/code-as-skill.md#installing-a-version) in a fresh workspace without `--task`. An earlier install can leave files behind.
+If you compare with the [RoboCasa365 agent leaderboard](https://robocasa.ai/leaderboard.html), check that you used its 50 target tasks.
+
 ## Ecosystem
 
 ### Pi packages
